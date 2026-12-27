@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ConfigError;
 
-const APP_DIR: &str = "airsonic-cli";
+pub(crate) const APP_DIR: &str = "airsonic-cli";
 const FILE_NAME: &str = "config.toml";
 const ENV_URL: &str = "AIRSONIC_URL";
 const ENV_USER: &str = "AIRSONIC_USER";
@@ -135,7 +135,7 @@ fn check_keys(table: &toml::Table) -> Result<(), ConfigError> {
     Ok(())
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     let tmp = path.with_extension(format!("toml.tmp-{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
     let result = (|| -> io::Result<()> {

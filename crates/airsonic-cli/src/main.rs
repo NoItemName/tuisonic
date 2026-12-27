@@ -3,13 +3,13 @@
 use std::io::{IsTerminal, Write};
 use std::sync::{Arc, mpsc::Receiver};
 
-use acli_app::{Action, State};
-use acli_config::{Config, Server};
+use acli_app::{Action, Motion, Repeat, Settings, State, Viz};
+use acli_config::{Config, Preferences, Server};
 use acli_desktop::{MediaCommand, MediaControls, NowPlaying, Status};
-use acli_domain::{MusicSource, PlayState, SourceError};
+use acli_domain::{MusicSource, PlayState, Player, SourceError};
 use acli_player::NativePlayer;
 use acli_subsonic::SubsonicSource;
-use acli_tui::Remote;
+use acli_tui::{Memory, Remote};
 use clap::{Parser, Subcommand};
 use color_eyre::eyre::{Result, bail, eyre};
 use secrecy::SecretString;
@@ -61,15 +61,75 @@ fn play(runtime: &tokio::runtime::Runtime) -> Result<()> {
     let remote = MediaControls::start().map(|(controls, commands)| {
         Box::new(Desktop { controls, commands }) as Box<dyn Remote>
     });
+    let memory = Memory {
+        settings: settings(Preferences::load(), player.status().volume),
+        still: no_motion(),
+        // Failing to remember is not worth interrupting the music.
+        save: Box::new(|settings| {
+            let _ = preferences(settings).save();
+        }),
+    };
     acli_tui::run(
         source,
         Arc::new(player),
         events,
         runtime.handle().clone(),
         remote,
-        no_motion(),
+        memory,
     )?;
     Ok(())
+}
+
+const REPEAT: [(Repeat, &str); 3] = [(Repeat::Off, "off"), (Repeat::All, "all"), (Repeat::One, "one")];
+const VIZ: [(Viz, &str); 4] = [
+    (Viz::Spectrum, "spectrum"),
+    (Viz::Mirror, "mirror"),
+    (Viz::Scope, "scope"),
+    (Viz::Off, "off"),
+];
+const MOTION: [(Motion, &str); 3] =
+    [(Motion::Full, "full"), (Motion::Reduced, "reduced"), (Motion::Off, "off")];
+
+/// The value called `name`, or the default one.
+fn named<T: Copy + Default>(table: &[(T, &str)], name: Option<&str>) -> T {
+    let found = table.iter().find(|(_, n)| Some(*n) == name);
+    found.map_or_else(T::default, |(value, _)| *value)
+}
+
+fn name_of<T: PartialEq>(table: &[(T, &str)], value: T) -> Option<String> {
+    table.iter().find(|(v, _)| *v == value).map(|(_, name)| (*name).to_owned())
+}
+
+/// What the interface starts with.
+fn settings(saved: Preferences, volume: f32) -> Settings {
+    Settings {
+        volume: saved.volume.map_or(volume, |v| f32::from(v.min(100)) / 100.0),
+        shuffle: saved.shuffle.unwrap_or(false),
+        repeat: named(&REPEAT, saved.repeat.as_deref()),
+        hide_sidebar: !saved.library.unwrap_or(true),
+        hide_stage: !saved.stage.unwrap_or(true),
+        hide_cover: !saved.cover.unwrap_or(true),
+        viz: named(&VIZ, saved.visualiser.as_deref()),
+        motion: named(&MOTION, saved.animations.as_deref()),
+        character: saved.character,
+        scene: saved.scene,
+    }
+}
+
+/// The form written to disk.
+fn preferences(settings: &Settings) -> Preferences {
+    Preferences {
+        volume: Some((settings.volume.clamp(0.0, 1.0) * 100.0).round() as u8),
+        shuffle: Some(settings.shuffle),
+        repeat: name_of(&REPEAT, settings.repeat),
+        library: Some(!settings.hide_sidebar),
+        stage: Some(!settings.hide_stage),
+        cover: Some(!settings.hide_cover),
+        visualiser: name_of(&VIZ, settings.viz),
+        animations: name_of(&MOTION, settings.motion),
+        character: settings.character.clone(),
+        scene: settings.scene.clone(),
+    }
 }
 
 /// Whether `NO_MOTION` asks for a still interface.

@@ -82,6 +82,25 @@ impl Scenery {
         }
     }
 
+    /// Names pinned for good, not counting a preview; `None` means random.
+    pub(crate) fn pinned(&self) -> [Option<String>; 2] {
+        if let Some(saved) = &self.saved {
+            return saved.clone();
+        }
+        KINDS.map(|k| {
+            (!self.stage.is_random(k)).then(|| self.stage.current(k).map(str::to_string))?
+        })
+    }
+
+    /// Pins remembered names; unknown ones stay random.
+    pub(crate) fn pin(&mut self, names: [Option<&str>; 2]) {
+        for (kind, name) in KINDS.into_iter().zip(names) {
+            if name.is_some() {
+                self.stage.select(kind, name);
+            }
+        }
+    }
+
     /// Follows the gallery: opening, previewing the cursor and cancelling.
     pub(crate) fn sync(&mut self, gallery: Option<&mut Gallery>) {
         let Some(gallery) = gallery else {
@@ -91,9 +110,7 @@ impl Scenery {
             return;
         };
         if self.saved.is_none() {
-            let pinned = KINDS.map(|k| {
-                (!self.stage.is_random(k)).then(|| self.stage.current(k).map(str::to_string))?
-            });
+            let pinned = self.pinned();
             for (tab, kind) in KINDS.into_iter().enumerate() {
                 gallery.len[tab] = self.of(kind).count() + 1;
                 let at = self.of(kind).position(|e| Some(&e.name) == pinned[tab].as_ref());

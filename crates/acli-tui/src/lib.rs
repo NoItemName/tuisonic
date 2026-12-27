@@ -3,6 +3,7 @@
 mod art;
 mod cover;
 mod keys;
+mod memory;
 mod stage;
 mod ui;
 mod viz;
@@ -55,6 +56,8 @@ enum Reply {
     Encoded(String, Size, Option<Protocol>),
 }
 
+pub use memory::Memory;
+
 /// Control of the running interface from outside, such as the desktop's.
 pub trait Remote {
     /// Requests received since the last call.
@@ -71,7 +74,7 @@ pub fn run(
     events: Receiver<PlayerEvent>,
     runtime: Handle,
     remote: Option<Box<dyn Remote>>,
-    still: bool,
+    memory: Memory,
 ) -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
     // ratatui restores the screen on panic; mouse capture is ours to undo.
@@ -86,9 +89,7 @@ pub fn run(
         .and_then(|()| {
             let mut shell = Shell::new(source, player, runtime);
             shell.remote = remote;
-            if still {
-                shell.state.motion = Motion::Off;
-            }
+            shell.recall(memory);
             shell.graphics = graphics;
             shell.main_loop(&mut terminal, &events)
         });
@@ -124,6 +125,7 @@ struct Shell {
     on_stage: Option<u64>,
     /// Column of the seek bar while it is being dragged.
     dragging: Option<u16>,
+    keeper: Option<memory::Keeper>,
 }
 
 impl Shell {
@@ -156,10 +158,35 @@ impl Shell {
             hits: ui::Hits::default(),
             last_click: None,
             remote: None,
+            keeper: None,
+        }
+    }
+
+    /// Starts from what was remembered, before anything plays.
+    fn recall(&mut self, memory: Memory) {
+        let settings = &memory.settings;
+        self.state.apply(settings);
+        self.player.set_volume(settings.volume);
+        self.scenery.pin([settings.character.as_deref(), settings.scene.as_deref()]);
+        if memory.still {
+            self.state.motion = Motion::Off;
+        }
+        self.keeper = Some(memory::Keeper::new(memory));
+    }
+
+    fn remember(&mut self, leaving: bool) {
+        if let Some(keeper) = &mut self.keeper {
+            keeper.keep(self.state.settings(self.scenery.pinned()), leaving);
         }
     }
 
     fn dispatch(&mut self, msg: Msg) {
+        // Choosing a level replaces the one forced from outside.
+        if matches!(msg, Msg::Action(Action::CycleMotion))
+            && let Some(keeper) = &mut self.keeper
+        {
+            keeper.forced = false;
+        }
         for effect in update(&mut self.state, msg) {
             self.execute(effect);
         }
@@ -288,6 +315,7 @@ impl Shell {
             if let Some(remote) = &mut self.remote {
                 remote.publish(&self.state);
             }
+            self.remember(false);
             let now = (
                 status.state,
                 status.token,
@@ -379,6 +407,7 @@ impl Shell {
             }
         }
         self.graphics.clear();
+        self.remember(true);
         Ok(())
     }
 
