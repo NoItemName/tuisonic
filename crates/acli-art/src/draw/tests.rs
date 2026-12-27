@@ -159,6 +159,39 @@ fn a_wide_scene_is_cropped_from_the_middle() {
 }
 
 #[test]
+fn a_scene_too_tall_for_the_canvas_is_halved_by_box_average() {
+    let root = temp();
+    // Left half red, right half green. Two canvas rows cannot show 4 scene
+    // rows at full size, so the scene is halved: each canvas pixel is a 2×2
+    // block of the scene, and the block edges fall on the colour edge.
+    png(
+        &root.path().join("scenes/down/background.png"),
+        8,
+        4,
+        |x, _| {
+            if x < 4 { RED } else { GREEN }
+        },
+    );
+    let mut stage = stage(root.path());
+    scene_only(&mut stage, "down");
+    // Area 8×1 is canvas 8×2.
+    let buf = frame(&mut stage, (8, 1), Mood::Idle, &audio(0.0, 0.0), 0.0);
+    // Half size: 4 columns, centred at 2..6. Canvas column 2 is scene 0-1.
+    assert_eq!(rgb(&buf, 2, 0), RED_RGB);
+    assert_eq!(rgb(&buf, 3, 0), RED_RGB, "scene columns 2-3 are still red");
+    assert_eq!(rgb(&buf, 4, 0), GREEN_RGB, "scene columns 4-5 are green");
+    assert_eq!(rgb(&buf, 5, 0), GREEN_RGB);
+    assert_eq!(
+        rgb(&buf, 0, 0),
+        RED_RGB,
+        "the side repeats the first column"
+    );
+    assert_eq!(rgb(&buf, 7, 0), GREEN_RGB, "and the last one on the right");
+    // Both canvas rows of a half-size scene carry the same colours.
+    assert_eq!(bg(&buf, 4, 0), GREEN_RGB);
+}
+
+#[test]
 fn a_narrow_scene_repeats_its_edge_columns_and_sky_fills_above() {
     let root = temp();
     png(
