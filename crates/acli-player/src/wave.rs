@@ -20,6 +20,8 @@ const WORK: Duration = Duration::from_millis(20);
 const REST: Duration = Duration::from_millis(5);
 /// Frames per block while the duration is unknown.
 const BLOCK: u32 = 1024;
+/// Level drawn at full height when a track is quieter than that.
+const FLOOR: f32 = 0.25;
 
 /// Where the waveform of the audible track is published.
 pub(crate) type Shown = Arc<Mutex<Option<Arc<Waveform>>>>;
@@ -122,10 +124,10 @@ struct Job {
 }
 
 impl Job {
-    /// Normalises by the loudest bin so far, never by less than `floor`.
-    fn waveform(&self, bins: &[Bin], known: usize, floor: f32) -> Arc<Waveform> {
+    /// Normalises by the loudest bin so far, never by less than `FLOOR`.
+    fn waveform(&self, bins: &[Bin], known: usize) -> Arc<Waveform> {
         let mut peaks: Vec<f32> = bins.iter().map(Bin::level).collect();
-        let top = peaks[..known].iter().fold(floor, |a, &b| a.max(b));
+        let top = peaks[..known].iter().fold(FLOOR, |a, &b| a.max(b));
         for (i, p) in peaks.iter_mut().enumerate() {
             *p = if i < known { (*p / top).min(1.0) } else { 0.0 };
         }
@@ -181,7 +183,7 @@ impl Job {
             {
                 let known = ((frame_at as f64 / total * BUCKETS as f64) as usize).min(BUCKETS - 1);
                 if known > 0 {
-                    self.publish(self.waveform(&bins, known, 0.5));
+                    self.publish(self.waveform(&bins, known));
                     published = Instant::now();
                 }
             }
@@ -201,7 +203,7 @@ impl Job {
                 *bin = blocks[from..to].iter().fold(Bin::default(), Bin::merge);
             }
         }
-        let wave = self.waveform(&bins, BUCKETS, 0.25);
+        let wave = self.waveform(&bins, BUCKETS);
         self.publish(wave.clone());
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         cache.retain(|w| w.token != self.token);

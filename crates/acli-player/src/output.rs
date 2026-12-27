@@ -21,6 +21,8 @@ pub(crate) struct Controls {
     pub(crate) consumed: AtomicU64,
     /// The device stopped working.
     pub(crate) dead: AtomicBool,
+    /// Callbacks so far; standing still means the device went away silently.
+    pub(crate) beats: AtomicU64,
     tap: Box<[AtomicU32]>,
     tap_at: AtomicUsize,
 }
@@ -34,6 +36,7 @@ impl Controls {
             flushed: AtomicU64::new(0),
             consumed: AtomicU64::new(0),
             dead: AtomicBool::new(false),
+            beats: AtomicU64::new(0),
             tap: (0..TAP).map(|_| AtomicU32::new(0)).collect(),
             tap_at: AtomicUsize::new(0),
         }
@@ -102,6 +105,7 @@ fn build<T: SizedSample + FromSample<f32>>(
         .build_output_stream(
             config,
             move |out: &mut [T], _| {
+                controls.beats.fetch_add(1, Ordering::Relaxed);
                 let flush = controls.flush.load(Ordering::Acquire);
                 if flush != controls.flushed.load(Ordering::Relaxed) {
                     let mut dropped = 0;

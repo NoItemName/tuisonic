@@ -14,6 +14,8 @@ use crate::wave::{Shown, Waves};
 
 /// How long before the end the prepared track starts loading.
 const PRELOAD: Duration = Duration::from_secs(8);
+/// How long the device may skip callbacks while playing before it is reopened.
+const SILENCE: Duration = Duration::from_secs(2);
 
 pub(crate) enum Command {
     Play(Track),
@@ -59,6 +61,8 @@ struct Engine {
     /// The prepared track, loading or not yet.
     prepared: Option<(Track, Option<Deck>)>,
     reopened: Option<Instant>,
+    /// Last callback count seen, and when it changed.
+    beat: (u64, Instant),
     waves: Waves,
 }
 
@@ -98,6 +102,7 @@ pub(crate) fn run(
         next: None,
         prepared: None,
         reopened: None,
+        beat: (0, Instant::now()),
         waves: Waves::new(wave),
     };
     loop {
@@ -251,8 +256,14 @@ impl Engine {
     }
 
     fn tick(&mut self) {
-        if self.controls.dead.load(Ordering::SeqCst) {
+        let beats = self.controls.beats.load(Ordering::Relaxed);
+        if beats != self.beat.0 {
+            self.beat = (beats, Instant::now());
+        }
+        let silent = self.current.is_some() && self.beat.1.elapsed() >= SILENCE;
+        if silent || self.controls.dead.load(Ordering::SeqCst) {
             self.reopen();
+            self.beat.1 = Instant::now();
         }
         if !self.flushing() {
             self.advance();
@@ -359,7 +370,8 @@ impl Engine {
         let state = match &self.current {
             None => PlayState::Stopped,
             Some(_) if self.controls.paused.load(Ordering::Relaxed) => PlayState::Paused,
-            Some(c) if c.start.is_none() || (!c.ended && consumed >= self.pushed) => PlayState::Loading,
+            // Out of audio: still downloading, or the next track is not here yet.
+            Some(c) if c.start.is_none() || consumed >= self.pushed => PlayState::Loading,
             Some(_) => PlayState::Playing,
         };
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);

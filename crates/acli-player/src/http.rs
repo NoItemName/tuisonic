@@ -66,6 +66,9 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     cancel: Arc<AtomicBool>,
+    /// The playback reader is gone. Kept apart from `cancel`, which the deck
+    /// still reads to decide whether to report its error.
+    closed: AtomicBool,
 }
 
 impl Shared {
@@ -81,7 +84,7 @@ impl Shared {
     }
 
     fn cancelled(&self) -> bool {
-        self.cancel.load(Relaxed)
+        self.cancel.load(Relaxed) || self.closed.load(Relaxed)
     }
 }
 
@@ -141,7 +144,7 @@ impl Source {
             want: None,
             error: None,
         };
-        let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new(), cancel });
+        let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new(), cancel, closed: false.into() });
         let worker = shared.clone();
         thread::Builder::new()
             .name("acli-download".into())
@@ -177,7 +180,7 @@ impl Source {
 impl Drop for Source {
     fn drop(&mut self) {
         if self.passive.is_none() {
-            self.shared.cancel.store(true, Relaxed);
+            self.shared.closed.store(true, Relaxed);
         }
     }
 }
@@ -350,7 +353,11 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
     *at = start;
     {
         let mut s = shared.lock();
-        s.ranges_ok = !ignored && (partial || header_str(&res, header::ACCEPT_RANGES).eq_ignore_ascii_case("bytes"));
+        // Splicing two different files would play garbage.
+        if s.len.zip(total).is_some_and(|(known, now)| known != now) {
+            return Err(Stop::Fatal("the stream changed on the server".into()));
+        }
+        s.ranges_ok =!ignored && (partial || header_str(&res, header::ACCEPT_RANGES).eq_ignore_ascii_case("bytes"));
         s.len = s.len.or(total);
         s.mime.get_or_insert(mime);
         s.at = *at;
