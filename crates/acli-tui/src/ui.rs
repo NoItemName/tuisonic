@@ -329,12 +329,14 @@ fn now_playing(
 
 fn full_screen(f: &mut Frame, area: Rect, state: &State, view: &mut View<'_>, accent: Color) {
     let inner = panel(f, area, "Reproduciendo — Esc cierra".into(), true, accent);
+    let limit = u32::from(inner.height * 7 / 10 * 2).min(u32::from(inner.width) * 6 / 10);
+    let width = art::pixel_side(limit) as u16;
     let [top, bottom] = if state.viz == Viz::Off {
         [inner, Rect::default()]
     } else {
-        Layout::vertical([Constraint::Percentage(65), Constraint::Percentage(35)]).areas(inner)
+        let height = (inner.height * 65 / 100).max(width / 2);
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(inner)
     };
-    let width = (top.height.saturating_mul(2)).min(top.width / 2);
     let [_, cover, _, info] = Layout::horizontal([
         Constraint::Length(2),
         Constraint::Length(width),

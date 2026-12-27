@@ -114,7 +114,9 @@ impl Analyser {
 
     fn bars(&self, buf: &mut Buffer, area: Rect, colour: Color, mirror: bool) {
         let (width, gap) = if area.width >= 90 { (2, 1) } else { (1, 0) };
-        let count = usize::from((area.width + gap) / (width + gap)).max(1);
+        // Columns share the whole width, so some bars are one cell wider.
+        let span = usize::from(area.width + gap);
+        let count = (span / usize::from(width + gap)).max(1);
         let mirrored = mirror && area.height > 1;
         let height = if mirrored { area.height / 2 } else { area.height };
         let base = area.y + height;
@@ -126,13 +128,11 @@ impl Analyser {
         for i in 0..count {
             let eighths = (slice(&self.levels, i) * f32::from(height * 8)) as u16;
             let peak = (slice(&self.peaks, i) * f32::from(height * 8)) as u16;
-            let x = area.x + i as u16 * (width + gap);
+            let x = area.x + (i * span / count) as u16;
+            let end = area.x + ((i + 1) * span / count) as u16 - gap;
             for row in 0..height {
                 let fill = eighths.saturating_sub(row * 8).min(8) as usize;
-                for dx in 0..width {
-                    if x + dx >= area.right() {
-                        break;
-                    }
+                for dx in 0..end.saturating_sub(x) {
                     if let Some(cell) = buf.cell_mut((x + dx, base - 1 - row)) {
                         if fill > 0 {
                             cell.set_char(BLOCKS[fill]).set_fg(colour);
@@ -166,7 +166,9 @@ impl Analyser {
         let wave = &self.samples[start..start + shown];
         let points = usize::from(area.width) * 2;
         let at = |i: usize| f64::from(wave[i * (shown - 1) / points.max(1)].clamp(-1.0, 1.0));
+        let background = buf.cell((area.x, area.y)).map_or(Color::Reset, |c| c.bg);
         Canvas::default()
+            .background_color(background)
             .marker(Marker::Braille)
             .x_bounds([0.0, points as f64])
             .y_bounds([-1.0, 1.0])

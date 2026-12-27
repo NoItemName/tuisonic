@@ -12,6 +12,7 @@ const COLOURS: usize = 16;
 /// A decoded cover in the sizes the views need.
 pub(crate) struct Art {
     full: RgbImage,
+    pix48: RgbImage,
     pix32: RgbImage,
     pix16: RgbImage,
     smooth: Option<RgbImage>,
@@ -23,7 +24,8 @@ impl Art {
     fn new(full: RgbImage) -> Self {
         let (pix32, palette) = pixelate(&full, 32);
         let (pix16, _) = pixelate(&full, 16);
-        Self { accent: accent(&palette), full, pix32, pix16, smooth: None }
+        let (pix48, _) = pixelate(&full, 48);
+        Self { accent: accent(&palette), full, pix48, pix32, pix16, smooth: None }
     }
 
     /// Decodes JPEG or PNG bytes. CPU heavy: call off the UI thread.
@@ -71,14 +73,24 @@ impl Art {
             if let Some(img) = &self.smooth {
                 blit(buf, area, img, side);
             }
-        } else if side >= 32 {
-            blit(buf, area, &self.pix32, side / 32 * 32);
-        } else if side >= 16 {
-            blit(buf, area, &self.pix16, 16);
         } else {
-            blit(buf, area, &self.pix16, side);
+            let pixels = pixel_side(side);
+            let img = if pixels >= 48 && pixels.is_multiple_of(48) {
+                &self.pix48
+            } else if pixels >= 32 {
+                &self.pix32
+            } else {
+                &self.pix16
+            };
+            blit(buf, area, img, pixels);
         }
     }
+}
+
+/// Largest pixel art side within `limit`: an integer multiple of a source size.
+pub(crate) fn pixel_side(limit: u32) -> u32 {
+    let whole = (limit / 32 * 32).max(limit / 48 * 48);
+    if whole > 0 { whole } else { limit.min(16) & !1 }
 }
 
 /// Draws `img` scaled by nearest neighbour to `side` pixels, centred.
