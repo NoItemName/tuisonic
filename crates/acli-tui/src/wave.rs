@@ -55,3 +55,6 @@ pub(crate) fn draw(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

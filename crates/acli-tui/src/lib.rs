@@ -6,6 +6,8 @@ mod keys;
 mod memory;
 mod stage;
 mod terminal;
+#[cfg(test)]
+mod tests;
 mod ui;
 mod viz;
 mod wave;

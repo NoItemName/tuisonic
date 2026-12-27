@@ -158,3 +158,6 @@ pub(crate) fn action(key: KeyEvent, typing: bool, help: bool) -> Option<Action> 
         .find(|b| b.keys.contains(&key.code))
         .map(|b| b.action)
 }
+
+#[cfg(test)]
+mod tests;

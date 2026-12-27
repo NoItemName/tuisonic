@@ -1,0 +1,575 @@
+use std::{cell::RefCell, rc::Rc};
+
+use acli_app::{Motion, Section, Settings, Viz};
+use crossterm::event::{KeyEventKind, KeyEventState};
+use ratatui::backend::Backend;
+
+use super::*;
+
+const WIDE: (u16, u16) = (160, 45);
+
+fn ui() -> Ui {
+    Ui::new(WIDE.0, WIDE.1)
+}
+
+/// Turns taken and frames drawn while `ms` pass.
+fn activity(ui: &mut Ui, ms: u64) -> (usize, usize) {
+    let end = ui.script.now + Duration::from_millis(ms);
+    let (mut turns, mut frames) = (0, 0);
+    while ui.script.now < end {
+        let before = ui.terminal.get_frame().count();
+        ui.turn();
+        turns += 1;
+        frames += ui.terminal.get_frame().count() - before;
+    }
+    (turns, frames)
+}
+
+#[test]
+fn the_search_waits_for_the_typing_to_pause() {
+    let mut ui = ui();
+    ui.keys("/");
+    ui.key(KeyCode::Char('a'));
+    ui.ms(100);
+    ui.key(KeyCode::Char('b'));
+    ui.ms(100);
+    ui.key(KeyCode::Char('c'));
+    ui.ms(150);
+    assert_eq!(ui.library.asked("search"), 0);
+    ui.ms(200);
+    ui.settle();
+    assert_eq!(ui.library.asked("search"), 1);
+    assert_eq!(ui.library.asked("search abc"), 1);
+    assert!(ui.screen().contains("Búsqueda «abc»"));
+}
+
+#[test]
+fn a_late_answer_does_not_replace_a_newer_one() {
+    let mut ui = ui();
+    ui.keys("/");
+    ui.paste("slow");
+    ui.ms(400);
+    assert!(ui.screen().contains("Cargando…"), "{}", ui.screen());
+    ui.paste("er");
+    ui.ms(400);
+    ui.library.gate.add_permits(2);
+    ui.settle();
+    assert_eq!(ui.library.asked("search slow"), 2);
+    assert!(ui.screen().contains("Tema 01 de slower"), "{}", ui.screen());
+    assert!(!ui.screen().contains("Tema 01 de slow "));
+}
+
+#[test]
+fn an_answer_after_the_search_is_cancelled_is_dropped() {
+    let mut ui = ui();
+    ui.keys("/");
+    ui.paste("slow");
+    ui.ms(400);
+    ui.key(KeyCode::Esc);
+    ui.library.gate.add_permits(1);
+    ui.settle();
+    assert!(ui.screen().contains("Artista 0000"), "{}", ui.screen());
+    assert!(!ui.screen().contains("Tema 01 de slow"));
+}
+
+#[test]
+fn empty_and_failed_searches_say_so() {
+    let mut ui = ui();
+    ui.keys("/none");
+    ui.ms(400);
+    ui.settle();
+    assert!(ui.text_in(ui.shell.hits.list).contains("Sin resultados"));
+    ui.library.set().error = Some(SourceError::Auth);
+    ui.keys("x");
+    ui.ms(400);
+    ui.settle();
+    assert!(ui.text_in(ui.shell.hits.list).contains("✖ wrong user name"));
+    assert_eq!(ui.shell.mood(), Mood::Idle, "the server was reached");
+}
+
+#[test]
+fn typing_does_nothing_but_type() {
+    let mut ui = ui();
+    ui.play();
+    ui.keys("/");
+    let calls = ui.player.deck().log.clone();
+    let text: String = keys::BINDINGS
+        .iter()
+        .flat_map(|b| b.keys)
+        .filter_map(|k| match k {
+            KeyCode::Char(c) => Some(*c),
+            _ => None,
+        })
+        .collect();
+    ui.paste(&text);
+    for code in [
+        KeyCode::Tab,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Up,
+        KeyCode::Home,
+        KeyCode::PageDown,
+        KeyCode::Delete,
+    ] {
+        ui.key(code);
+    }
+    let state = &ui.shell.state;
+    assert_eq!(state.query, text);
+    assert!(state.typing && !state.quit && !state.help && state.gallery.is_none());
+    assert_eq!(state.section, Section::Random);
+    assert_eq!(ui.player.deck().log, calls);
+    assert!(ui.screen().contains("Enter o ↓ va a los resultados"));
+    ui.key(KeyCode::Backspace);
+    assert_eq!(ui.shell.state.query.len(), text.len() - 1);
+    ui.key(KeyCode::Down);
+    assert!(!ui.shell.state.typing);
+}
+
+#[test]
+fn key_releases_and_other_events_are_ignored() {
+    let mut ui = ui();
+    ui.send(Event::Key(KeyEvent {
+        code: KeyCode::Char('q'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Release,
+        state: KeyEventState::NONE,
+    }));
+    ui.send(Event::Paste("q".into()));
+    assert!(!ui.shell.state.quit);
+}
+
+#[test]
+fn playback_keys_reach_the_player() {
+    let mut ui = ui();
+    ui.play();
+    assert_eq!(ui.player.count("play"), 1);
+    let url = ui.shell.track(9, &song(1)).url;
+    assert!(url.expose().contains(SECRET));
+    ui.keys(" ");
+    ui.keys(" ");
+    ui.keys(".");
+    ui.keys(",");
+    ui.keys("-");
+    ui.keys("n");
+    ui.keys("p");
+    for (call, times) in [
+        ("pause", 1),
+        ("resume", 1),
+        ("seek 10", 1),
+        ("seek 0", 1),
+        ("volume 0.45", 1),
+        ("play", 3),
+    ] {
+        assert_eq!(ui.player.count(call), times, "{call}");
+    }
+    ui.keys("q");
+    assert!(ui.shell.state.quit);
+    assert_eq!(ui.player.count("stop"), 1);
+}
+
+#[test]
+fn player_events_move_the_queue_on() {
+    let mut ui = ui();
+    ui.play();
+    let first = ui.shell.state.status.token.unwrap();
+    ui.events.send(PlayerEvent::Finished(first)).unwrap();
+    ui.settle();
+    assert!(ui.screen().contains("▶ Tema 02"), "{}", ui.screen());
+    let second = ui.shell.state.status.token.unwrap();
+    ui.events
+        .send(PlayerEvent::Failed(second, "roto".into()))
+        .unwrap();
+    ui.settle();
+    assert!(ui.screen().contains("No se pudo reproducir: roto"));
+    assert!(ui.screen().contains("▶ Tema 03"));
+    ui.ms(4500);
+    assert!(!ui.screen().contains("No se pudo"), "the message expires");
+}
+
+#[test]
+fn every_source_request_reaches_the_server() {
+    let mut ui = ui();
+    ui.enter();
+    ui.enter();
+    assert_eq!(ui.library.asked("artist ar0"), 1);
+    assert_eq!(ui.library.asked("album al0"), 1);
+    ui.keys("4");
+    ui.enter();
+    assert_eq!(ui.library.asked("playlist pl0"), 1);
+    ui.keys("2a");
+    assert_eq!(ui.library.asked("album al0"), 2);
+    assert!(ui.screen().contains("3 tema(s) al final de la cola"));
+    assert_eq!(ui.shell.state.queue.entries.len(), 3);
+}
+
+#[test]
+fn the_character_follows_what_is_going_on() {
+    let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+    ui.library.set().error = Some(SourceError::Network("caído".into()));
+    ui.start();
+    assert_eq!(ui.shell.scenery.mood, Mood::Offline);
+    ui.library.set().error = None;
+    ui.keys("/slow");
+    ui.ms(400);
+    assert_eq!(ui.shell.scenery.mood, Mood::Search);
+    ui.library.gate.add_permits(1);
+    ui.settle();
+    assert_eq!(ui.shell.scenery.mood, Mood::Idle);
+    ui.key(KeyCode::Esc);
+    ui.play();
+    assert_eq!(ui.shell.scenery.mood, Mood::Dance);
+    ui.keys(" ");
+    assert_eq!(ui.shell.scenery.mood, Mood::Sleep);
+}
+
+#[test]
+fn a_pure_tone_is_drawn_and_silence_stops_the_drawing() {
+    // Narrow and short: only the small spectrum of the bottom bar animates.
+    let mut ui = Ui::new(80, 24);
+    ui.player.deck().tone = Some((440.0, 0.5));
+    ui.play();
+    let audio = ui.shell.analyser.audio();
+    assert!(audio.level > 0.9, "{}", audio.level);
+    let bar = |ui: &Ui| {
+        let row = ui.line(23);
+        row.chars().filter(|c| "▁▂▃▄▅▆▇█".contains(*c)).count()
+    };
+    assert!(bar(&ui) > 0, "{}", ui.screen());
+    let (_, frames) = activity(&mut ui, 1000);
+    assert!((25..=31).contains(&frames), "{frames} frames a second");
+    ui.keys(" ");
+    ui.ms(4000);
+    assert!(!ui.shell.analyser.active());
+    assert_eq!(bar(&ui), 0, "{}", ui.screen());
+    let (turns, frames) = activity(&mut ui, 2000);
+    assert_eq!(frames, 0);
+    assert!(turns <= 11, "idle, yet woke {turns} times");
+}
+
+#[test]
+fn the_stage_animates_at_the_pace_of_the_chosen_level() {
+    let mut ui = ui();
+    let (_, full) = activity(&mut ui, 1000);
+    assert!((18..=21).contains(&full), "{full}");
+    ui.keys("x");
+    ui.ms(5000);
+    let (_, calm) = activity(&mut ui, 1000);
+    assert!((7..=9).contains(&calm), "{calm}");
+    ui.keys("x");
+    ui.ms(5000);
+    let (_, off) = activity(&mut ui, 2000);
+    assert_eq!(off, 0);
+    // A real change is still drawn.
+    ui.keys("j");
+    assert!(ui.text_in(ui.shell.hits.list).contains("Artista 0001"));
+    ui.keys("x");
+    assert!(activity(&mut ui, 1000).1 > 15);
+}
+
+#[test]
+fn without_animations_playback_is_drawn_once_a_second() {
+    let mut ui = ui();
+    ui.player.deck().tone = Some((440.0, 0.5));
+    ui.play();
+    ui.keys("xx");
+    ui.ms(5000);
+    let (turns, frames) = activity(&mut ui, 1000);
+    assert_eq!((turns, frames), (10, 0));
+    ui.player.deck().status.position = Duration::from_secs(61);
+    ui.ms(200);
+    assert!(ui.screen().contains("1:01"), "{}", ui.screen());
+}
+
+#[test]
+fn nothing_animates_without_the_focus() {
+    let mut ui = ui();
+    ui.send(Event::FocusLost);
+    let (turns, frames) = activity(&mut ui, 2000);
+    assert_eq!(frames, 0, "{turns}");
+    ui.send(Event::FocusGained);
+    assert!(activity(&mut ui, 1000).1 > 15);
+}
+
+#[test]
+fn each_visualiser_can_be_chosen() {
+    let mut ui = ui();
+    ui.player.deck().tone = Some((440.0, 0.5));
+    ui.play();
+    for expected in [Viz::Mirror, Viz::Scope, Viz::Off, Viz::Spectrum] {
+        ui.keys("v");
+        assert_eq!(ui.shell.state.viz, expected);
+    }
+}
+
+#[test]
+fn the_bar_shows_only_the_waveform_of_the_track_being_heard() {
+    let mut ui = Ui::new(100, 30);
+    ui.play();
+    let token = ui.shell.state.status.token.unwrap();
+    let wave = |token| {
+        Arc::new(Waveform {
+            token,
+            peaks: vec![1.0; 300],
+            known: 150,
+        })
+    };
+    let bar = |ui: &Ui| ui.text_in(ui.shell.hits.progress);
+    ui.player.deck().wave = Some(wave(token + 1));
+    ui.ms(300);
+    assert!(!bar(&ui).contains('█'), "{}", bar(&ui));
+    ui.player.deck().wave = Some(wave(token));
+    ui.ms(300);
+    let half = usize::from(ui.shell.hits.progress.width / 2);
+    let drawn = bar(&ui);
+    assert_eq!(drawn.matches('█').count(), half, "{drawn}");
+    assert_eq!(drawn.matches('─').count(), half, "the unknown half");
+}
+
+struct Desk {
+    actions: Rc<RefCell<Vec<Action>>>,
+    published: Rc<RefCell<String>>,
+}
+
+impl Remote for Desk {
+    fn actions(&mut self) -> Vec<Action> {
+        std::mem::take(&mut self.actions.borrow_mut())
+    }
+    fn publish(&mut self, state: &State) {
+        *self.published.borrow_mut() = format!("{state:?}");
+    }
+}
+
+#[test]
+fn remote_commands_act_like_keys_and_nothing_secret_is_published() {
+    let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    let published = Rc::new(RefCell::new(String::new()));
+    ui.shell.remote = Some(Box::new(Desk {
+        actions: actions.clone(),
+        published: published.clone(),
+    }));
+    ui.start();
+    ui.play();
+    let tell = |ui: &mut Ui, action| {
+        actions.borrow_mut().push(action);
+        ui.settle();
+    };
+    tell(&mut ui, Action::Pause);
+    assert!(ui.screen().contains("⏸ Tema 01"), "{}", ui.screen());
+    tell(&mut ui, Action::Play);
+    tell(&mut ui, Action::SeekTo(Duration::from_secs(42)));
+    tell(&mut ui, Action::SeekBy(-2_000_000));
+    tell(&mut ui, Action::SetVolume(0.2));
+    tell(&mut ui, Action::Next);
+    tell(&mut ui, Action::Stop);
+    for call in [
+        "pause",
+        "resume",
+        "seek 42",
+        "seek 40",
+        "volume 0.20",
+        "stop",
+    ] {
+        assert_eq!(ui.player.count(call), 1, "{call}");
+    }
+    assert_eq!(ui.player.count("play"), 2);
+    assert!(published.borrow().contains("Tema 02"));
+    assert!(!published.borrow().contains("sesame"));
+    assert!(!ui.screen().contains("sesame"));
+    tell(&mut ui, Action::Quit);
+    assert!(ui.shell.state.quit);
+}
+
+type Saved = Rc<RefCell<Vec<Settings>>>;
+
+fn memory(settings: Settings, still: bool) -> (Memory, Saved) {
+    let saved = Saved::default();
+    let sink = saved.clone();
+    let memory = Memory {
+        settings,
+        still,
+        save: Box::new(move |s| sink.borrow_mut().push(s.clone())),
+    };
+    (memory, saved)
+}
+
+fn recalled(settings: Settings, still: bool) -> (Ui, Saved) {
+    let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+    let (memory, saved) = memory(settings, still);
+    ui.shell.recall(memory);
+    ui.start();
+    (ui, saved)
+}
+
+fn remembered() -> Settings {
+    Settings {
+        volume: 0.3,
+        shuffle: true,
+        hide_sidebar: true,
+        viz: Viz::Scope,
+        motion: Motion::Reduced,
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn what_was_remembered_is_applied_and_not_saved_again() {
+    let (mut ui, saved) = recalled(remembered(), false);
+    ui.ms(2000);
+    assert_eq!(ui.player.count("volume 0.30"), 1);
+    assert!(ui.screen().contains("vol  30 %") && ui.screen().contains("⇄ mezcla"));
+    assert!(!ui.screen().contains("Biblioteca"));
+    assert!(saved.borrow().is_empty(), "{:?}", saved.borrow());
+}
+
+#[test]
+fn a_change_is_saved_once_after_it_settles() {
+    let (mut ui, saved) = recalled(remembered(), false);
+    for _ in 0..5 {
+        ui.key(KeyCode::Char('+'));
+    }
+    assert!(saved.borrow().is_empty(), "too soon");
+    ui.ms(1200);
+    assert_eq!(saved.borrow().len(), 1);
+    assert_eq!(saved.borrow()[0].volume, 0.55);
+    // Undone before it was saved: nothing to write.
+    ui.keys("t");
+    ui.keys("t");
+    ui.ms(2000);
+    assert_eq!(saved.borrow().len(), 1);
+}
+
+#[test]
+fn a_forced_stillness_is_not_saved_unless_chosen() {
+    let (mut ui, saved) = recalled(remembered(), true);
+    assert_eq!(ui.shell.state.motion, Motion::Off);
+    ui.keys("e");
+    ui.ms(1200);
+    assert_eq!(saved.borrow()[0].motion, Motion::Reduced);
+    ui.keys("x");
+    ui.ms(1200);
+    assert_eq!(saved.borrow().last().unwrap().motion, Motion::Full);
+}
+
+#[test]
+fn leaving_saves_at_once_even_when_the_terminal_fails() {
+    for fails in [false, true] {
+        let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+        let (memory, saved) = memory(Settings::default(), false);
+        ui.shell.recall(memory);
+        let Ui {
+            shell,
+            mut script,
+            received,
+            ..
+        } = ui;
+        for c in ['e', 'q'] {
+            let key = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+            script.events.push_back(Event::Key(key));
+        }
+        if fails {
+            // A read after the queue is empty fails, as a lost terminal does.
+            script.events.pop_back();
+            struct Lost(Script);
+            impl Input for Lost {
+                fn now(&self) -> Instant {
+                    self.0.now
+                }
+                fn poll(&mut self, _: Duration) -> io::Result<bool> {
+                    Ok(true)
+                }
+                fn read(&mut self) -> io::Result<Event> {
+                    self.0.read()
+                }
+            }
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            let result = shell.main_loop(&mut terminal, &received, &mut Lost(script));
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        } else {
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            shell
+                .main_loop(&mut terminal, &received, &mut script)
+                .unwrap();
+            assert_eq!(terminal.backend().size().unwrap().width, 80);
+        }
+        assert_eq!(saved.borrow().len(), 1, "fails: {fails}");
+        assert!(saved.borrow()[0].hide_stage);
+    }
+}
+
+/// A character of the user's and a file that is not one.
+fn personal_art() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let sprites = dir.path().join("sprites");
+    std::fs::create_dir(&sprites).unwrap();
+    std::fs::write(sprites.join("roto.png"), "esto no es un sprite").unwrap();
+    std::fs::write(sprites.join("mio.png"), png(32, [200, 200, 30])).unwrap();
+    dir
+}
+
+#[test]
+fn broken_personal_art_is_reported() {
+    let dir = personal_art();
+    let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+    ui.shell = Shell::new(
+        ui.library.clone(),
+        ui.player.clone(),
+        ui.shell.runtime.clone(),
+        stage::Scenery::load(Some(dir.path())),
+        ui.script.now,
+    );
+    ui.start();
+    let messages = &ui.shell.state.toasts;
+    assert!(messages.iter().any(|t| t.text.contains("roto")));
+    ui.keys("m");
+    assert!(ui.screen().contains('★'), "the user's own art is marked");
+}
+
+#[test]
+fn the_gallery_previews_and_cancelling_restores() {
+    let (mut ui, saved) = recalled(Settings::default(), false);
+    ui.keys("m");
+    assert!(ui.screen().contains("Galería") && ui.screen().contains("Al azar"));
+    ui.keys("j");
+    ui.ms(1200);
+    assert!(saved.borrow().is_empty(), "a preview is not a choice");
+    ui.key(KeyCode::Esc);
+    ui.ms(1200);
+    assert_eq!(ui.shell.scenery.pinned(), [None, None]);
+    assert!(saved.borrow().is_empty());
+
+    ui.keys("mj");
+    ui.enter();
+    ui.ms(1200);
+    let character = ui.shell.scenery.pinned()[0].clone().expect("chosen");
+    assert_eq!(saved.borrow()[0].character.as_ref(), Some(&character));
+    // Reopening starts on it; the scene tab does not touch it.
+    ui.keys("m");
+    assert_eq!(ui.shell.state.gallery.as_ref().unwrap().cursor[0], 1);
+    ui.key(KeyCode::Tab);
+    ui.keys("Gk");
+    ui.enter();
+    assert_eq!(ui.shell.scenery.pinned()[0].as_ref(), Some(&character));
+    assert!(ui.shell.scenery.pinned()[1].is_some());
+    // "At random" unpins it, and another draw keeps what is pinned.
+    ui.keys("mg");
+    ui.enter();
+    let scene = ui.shell.scenery.pinned()[1].clone();
+    ui.keys("M");
+    assert_eq!(ui.shell.scenery.pinned(), [None, scene]);
+}
+
+#[test]
+fn remembered_art_is_pinned_and_unknown_names_stay_random() {
+    let (mut ui, _) = recalled(Settings::default(), false);
+    ui.keys("mj");
+    ui.enter();
+    let character = ui.shell.scenery.pinned()[0].clone();
+    let settings = Settings {
+        character: character.clone(),
+        scene: Some("no existe".into()),
+        ..Settings::default()
+    };
+    let (ui, _) = recalled(settings, false);
+    assert_eq!(ui.shell.scenery.pinned(), [character, None]);
+}

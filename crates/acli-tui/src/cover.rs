@@ -190,3 +190,6 @@ impl Sink {
         let _ = self.0.flush();
     }
 }
+
+#[cfg(test)]
+mod tests;
