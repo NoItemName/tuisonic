@@ -15,8 +15,12 @@ workspace = true
 acli-app.workspace = true
 acli-config.workspace = true
 acli-desktop.workspace = true
+acli-domain.workspace = true
 acli-player.workspace = true
 acli-subsonic.workspace = true
 acli-tui.workspace = true
 clap.workspace = true
+color-eyre = "0.6"
+rpassword = "7"
+secrecy = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread"] }
