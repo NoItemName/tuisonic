@@ -80,7 +80,9 @@ impl Dec {
         }
         if let Some((start, len_secs)) = edit {
             lead = start;
-            end = Some((len_secs * params.sample_rate.unwrap_or(0) as f64).round() as i64);
+            // Fragmented files write a zero length, meaning "to the end".
+            end = (len_secs > 0.0)
+                .then(|| (len_secs * params.sample_rate.unwrap_or(0) as f64).round() as i64);
         }
         let mut registry = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut registry);
