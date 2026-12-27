@@ -27,19 +27,36 @@ jobs:
       - name: Install toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
-    name: Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Test and coverage (Linux)
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal --component llvm-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The D-Bus tools are for tests that skip themselves without them.
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev dbus-daemon playerctl
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - name: Run tests, covering at least 95 % of the lines
+        run: cargo llvm-cov --workspace --locked --summary-only --fail-under-lines 95
+
+  macos:
+    name: Test (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,7 +68,7 @@ jobs:
         run: cargo test --workspace --locked
 
   msrv:
-    name: MSRV (1.88)
+    name: MSRV (1.90)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -59,10 +76,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Install toolchain
-        run: rustup toolchain install 1.88 --profile minimal
+        run: rustup toolchain install 1.90 --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
       - name: Check with MSRV
-        run: cargo +1.88 check --workspace --locked
+        run: cargo +1.90 check --workspace --locked
 
   deny:
     name: Dependencies (cargo-deny)

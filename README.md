@@ -33,7 +33,7 @@ unitarias, el formato y los lints quedaron para más adelante. Ver el
 
 ## Compilar desde el código fuente
 
-Requisitos: Rust 1.88 o superior, cabeceras de alsa-lib (`libasound2-dev` en
+Requisitos: Rust 1.90 o superior, cabeceras de alsa-lib (`libasound2-dev` en
 Debian o Ubuntu, `alsa-lib` en Arch), `pkg-config` y un compilador de C.
 
 ```sh
