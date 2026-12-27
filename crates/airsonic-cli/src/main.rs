@@ -3,10 +3,12 @@
 //! Only what needs real hardware or a real terminal lives here.
 
 mod desktop;
+mod error;
 mod saved;
 mod session;
 
-use std::io::IsTerminal;
+use std::io::{ErrorKind, IsTerminal, Write};
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use acli_config::Preferences;
@@ -15,10 +17,10 @@ use acli_domain::{MusicSource, Player};
 use acli_player::NativePlayer;
 use acli_tui::Remote;
 use clap::{Parser, Subcommand};
-use color_eyre::eyre::{Result, bail};
 use secrecy::SecretString;
 
 use crate::desktop::Desktop;
+use crate::error::{Result, bail, report};
 use crate::session::{Console, System};
 
 /// Terminal music client for Subsonic-compatible servers.
@@ -37,9 +39,17 @@ enum Command {
     Logout,
 }
 
-fn main() -> Result<()> {
-    color_eyre::install()?;
-    let cli = Cli::parse();
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "{}", report(error.as_ref()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -89,5 +99,8 @@ fn read_password(prompt: &str) -> Result<SecretString> {
     if !std::io::stdin().is_terminal() {
         bail!("falta la contraseña: usá AIRSONIC_PASSWORD o password_command");
     }
-    Ok(SecretString::from(rpassword::prompt_password(prompt)?))
+    match acli_tui::read_hidden(prompt) {
+        Err(error) if error.kind() == ErrorKind::Interrupted => bail!("cancelado"),
+        password => Ok(SecretString::from(password?)),
+    }
 }

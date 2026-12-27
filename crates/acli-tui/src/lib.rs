@@ -4,6 +4,7 @@ mod art;
 mod cover;
 mod keys;
 mod memory;
+mod prompt;
 mod stage;
 mod terminal;
 #[cfg(test)]
@@ -55,6 +56,7 @@ enum Reply {
 }
 
 pub use memory::Memory;
+pub use prompt::read_hidden;
 pub use terminal::run;
 
 /// Control of the running interface from outside, such as the desktop's.

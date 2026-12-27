@@ -7,9 +7,10 @@ use std::sync::Arc;
 use acli_config::{Config, ConfigError, Server};
 use acli_domain::{MusicSource, SourceError};
 use acli_subsonic::SubsonicSource;
-use color_eyre::eyre::{Result, bail, eyre};
 use secrecy::SecretString;
 use tokio::runtime::Runtime;
+
+use crate::error::{Error, Result, bail};
 
 /// Where the configuration and the password are kept.
 pub(crate) trait Profile {
@@ -169,8 +170,8 @@ fn connect(
     runtime
         .block_on(source.ping())
         .map_err(|error| match error {
-            SourceError::Auth => eyre!("usuario o contraseña incorrectos"),
-            other => eyre!("no se pudo conectar: {other}"),
+            SourceError::Auth => Error::from("usuario o contraseña incorrectos"),
+            other => format!("no se pudo conectar: {other}").into(),
         })?;
     Ok(Arc::new(source))
 }

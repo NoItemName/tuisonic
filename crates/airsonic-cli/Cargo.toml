@@ -20,8 +20,6 @@ acli-player.workspace = true
 acli-subsonic.workspace = true
 acli-tui.workspace = true
 clap.workspace = true
-color-eyre = "0.6"
-rpassword = "7"
 secrecy = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 

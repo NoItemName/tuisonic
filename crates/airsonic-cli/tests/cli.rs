@@ -314,6 +314,29 @@ fn a_real_login_writes_the_server_but_never_the_password() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn control_c_at_the_password_cancels_the_login() {
+    if !available("script", "the cancelled login test") {
+        return;
+    }
+    let home = TempDir::new().unwrap();
+
+    let (success, screen) = login_on_a_terminal(
+        home.path(),
+        &[
+            ("Servidor", "http://127.0.0.1:1"),
+            ("Usuario", "ana"),
+            ("Contraseña de ana", "sesa\u{3}"),
+        ],
+    );
+
+    assert!(!success);
+    assert!(screen.contains("Error: cancelado"), "{screen}");
+    assert!(!screen.contains("sesa"), "echoed: {screen}");
+    assert!(!home.path().join("airsonic-cli").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn without_a_sound_device_playing_fails_cleanly() {
     let (_runtime, server) = server();
     let home = with_config(&server.uri());
