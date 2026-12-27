@@ -56,7 +56,7 @@ impl Sky<'_> {
     }
 
     fn stars(&self, canvas: &mut Canvas) {
-        let now = self.motion.now as f32;
+        let now = self.motion.drift();
         for i in 0..Self::count(canvas, 170) {
             let x = (unit(i, 1) * canvas.width as f32) as i32;
             let y = (unit(i, 2) * canvas.height as f32 * 0.75) as i32;
@@ -78,7 +78,7 @@ impl Sky<'_> {
     }
 
     fn fog(&self, canvas: &mut Canvas) {
-        let now = self.motion.now as f32;
+        let now = self.motion.drift();
         let height = canvas.height as f32;
         // Three drifting bands near the bottom.
         for (band, (centre, speed)) in [(0.66, 2.5), (0.80, -4.0), (0.93, 6.0)].into_iter().enumerate() {
@@ -101,7 +101,7 @@ impl Sky<'_> {
     }
 
     fn rain(&self, canvas: &mut Canvas) {
-        let now = self.motion.now as f32;
+        let now = self.motion.drift();
         let drops = Self::count(canvas, 110) as f32 * (0.55 + 0.45 * self.motion.level);
         let height = canvas.height;
         let ground = self
@@ -138,7 +138,7 @@ impl Sky<'_> {
     }
 
     fn snow(&self, canvas: &mut Canvas) {
-        let now = self.motion.now as f32;
+        let now = self.motion.drift();
         let span = canvas.height as f32 + 4.0;
         let wind = self.motion.bass * 6.0;
         for i in 0..Self::count(canvas, 120) {
@@ -154,7 +154,7 @@ impl Sky<'_> {
     }
 
     fn embers(&self, canvas: &mut Canvas) {
-        let now = self.motion.now as f32;
+        let now = self.motion.drift();
         let height = canvas.height as f32;
         let total = Self::count(canvas, 220) as f32 * (0.4 + 0.6 * self.motion.bass);
         for i in 0..total as u64 {
@@ -169,7 +169,7 @@ impl Sky<'_> {
     }
 
     fn fireflies(&self, canvas: &mut Canvas) {
-        let now = self.motion.now as f32;
+        let now = self.motion.drift();
         let (w, h) = (canvas.width as f32, canvas.height as f32);
         for i in 0..Self::count(canvas, 600).max(3) {
             let phase = unit(i, 3) * TAU;
@@ -189,7 +189,7 @@ impl Sky<'_> {
 
     /// A soft glow over the scene, never a white flash.
     fn lightning(&self, canvas: &mut Canvas) {
-        let Some(flash) = self.motion.flash else {
+        let Some(flash) = self.motion.flash.filter(|_| !self.motion.calm) else {
             return;
         };
         let age = (self.motion.now - flash) as f32;

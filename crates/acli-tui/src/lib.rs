@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use acli_app::{ALBUM_PAGE, Action, Effect, Focus, Items, Msg, Request, State, update};
+use acli_app::{ALBUM_PAGE, Action, Effect, Focus, Items, Motion, Msg, Request, State, update};
 use acli_art::Mood;
 use acli_domain::{
     AlbumOrder, CoverId, MusicSource, PlayState, Player, PlayerEvent, SearchResults, Song,
@@ -41,6 +41,10 @@ const FRAME: Duration = Duration::from_millis(33);
 /// Slower pace while the stage is on screen.
 const STAGE_FRAME: Duration = Duration::from_millis(50);
 const IDLE: Duration = Duration::from_millis(200);
+/// Stage pace with reduced animations: 8 frames per second.
+const CALM_FRAME: Duration = Duration::from_millis(125);
+/// How often playback is looked at when nothing animates.
+const STILL_POLL: Duration = Duration::from_millis(100);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// Results coming back from background tasks.
@@ -67,6 +71,7 @@ pub fn run(
     events: Receiver<PlayerEvent>,
     runtime: Handle,
     remote: Option<Box<dyn Remote>>,
+    still: bool,
 ) -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
     // ratatui restores the screen on panic; mouse capture is ours to undo.
@@ -81,6 +86,9 @@ pub fn run(
         .and_then(|()| {
             let mut shell = Shell::new(source, player, runtime);
             shell.remote = remote;
+            if still {
+                shell.state.motion = Motion::Off;
+            }
             shell.graphics = graphics;
             shell.main_loop(&mut terminal, &events)
         });
@@ -156,6 +164,7 @@ impl Shell {
             self.execute(effect);
         }
         self.scenery.sync(self.state.gallery.as_mut());
+        self.scenery.animate(self.state.motion);
     }
 
     fn mood(&self) -> Mood {
@@ -311,9 +320,16 @@ impl Shell {
 
             let sound = playing || self.analyser.active();
             let stage = self.hits.stage;
-            let animating =
-                self.focused && (stage || self.state.viz != acli_app::Viz::Off && sound);
-            let frame = if stage { STAGE_FRAME } else { FRAME };
+            let motion = self.state.motion;
+            let visualising = self.state.viz != acli_app::Viz::Off && sound;
+            let animating = self.focused && motion != Motion::Off && (stage || visualising);
+            let frame = match (stage, motion) {
+                (false, _) => FRAME,
+                (true, Motion::Reduced) if !visualising => CALM_FRAME,
+                (true, _) => STAGE_FRAME,
+            };
+            // Changes that are not animation do not wait for a slow frame.
+            let soonest = frame.min(STAGE_FRAME);
             let elapsed = last_frame.elapsed();
             if animating && elapsed >= frame {
                 if sound {
@@ -323,7 +339,7 @@ impl Shell {
                 }
                 dirty = true;
             }
-            if dirty && (elapsed >= frame || !animating) {
+            if dirty && (elapsed >= soonest || !animating) {
                 self.draw(terminal)?;
                 if let Some(job) = self.graphics.job() {
                     let replies = self.replies.0.clone();
@@ -338,7 +354,10 @@ impl Shell {
             }
 
             let timeout = if animating {
-                frame.saturating_sub(last_frame.elapsed())
+                let next = if dirty { soonest } else { frame };
+                next.saturating_sub(last_frame.elapsed())
+            } else if motion == Motion::Off && playing && self.pending == 0 {
+                STILL_POLL
             } else if playing || self.pending > 0 || self.state.search_due.is_some() {
                 FRAME
             } else {

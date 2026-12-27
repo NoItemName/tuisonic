@@ -72,6 +72,18 @@ pub enum Viz {
     Off,
 }
 
+/// How much the interface animates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motion {
+    /// Everything.
+    #[default]
+    Full,
+    /// Calm stage.
+    Reduced,
+    /// Still picture and no visualiser.
+    Off,
+}
+
 /// Something the user asked for, from the keyboard or the mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -139,6 +151,8 @@ pub enum Action {
     ShuffleArt,
     /// Cycle the visualiser.
     CycleViz,
+    /// Cycle the animation level.
+    CycleMotion,
     /// Toggle the full screen view.
     FullScreen,
     /// Show or hide the cover.
@@ -385,6 +399,8 @@ pub struct State {
     pub full: bool,
     /// Visualiser mode.
     pub viz: Viz,
+    /// Animation level.
+    pub motion: Motion,
     /// The cover is switched off.
     pub hide_cover: bool,
     /// Pending messages.

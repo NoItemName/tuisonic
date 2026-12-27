@@ -162,7 +162,7 @@ pub(crate) fn character(
     } else {
         anim.frame_at(motion.now)
     };
-    let hop = if dancing && used == Mood::Idle {
+    let hop = if dancing && used == Mood::Idle && !motion.calm {
         ((position.fract() * std::f64::consts::PI).sin() * 3.0).round() as i32 / k
     } else {
         0

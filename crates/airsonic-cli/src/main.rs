@@ -67,8 +67,14 @@ fn play(runtime: &tokio::runtime::Runtime) -> Result<()> {
         events,
         runtime.handle().clone(),
         remote,
+        no_motion(),
     )?;
     Ok(())
+}
+
+/// Whether `NO_MOTION` asks for a still interface.
+fn no_motion() -> bool {
+    std::env::var_os("NO_MOTION").is_some_and(|v| !v.is_empty())
 }
 
 /// Connects the desktop media controls with the interface.

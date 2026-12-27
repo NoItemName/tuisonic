@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
-use acli_app::Gallery;
-use acli_art::{Audio, Kind, Mood, Stage};
+use acli_app::{Gallery, Motion};
+use acli_art::{Animation, Audio, Kind, Mood, Stage};
 use ratatui::{buffer::Buffer, layout::Rect};
 
 /// Gallery tabs, in order.
@@ -42,6 +42,15 @@ impl Scenery {
     pub(crate) fn render(&mut self, buf: &mut Buffer, area: Rect, character: Rect) {
         let now = self.started.elapsed();
         self.stage.render(buf, area, character, self.mood, &self.audio, now);
+    }
+
+    /// Sets how much the stage moves.
+    pub(crate) fn animate(&mut self, motion: Motion) {
+        self.stage.set_animation(match motion {
+            Motion::Full => Animation::Full,
+            Motion::Reduced => Animation::Reduced,
+            Motion::Off => Animation::Off,
+        });
     }
 
     /// Picks other random art.

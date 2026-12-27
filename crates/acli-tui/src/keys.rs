@@ -63,6 +63,7 @@ pub(crate) const BINDINGS: &[Binding] = &[
     bind(&[C('M')], "M", Action::ShuffleArt, "Otro arte al azar"),
     bind(&[C('v')], "v", Action::CycleViz, "Cambiar visualizador"),
     bind(&[C('V'), C('F'), C('f')], "V F", Action::FullScreen, "Pantalla completa"),
+    bind(&[C('x')], "x", Action::CycleMotion, "Animaciones: nivel"),
     bind(&[C('c')], "c", Action::ToggleCover, "Mostrar / ocultar carátula"),
     bind(&[C('?')], "?", Action::Help, "Ayuda"),
     bind(&[C('q')], "q Ctrl+C", Action::Quit, "Salir"),

@@ -75,6 +75,18 @@ pub struct Entry {
     pub personal: bool,
 }
 
+/// How much the stage moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Animation {
+    /// Everything.
+    #[default]
+    Full,
+    /// No lightning or beat reactions, slow effects, 8 frames per second.
+    Reduced,
+    /// A still picture.
+    Off,
+}
+
 /// The library plus whatever is on stage now.
 #[derive(Debug, Default)]
 pub struct Stage {
@@ -85,6 +97,7 @@ pub struct Stage {
     scene: Picker,
     motion: Motion,
     canvas: Canvas,
+    animation: Animation,
 }
 
 impl Stage {
@@ -138,6 +151,11 @@ impl Stage {
         }
     }
 
+    /// Sets how much the stage moves.
+    pub fn set_animation(&mut self, animation: Animation) {
+        self.animation = animation;
+    }
+
     /// Picks other random art right now, without repeating until all were seen.
     /// Pinned kinds do not change.
     pub fn shuffle(&mut self) {
@@ -158,7 +176,15 @@ impl Stage {
         audio: &Audio,
         now: Duration,
     ) {
+        let still = Audio::default();
+        let (audio, now) = match self.animation {
+            Animation::Full => (audio, now),
+            // Time advances in steps, however often the screen is drawn.
+            Animation::Reduced => (&still, Duration::from_millis(now.as_millis() as u64 / 125 * 125)),
+            Animation::Off => (&still, Duration::ZERO),
+        };
         self.motion.update(audio, now);
+        self.motion.calm = self.animation != Animation::Full;
         let visible = area.intersection(buf.area);
         if visible.is_empty() {
             return;

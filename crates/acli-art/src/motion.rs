@@ -17,6 +17,8 @@ pub(crate) struct Motion {
     beats: u64,
     /// Last lightning.
     pub(crate) flash: Option<f64>,
+    /// No lightning, no hops and slow effects.
+    pub(crate) calm: bool,
 }
 
 impl Default for Motion {
@@ -30,11 +32,17 @@ impl Default for Motion {
             interval: 0.5,
             beats: 0,
             flash: None,
+            calm: false,
         }
     }
 }
 
 impl Motion {
+    /// Time that drives the particles.
+    pub(crate) fn drift(&self) -> f32 {
+        (self.now * if self.calm { 0.4 } else { 1.0 }) as f32
+    }
+
     pub(crate) fn update(&mut self, audio: &Audio, now: Duration) {
         let now = now.as_secs_f64();
         if now < self.now {

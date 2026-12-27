@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use acli_app::{Action, Focus, Items, Load, Repeat, Row, Section, State, Viz};
+use acli_app::{Action, Focus, Items, Load, Motion, Repeat, Row, Section, State, Viz};
 use acli_domain::{PlayState, Song, Waveform};
 use ratatui::{
     Frame,
@@ -109,6 +109,11 @@ fn panel(f: &mut Frame, area: Rect, title: String, focused: bool, accent: Color)
 fn clock(d: Duration) -> String {
     let s = d.as_secs();
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// The visualiser to draw; none without animations.
+fn viz(state: &State) -> Viz {
+    if state.motion == Motion::Off { Viz::Off } else { state.viz }
 }
 
 fn current_song(state: &State) -> Option<&Song> {
@@ -544,7 +549,7 @@ fn now_playing(
     }
     let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
     f.render_widget(Paragraph::new(details(state, accent, info.width)).centered(), info);
-    view.analyser.draw(f.buffer_mut(), spectrum, state.viz, accent);
+    view.analyser.draw(f.buffer_mut(), spectrum, viz(state), accent);
 }
 
 /// The stage as a backdrop, the cover framed at the left, the character in the
@@ -557,7 +562,7 @@ fn full_screen(
     accent: Color,
     hits: &mut Hits,
 ) {
-    let band = if state.viz == Viz::Off { 0 } else { (area.height / 5).max(3) };
+    let band = if viz(state) == Viz::Off { 0 } else { (area.height / 5).max(3) };
     let [upper, spectrum] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(band)]).areas(area);
     // Borders plus a blank row and three of text.
@@ -590,7 +595,7 @@ fn full_screen(
     }
     let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
     f.render_widget(Paragraph::new(details(state, accent, info.width)).centered(), info);
-    view.analyser.draw(f.buffer_mut(), spectrum, state.viz, accent);
+    view.analyser.draw(f.buffer_mut(), spectrum, viz(state), accent);
 }
 
 fn bottom(
@@ -700,7 +705,7 @@ fn options_row(
         Span::styled(format!("  {format}"), Style::new().fg(DIM)),
     ]);
     f.render_widget(Paragraph::new(line), left);
-    let mini = if state.viz == Viz::Off { Viz::Off } else { Viz::Spectrum };
+    let mini = if viz(state) == Viz::Off { Viz::Off } else { Viz::Spectrum };
     view.analyser.draw(f.buffer_mut(), spectrum, mini, accent);
     text(f, hint, " ? ayuda", DIM, false);
 }

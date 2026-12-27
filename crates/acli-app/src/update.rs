@@ -3,7 +3,7 @@ use std::time::Duration;
 use acli_domain::{PlayState, PlayerEvent};
 
 use crate::{
-    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Msg, Page, Repeat, Request, Row, Section,
+    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, Repeat, Request, Row, Section,
     State, Toast, Viz,
 };
 
@@ -649,6 +649,15 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::Ambient => {
             state.ambient = !state.ambient;
             state.help = false;
+        }
+        Action::CycleMotion => {
+            let (next, name) = match state.motion {
+                Motion::Full => (Motion::Reduced, "reducidas"),
+                Motion::Reduced => (Motion::Off, "apagadas"),
+                Motion::Off => (Motion::Full, "completas"),
+            };
+            state.motion = next;
+            toast(state, format!("Animaciones: {name}"));
         }
         Action::CycleViz => {
             state.viz = match state.viz {
