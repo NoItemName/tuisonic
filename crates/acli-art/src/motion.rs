@@ -101,3 +101,6 @@ impl Motion {
             .map_or(0.0, |gap| (1.0 - gap as f32 / 0.35).max(0.0))
     }
 }
+
+#[cfg(test)]
+mod tests;

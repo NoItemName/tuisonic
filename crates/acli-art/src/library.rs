@@ -640,3 +640,6 @@ fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(Stri
     }
     sources.into_iter().collect()
 }
+
+#[cfg(test)]
+mod tests;

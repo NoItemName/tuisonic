@@ -224,3 +224,6 @@ fn glyph(canvas: &mut Canvas, x: i32, y: i32, rows: &[&str], colour: [u8; 3]) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

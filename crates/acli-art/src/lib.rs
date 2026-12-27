@@ -245,3 +245,6 @@ impl Stage {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

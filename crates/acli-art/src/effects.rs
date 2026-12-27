@@ -216,3 +216,6 @@ impl Sky<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -69,3 +69,6 @@ impl Picker {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
