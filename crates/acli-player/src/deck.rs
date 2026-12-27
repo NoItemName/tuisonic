@@ -11,7 +11,7 @@ use symphonia::core::formats::SeekMode;
 
 use crate::convert::Convert;
 use crate::dec::Dec;
-use crate::http::Source;
+use crate::http::{Source, Tap};
 
 /// Chunks decoded ahead of the output ring.
 const AHEAD: usize = 4;
@@ -19,6 +19,8 @@ const AHEAD: usize = 4;
 /// What a deck reports. Epochs tell stale audio from audio after the last seek.
 pub(crate) enum Msg {
     Duration(Duration),
+    /// Access to the download, for analysis.
+    Tap(Tap),
     /// Interleaved samples in the device format.
     Pcm(u32, Vec<f32>),
     End(u32),
@@ -87,6 +89,7 @@ impl Worker {
         let (source, mime) =
             Source::open(client, track.url.clone(), self.cancel.clone()).map_err(|e| e.to_string())?;
         let progress = source.progress();
+        self.send_last(Msg::Tap(source.tap()));
         let fail = |e: symphonia::core::errors::Error| format!("cannot decode: {e}");
         let mut dec = Dec::open(Box::new(source), &mime, track.suffix.as_deref()).map_err(fail)?;
         let duration = dec.duration_secs();

@@ -8,7 +8,9 @@ use acli_domain::{PlayState, PlayerEvent, PlayerStatus, Track};
 use reqwest::blocking::Client;
 
 use crate::deck::{Deck, Msg};
+use crate::http::Tap;
 use crate::output::{self, Controls, Output};
+use crate::wave::{Shown, Waves};
 
 /// How long before the end the prepared track starts loading.
 const PRELOAD: Duration = Duration::from_secs(8);
@@ -31,6 +33,8 @@ struct Slot {
     /// Output frame at which that frame was pushed.
     start: Option<u64>,
     duration: Option<Duration>,
+    /// Access to the download, once it has started.
+    tap: Option<Tap>,
     pending: Vec<f32>,
     offset: usize,
     /// Nothing more will come.
@@ -55,6 +59,7 @@ struct Engine {
     /// The prepared track, loading or not yet.
     prepared: Option<(Track, Option<Deck>)>,
     reopened: Option<Instant>,
+    waves: Waves,
 }
 
 /// Opens the device and runs until shutdown. `ready` receives the outcome of opening.
@@ -62,6 +67,7 @@ pub(crate) fn run(
     commands: &Receiver<Command>,
     controls: Arc<Controls>,
     status: Arc<Mutex<PlayerStatus>>,
+    wave: Shown,
     events: Sender<PlayerEvent>,
     ready: &Sender<Result<(), crate::PlayerError>>,
 ) {
@@ -92,6 +98,7 @@ pub(crate) fn run(
         next: None,
         prepared: None,
         reopened: None,
+        waves: Waves::new(wave),
     };
     loop {
         match commands.recv_timeout(Duration::from_millis(10)) {
@@ -113,6 +120,7 @@ impl Engine {
             base: at,
             start: None,
             duration: None,
+            tap: None,
             pending: Vec::new(),
             offset: 0,
             ended: false,
@@ -184,6 +192,7 @@ impl Engine {
         if slot.failed {
             slot.deck = self.spawn(&slot.track, to);
             slot.epoch = 0;
+            slot.tap = None;
             slot.failed = false;
         }
         self.current = Some(slot);
@@ -221,6 +230,7 @@ impl Engine {
             }
             match slot.deck.msgs.try_recv() {
                 Ok(Msg::Duration(d)) => slot.duration = Some(d),
+                Ok(Msg::Tap(tap)) => slot.tap = Some(tap),
                 Ok(Msg::Pcm(epoch, pcm)) if epoch == slot.epoch => {
                     slot.pending = pcm;
                     slot.offset = 0;
@@ -247,6 +257,8 @@ impl Engine {
         if !self.flushing() {
             self.advance();
         }
+        let current = self.current.as_ref();
+        self.waves.follow(current.map(|c| &c.track), current.and_then(|c| c.tap.as_ref()));
         self.publish();
     }
 

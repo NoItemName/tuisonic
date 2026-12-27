@@ -6,6 +6,7 @@ mod deck;
 mod engine;
 mod http;
 mod output;
+mod wave;
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use acli_domain::{PlayState, Player, PlayerEvent, PlayerStatus, Track};
+use acli_domain::{PlayState, Player, PlayerEvent, PlayerStatus, Track, Waveform};
 
 use crate::engine::Command;
 use crate::output::Controls;
@@ -37,6 +38,7 @@ pub struct NativePlayer {
     commands: Sender<Command>,
     controls: Arc<Controls>,
     status: Arc<Mutex<PlayerStatus>>,
+    wave: wave::Shown,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -49,13 +51,14 @@ impl NativePlayer {
         let (ready, opened) = channel();
         let controls = Arc::new(Controls::new(VOLUME));
         let status = Arc::new(Mutex::new(PlayerStatus::default()));
-        let (c, s) = (controls.clone(), status.clone());
+        let wave = wave::Shown::default();
+        let (c, s, w) = (controls.clone(), status.clone(), wave.clone());
         let thread = thread::Builder::new()
             .name("acli-player".into())
-            .spawn(move || engine::run(&command_rx, c, s, events, &ready))
+            .spawn(move || engine::run(&command_rx, c, s, w, events, &ready))
             .map_err(|e| PlayerError::Thread(e.to_string()))?;
         opened.recv().map_err(|e| PlayerError::Thread(e.to_string()))??;
-        Ok((Self { commands, controls, status, thread: Some(thread) }, event_rx))
+        Ok((Self { commands, controls, status, wave, thread: Some(thread) }, event_rx))
     }
 
     fn send(&self, command: Command) {
@@ -108,6 +111,10 @@ impl Player for NativePlayer {
         let mut status = *self.status.lock().unwrap_or_else(PoisonError::into_inner);
         status.volume = self.controls.volume();
         status
+    }
+
+    fn waveform(&self) -> Option<Arc<Waveform>> {
+        self.wave.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn samples(&self, out: &mut [f32]) {

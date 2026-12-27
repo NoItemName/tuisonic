@@ -93,6 +93,25 @@ fn cancelled_error() -> io::Error {
 pub(crate) struct Source {
     shared: Arc<Shared>,
     pos: u64,
+    /// Set on a secondary reader: it never steers or cancels the download.
+    passive: Option<Arc<AtomicBool>>,
+}
+
+/// A handle from which secondary readers of a download are made.
+#[derive(Clone)]
+pub(crate) struct Tap(Arc<Shared>);
+
+impl Tap {
+    /// Whether both come from the same download.
+    pub(crate) fn same(&self, other: &Tap) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// A reader from the start that waits for bytes until `stop` is set, and the content type.
+    pub(crate) fn reader(&self, stop: Arc<AtomicBool>) -> (Source, String) {
+        let mime = self.0.lock().mime.clone().unwrap_or_default();
+        (Source { shared: self.0.clone(), pos: 0, passive: Some(stop) }, mime)
+    }
 }
 
 /// A cheap view of how much of a download is local.
@@ -141,7 +160,12 @@ impl Source {
             s = shared.wait(s);
         };
         drop(s);
-        Ok((Self { shared, pos: 0 }, mime))
+        Ok((Self { shared, pos: 0, passive: None }, mime))
+    }
+
+    /// A handle for secondary readers.
+    pub(crate) fn tap(&self) -> Tap {
+        Tap(self.shared.clone())
     }
 
     /// A handle to query download progress after the source is given away.
@@ -152,7 +176,9 @@ impl Source {
 
 impl Drop for Source {
     fn drop(&mut self) {
-        self.shared.cancel.store(true, Relaxed);
+        if self.passive.is_none() {
+            self.shared.cancel.store(true, Relaxed);
+        }
     }
 }
 
@@ -160,7 +186,11 @@ impl Read for Source {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut s = self.shared.lock();
         loop {
-            if self.shared.cancelled() {
+            let stopped = match &self.passive {
+                Some(stop) => stop.load(Relaxed),
+                None => self.shared.cancelled(),
+            };
+            if stopped {
                 return Err(cancelled_error());
             }
             if s.len.is_some_and(|l| self.pos >= l) {
@@ -176,7 +206,11 @@ impl Read for Source {
             if let Some(e) = &s.error {
                 return Err(io::Error::other(e.clone()));
             }
-            if s.ranges_ok && s.len.is_some() && (self.pos < s.at || self.pos - s.at > SKIP) {
+            // A secondary reader can use what is left on disk, but nothing more will come.
+            if self.shared.cancelled() {
+                return Err(cancelled_error());
+            }
+            if self.passive.is_none() && s.ranges_ok && s.len.is_some() && (self.pos < s.at || self.pos - s.at > SKIP) {
                 s.want = Some(self.pos);
             }
             s = self.shared.wait(s);
