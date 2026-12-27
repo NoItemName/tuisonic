@@ -34,6 +34,8 @@ struct Tuning {
     /// First pause between two attempts; it doubles up to `backoff_max`.
     backoff: Duration,
     backoff_max: Duration,
+    /// Data this many bytes ahead of the download is waited for, not requested.
+    skip: u64,
     /// How long the device may skip callbacks while playing before it is reopened.
     silence: Duration,
     /// A device lost again within this time is given up on.
@@ -52,6 +54,7 @@ impl Default for Tuning {
             patience: Duration::from_secs(30),
             backoff: Duration::from_millis(500),
             backoff_max: Duration::from_secs(5),
+            skip: 256 * 1024,
             silence: Duration::from_secs(2),
             reopen_window: Duration::from_secs(5),
             preload: Duration::from_secs(8),

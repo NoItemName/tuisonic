@@ -149,8 +149,19 @@ impl Worker {
                     } else {
                         SeekMode::Accurate
                     };
+                    let mut sought = dec.seek(secs, mode);
+                    // Without a length there is no going back: start over on what
+                    // is already on disk and read forward to the target.
+                    if sought.is_err() && !progress.has_length() {
+                        let again = progress.rewound(self.seeking.clone());
+                        let suffix = track.suffix.as_deref();
+                        if let Ok(again) = Dec::open(Box::new(again), &mime, suffix) {
+                            dec = again;
+                            sought = dec.seek(secs, SeekMode::Accurate);
+                        }
+                    }
                     // A newer seek cuts this one short; that is not a failure.
-                    if dec.seek(secs, mode).is_err() && !self.seeking.pending() {
+                    if sought.is_err() && !self.seeking.pending() {
                         // Past the last packet: treat it as the end of the track.
                         if duration.is_some_and(|d| secs >= d - 0.5) {
                             ended = true;

@@ -1,7 +1,7 @@
 //! Progressive download into an anonymous temp file, readable while it fills.
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize,Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,8 +13,6 @@ use symphonia::core::io::MediaSource;
 
 use crate::Tuning;
 
-/// Data this close ahead of the download is waited for instead of requested.
-const SKIP: u64 = 256 * 1024;
 const REFUSED: &str = "the server refused the stream";
 
 /// The HTTP client and how patient downloads are with it.
@@ -83,9 +81,11 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     cancel: Arc<AtomicBool>,
-    /// The playback reader is gone. Kept apart from `cancel`, which the deck
-    /// still reads to decide whether to report its error.
-    closed: AtomicBool,
+    /// Playback readers alive; at none the download ends. Kept apart from
+    /// `cancel`, which the deck still reads to decide whether to report its error.
+    readers: AtomicUsize,
+    /// See `Tuning::skip`.
+    skip: u64,
 }
 
 /// Lets a seek interrupt a read that is waiting for the network.
@@ -118,7 +118,7 @@ impl Shared {
     }
 
     fn cancelled(&self) -> bool {
-        self.cancel.load(Relaxed) || self.closed.load(Relaxed)
+        self.cancel.load(Relaxed) || self.readers.load(Relaxed) == 0
     }
 }
 
@@ -171,6 +171,22 @@ impl Tap {
 pub(crate) struct Progress(Arc<Shared>);
 
 impl Progress {
+    /// Whether the size of the file is known.
+    pub(crate) fn has_length(&self) -> bool {
+        self.0.lock().len.is_some()
+    }
+
+    /// Another playback reader, from the start.
+    pub(crate) fn rewound(&self, seeking: Arc<Seeking>) -> Source {
+        self.0.readers.fetch_add(1, Relaxed);
+        Source {
+            shared: self.0.clone(),
+            pos: 0,
+            passive: None,
+            seeking: Some(seeking),
+        }
+    }
+
     /// Fraction of the file available contiguously from its start.
     pub(crate) fn local_fraction(&self) -> f64 {
         let s = self.0.lock();
@@ -202,7 +218,8 @@ impl Source {
             state: Mutex::new(state),
             changed: Condvar::new(),
             cancel,
-            closed: false.into(),
+            readers: 1.into(),
+            skip: http.tuning.skip,
         });
         let worker = shared.clone();
         thread::Builder::new()
@@ -252,7 +269,7 @@ impl Source {
 impl Drop for Source {
     fn drop(&mut self) {
         if self.passive.is_none() {
-            self.shared.closed.store(true, Relaxed);
+            self.shared.readers.fetch_sub(1, Relaxed);
         }
     }
 }
@@ -291,7 +308,7 @@ impl Read for Source {
             if self.passive.is_none()
                 && s.ranges_ok
                 && s.len.is_some()
-                && (self.pos < s.at || self.pos - s.at > SKIP)
+                && (self.pos < s.at || self.pos - s.at > self.shared.skip)
             {
                 s.want = Some(self.pos);
             }
