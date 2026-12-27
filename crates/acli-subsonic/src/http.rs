@@ -116,6 +116,7 @@ impl Http {
     ) -> Result<Body, SourceError> {
         let mut url = self.signed(endpoint, params, password_mode);
         url.query_pairs_mut().append_pair("f", "json");
+        let secrets = self.secrets(&url);
         let response = self.client.get(url).send().await.map_err(network)?;
         let status = response.status();
         if status.is_redirection() || matches!(status.as_u16(), 404 | 405) {
@@ -150,8 +151,26 @@ impl Http {
             {
                 Err(failed())
             }
-            result => result.map(Body::Data),
+            result => result
+                .map(Body::Data)
+                .map_err(|error| withhold(error, &secrets)),
         }
+    }
+
+    /// Everything a server message must not repeat.
+    fn secrets(&self, url: &Url) -> Vec<String> {
+        let password = self.password.expose_secret();
+        let mut secrets = vec!["://".to_owned()];
+        if !password.is_empty() {
+            secrets.push(password.to_owned());
+            secrets.push(hex(password.as_bytes()));
+        }
+        secrets.extend(
+            url.query_pairs()
+                .filter(|(key, _)| key == "t" || key == "s")
+                .map(|(_, value)| value.into_owned()),
+        );
+        secrets
     }
 
     /// Performs a request, switching to password authentication if the server asks for it.
@@ -202,6 +221,21 @@ fn is_local(ip: IpAddr) -> bool {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Server messages are shown to the user, and some echo the request.
+fn withhold(error: SourceError, secrets: &[String]) -> SourceError {
+    match error {
+        SourceError::Server { code, message }
+            if secrets.iter().any(|secret| message.contains(secret)) =>
+        {
+            SourceError::Server {
+                code,
+                message: "(server message withheld)".to_owned(),
+            }
+        }
+        other => other,
+    }
 }
 
 /// A transport error without its URL, which would carry the credentials.
