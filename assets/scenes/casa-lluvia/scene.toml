@@ -1,0 +1,9 @@
+name = "Casa bajo la lluvia"
+author = "placeholder"
+license = "GPL-3.0-or-later"
+tags = ["noche", "tranquilo"]
+effects = ["rain"]
+ground = 83
+
+[lights]
+react = "bass"

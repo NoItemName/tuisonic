@@ -1,0 +1,9 @@
+name = "Ciudad neón"
+author = "placeholder"
+license = "GPL-3.0-or-later"
+tags = ["noche", "ciudad"]
+effects = ["fog", "rain"]
+ground = 82
+
+[lights]
+react = "beat"

@@ -1,0 +1,13 @@
+name = "Gato"
+author = "placeholder"
+license = "GPL-3.0-or-later"
+tags = ["animales"]
+
+[dance]
+beats = 4
+
+[sleep]
+fps = 1
+
+[offline]
+fps = 2

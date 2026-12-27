@@ -1,0 +1,9 @@
+name = "Castillo de noche"
+author = "placeholder"
+license = "GPL-3.0-or-later"
+tags = ["noche", "fantasia"]
+effects = ["stars", "fireflies"]
+ground = 84
+
+[lights]
+react = "flicker"
