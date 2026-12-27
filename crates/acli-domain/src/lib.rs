@@ -7,3 +7,6 @@ mod source;
 pub use model::*;
 pub use player::*;
 pub use source::*;
+
+#[cfg(test)]
+mod tests;

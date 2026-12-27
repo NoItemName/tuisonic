@@ -1,0 +1,173 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::{
+    Album, AlbumId, AlbumOrder, ArtistId, CoverId, PlayState, Player, PlayerStatus, PlaylistId,
+    SecretUrl, SongId, SourceError, Track, Waveform,
+};
+
+const SECRET: &str = "https://music.example.test/rest/stream?u=sesame&t=abc&s=xyz";
+
+#[test]
+fn secret_url_debug_never_shows_the_url() {
+    let url = SecretUrl::new(SECRET);
+    let debug = format!("{url:?}");
+    assert_eq!(debug, "SecretUrl([REDACTED])");
+    assert!(!debug.contains("sesame"));
+    assert!(!debug.contains("music.example.test"));
+    assert!(!format!("{url:#?}").contains("sesame"));
+}
+
+#[test]
+fn secret_url_hides_itself_inside_containers() {
+    let track = Track {
+        token: 7,
+        url: SecretUrl::new(SECRET),
+        suffix: Some("flac".into()),
+    };
+    let text = format!("{track:?} {:?}", Some(&track.url));
+    assert!(!text.contains("sesame"));
+    assert!(!text.contains("rest/stream"));
+    assert!(text.contains("REDACTED"));
+    assert!(text.contains("token: 7"));
+}
+
+#[test]
+fn secret_url_exposes_the_exact_value_and_compares_by_value() {
+    let from_str = SecretUrl::new("https://a.test/x");
+    let from_string = SecretUrl::new(String::from("https://a.test/x"));
+    assert_eq!(from_str.expose(), "https://a.test/x");
+    assert_eq!(from_str, from_string);
+    assert_ne!(from_str, SecretUrl::new("https://a.test/y"));
+}
+
+#[test]
+fn ids_show_their_raw_value() {
+    let song = SongId("42-abc".into());
+    assert_eq!(song.as_str(), "42-abc");
+    assert_eq!(song.to_string(), "42-abc");
+    assert_eq!(AlbumId("a".into()).to_string(), "a");
+    assert_eq!(ArtistId("b".into()).as_str(), "b");
+    assert_eq!(PlaylistId("p".into()).to_string(), "p");
+    assert_eq!(CoverId("c".into()).as_str(), "c");
+}
+
+#[test]
+fn ids_order_by_value() {
+    let mut ids = vec![AlbumId("b".into()), AlbumId("a".into())];
+    ids.sort();
+    assert_eq!(ids[0].as_str(), "a");
+    assert_eq!(ids[1].as_str(), "b");
+}
+
+#[test]
+fn source_errors_read_well_and_carry_no_credentials() {
+    let cases = [
+        (SourceError::Auth, "wrong user name or password"),
+        (SourceError::Unsupported, "not supported by this server"),
+        (SourceError::NotFound, "not found"),
+        (
+            SourceError::Network("timeout".into()),
+            "network error: timeout",
+        ),
+        (
+            SourceError::Server {
+                code: 40,
+                message: "bad login".into(),
+            },
+            "server error 40: bad login",
+        ),
+        (
+            SourceError::Decode("missing field".into()),
+            "unexpected response: missing field",
+        ),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(error.to_string(), expected);
+        assert!(!format!("{error:?}").contains("sesame"));
+    }
+}
+
+#[test]
+fn defaults_describe_an_idle_player() {
+    let status = PlayerStatus::default();
+    assert_eq!(status.state, PlayState::Stopped);
+    assert_eq!(status.token, None);
+    assert_eq!(status.position, Duration::ZERO);
+    assert_eq!(status.duration, None);
+    assert_eq!(status.volume, 0.0);
+    assert_eq!(status.sample_rate, 0);
+    assert_eq!(PlayState::default(), PlayState::Stopped);
+    assert_eq!(Waveform::default().known, 0);
+    assert!(Waveform::default().peaks.is_empty());
+    assert_eq!(AlbumOrder::Newest, AlbumOrder::Newest);
+}
+
+struct Silent;
+
+impl Player for Silent {
+    fn play(&self, _: Track) {}
+    fn prepare_next(&self, _: Option<Track>) {}
+    fn pause(&self) {}
+    fn resume(&self) {}
+    fn stop(&self) {}
+    fn seek(&self, _: Duration) {}
+    fn set_volume(&self, _: f32) {}
+    fn status(&self) -> PlayerStatus {
+        PlayerStatus::default()
+    }
+    fn samples(&self, out: &mut [f32]) {
+        out.fill(0.0);
+    }
+}
+
+#[test]
+fn player_without_waveform_support_reports_none() {
+    assert!(Silent.waveform().is_none());
+}
+
+#[test]
+fn player_can_report_a_waveform_through_a_trait_object() {
+    struct Drawn;
+    impl Player for Drawn {
+        fn play(&self, _: Track) {}
+        fn prepare_next(&self, _: Option<Track>) {}
+        fn pause(&self) {}
+        fn resume(&self) {}
+        fn stop(&self) {}
+        fn seek(&self, _: Duration) {}
+        fn set_volume(&self, _: f32) {}
+        fn status(&self) -> PlayerStatus {
+            PlayerStatus::default()
+        }
+        fn samples(&self, _: &mut [f32]) {}
+        fn waveform(&self) -> Option<Arc<Waveform>> {
+            Some(Arc::new(Waveform {
+                token: 3,
+                peaks: vec![0.5, 0.0],
+                known: 1,
+            }))
+        }
+    }
+    let player: Box<dyn Player> = Box::new(Drawn);
+    let wave = player.waveform().expect("waveform");
+    assert_eq!(wave.token, 3);
+    assert_eq!(wave.known, 1);
+    assert_eq!(wave.peaks, vec![0.5, 0.0]);
+}
+
+#[test]
+fn album_values_compare_by_content() {
+    let album = Album {
+        id: AlbumId("a1".into()),
+        name: "Name".into(),
+        artist: None,
+        artist_id: None,
+        cover: None,
+        song_count: Some(3),
+        duration: None,
+        year: None,
+        genre: None,
+    };
+    assert_eq!(album.clone(), album);
+}
