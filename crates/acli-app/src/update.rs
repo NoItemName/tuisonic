@@ -332,6 +332,12 @@ fn seek(state: &mut State, to: Duration, fx: &mut Vec<Effect>) {
     fx.push(Effect::Seek(to));
 }
 
+fn set_volume(state: &mut State, volume: f32, fx: &mut Vec<Effect>) {
+    let v = (volume.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+    state.status.volume = v;
+    fx.push(Effect::Volume(v));
+}
+
 fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
     match action {
         Action::Up => move_by(state, state.focus, -1, fx),
@@ -383,6 +389,33 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             }
             PlayState::Stopped => play_index(state, state.queue.current.unwrap_or(0), fx),
         },
+        Action::Play => {
+            if matches!(state.status.state, PlayState::Paused | PlayState::Stopped) {
+                self::action(state, Action::PlayPause, fx);
+            }
+        }
+        Action::Pause => {
+            if matches!(state.status.state, PlayState::Playing | PlayState::Loading) {
+                self::action(state, Action::PlayPause, fx);
+            }
+        }
+        Action::Stop => {
+            if state.status.state != PlayState::Stopped {
+                stop(state, fx);
+            }
+        }
+        Action::SeekBy(micros) => {
+            let by = Duration::from_micros(micros.unsigned_abs());
+            let at = state.status.position;
+            let to = if micros < 0 { at.saturating_sub(by) } else { at.saturating_add(by) };
+            seek(state, to, fx);
+        }
+        Action::SeekTo(to) => seek(state, to, fx),
+        Action::SetVolume(v) => {
+            if v.is_finite() {
+                set_volume(state, v, fx);
+            }
+        }
         Action::Next => {
             if let Some(i) = state.queue.step(1, true) {
                 play_index(state, i, fx);
@@ -404,9 +437,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         }
         Action::VolumeDown | Action::VolumeUp => {
             let step = if action == Action::VolumeUp { 0.05 } else { -0.05 };
-            let v = ((state.status.volume + step).clamp(0.0, 1.0) * 100.0).round() / 100.0;
-            state.status.volume = v;
-            fx.push(Effect::Volume(v));
+            set_volume(state, state.status.volume + step, fx);
         }
         Action::Shuffle => {
             state.queue.shuffle = !state.queue.shuffle;

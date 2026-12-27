@@ -149,6 +149,18 @@ pub enum Action {
     SearchSubmit,
     /// Close the search input.
     SearchCancel,
+    /// Start or resume, never pause.
+    Play,
+    /// Pause, never resume.
+    Pause,
+    /// Stop playback.
+    Stop,
+    /// Seek by a signed number of microseconds.
+    SeekBy(i64),
+    /// Seek to a position of the track.
+    SeekTo(std::time::Duration),
+    /// Set the volume, from 0.0 to 1.0.
+    SetVolume(f32),
 }
 
 /// Data requested from the music source.
