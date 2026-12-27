@@ -239,9 +239,12 @@ impl Shell {
             shown = now;
 
             let toasts = self.state.toasts.len();
+            let due = self.state.search_due.is_some();
             self.dispatch(Msg::Tick(last_tick.elapsed()));
             last_tick = Instant::now();
             dirty |= toasts != self.state.toasts.len();
+            // The search may just have started.
+            dirty |= due != self.state.search_due.is_some();
             dirty |= self.want_cover();
 
             let playing = status.state == PlayState::Playing;
@@ -269,12 +272,17 @@ impl Shell {
 
             let timeout = if animating {
                 FRAME.saturating_sub(last_frame.elapsed())
-            } else if playing || self.pending > 0 {
+            } else if playing || self.pending > 0 || self.state.search_due.is_some() {
                 FRAME
             } else {
                 IDLE
             };
             if event::poll(timeout)? {
+                // Count the wait before a key, or typing would look idle for too long.
+                let toasts = self.state.toasts.len();
+                self.dispatch(Msg::Tick(last_tick.elapsed()));
+                last_tick = Instant::now();
+                dirty |= toasts != self.state.toasts.len();
                 // Drain the backlog so held keys never lag behind.
                 loop {
                     dirty |= self.input(event::read()?);
@@ -317,7 +325,7 @@ impl Shell {
     fn input(&mut self, event: Event) -> bool {
         match event {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
-                let action = keys::action(k, self.state.input.is_some(), self.state.help);
+                let action = keys::action(k, self.state.typing, self.state.help);
                 if let Some(a) = action {
                     self.dispatch(Msg::Action(a));
                 }
@@ -330,10 +338,17 @@ impl Shell {
     }
 
     fn mouse(&mut self, m: MouseEvent) -> bool {
-        if self.state.help || self.state.input.is_some() {
+        if self.state.help {
             return false;
         }
         let at = Position::new(m.column, m.row);
+        // A click anywhere else leaves the search box.
+        if self.state.typing
+            && matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
+            && !self.hits.search.contains(at)
+        {
+            self.dispatch(Msg::Action(Action::SearchBlur));
+        }
         let hits = &self.hits;
         let action = match m.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -353,7 +368,9 @@ impl Shell {
                     .last_click
                     .is_some_and(|(p, t)| p == at && t.elapsed() < DOUBLE_CLICK);
                 self.last_click = (!double).then(|| (at, Instant::now()));
-                if hits.progress.contains(at) {
+                if hits.search.contains(at) {
+                    Some(Action::Search)
+                } else if hits.progress.contains(at) {
                     let x = f32::from(at.x - hits.progress.x);
                     Some(Action::SeekRatio(x / f32::from(hits.progress.width.max(1))))
                 } else if hits.list.contains(at) {

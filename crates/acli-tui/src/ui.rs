@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use acli_app::{Focus, Items, Load, Repeat, Row, Section, State, Viz};
+use acli_app::{Action, Focus, Items, Load, Repeat, Row, Section, State, Viz};
 use acli_domain::{PlayState, Song};
 use ratatui::{
     Frame,
@@ -24,6 +24,8 @@ const ACCENT: Color = Color::Rgb(137, 180, 250);
 /// Clickable areas of the last frame.
 #[derive(Default)]
 pub(crate) struct Hits {
+    /// Search box.
+    pub(crate) search: Rect,
     /// Section rows.
     pub(crate) sidebar: Rect,
     /// List rows.
@@ -111,37 +113,52 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
         return hits;
     }
     let accent = view.accent();
-    let [body, bar] = Layout::vertical([Constraint::Min(0), Constraint::Length(3)]).areas(area);
+    let search_rows = match (state.full, area.height < 24) {
+        (true, _) => 0,
+        (false, true) => 1,
+        (false, false) => 3,
+    };
+    let [search, body, bar] = Layout::vertical([
+        Constraint::Length(search_rows),
+        Constraint::Min(0),
+        Constraint::Length(3),
+    ])
+    .areas(area);
     state.now_visible = area.width >= 110;
     if !state.now_visible && state.focus == Focus::Now {
         state.focus = Focus::List;
     }
-    state.page_rows = usize::from(body.height.saturating_sub(2));
 
     if state.full {
         full_screen(f, body, state, view, accent);
-    } else if area.width >= 80 {
-        let now = if state.now_visible { 38 } else { 0 };
-        let [side, list_area, now_area] = Layout::horizontal([
-            Constraint::Length(18),
-            Constraint::Min(0),
-            Constraint::Length(now),
-        ])
-        .areas(body);
-        sidebar(f, side, state, accent, &mut hits);
-        list(f, list_area, state, accent, &mut hits);
-        if state.now_visible {
-            now_playing(f, now_area, state, view, accent, &mut hits);
-        }
-    } else if state.focus == Focus::Sidebar {
-        sidebar(f, body, state, accent, &mut hits);
     } else {
-        list(f, body, state, accent, &mut hits);
+        search_box(f, search, state, accent, &mut hits);
+        if area.width >= 80 {
+            let side = if state.hide_sidebar { 0 } else { 18 };
+            let now = if state.now_visible { 38 } else { 0 };
+            let [side, list_area, now_area] = Layout::horizontal([
+                Constraint::Length(side),
+                Constraint::Min(0),
+                Constraint::Length(now),
+            ])
+            .areas(body);
+            if !side.is_empty() {
+                sidebar(f, side, state, accent, &mut hits);
+            }
+            list(f, list_area, state, accent, &mut hits);
+            if state.now_visible {
+                now_playing(f, now_area, state, view, accent, &mut hits);
+            }
+        } else if state.focus == Focus::Sidebar {
+            sidebar(f, body, state, accent, &mut hits);
+        } else {
+            list(f, body, state, accent, &mut hits);
+        }
     }
     let toasted = toasts(f, body, state, accent);
     bottom(f, bar, state, view, accent, &mut hits);
     if state.help {
-        help(f, area, accent);
+        help(f, area, state, accent);
     } else if view.cover_area.is_some_and(|c| toasted.iter().all(|t| !t.intersects(c))) {
         view.cover(f);
     }
@@ -154,6 +171,35 @@ fn selected(focused: bool, accent: Color) -> Style {
     } else {
         Style::new().bg(PANEL).fg(FG)
     }
+}
+
+/// The search box: bordered when there is room, a single line otherwise.
+fn search_box(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut Hits) {
+    hits.search = area;
+    let inner = if area.height >= 3 {
+        let border = if state.typing { accent } else { PANEL };
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(border));
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        inner
+    } else {
+        area
+    };
+    let cursor = if state.typing { "█" } else { "" };
+    let mut spans = vec![Span::styled(" / ", Style::new().fg(accent))];
+    if state.query.is_empty() {
+        spans.push(Span::styled(cursor, Style::new().fg(accent)));
+        spans.push(Span::styled("Buscar en la biblioteca…", Style::new().fg(DIM)));
+    } else {
+        // Keep the end of a long text in view.
+        let room = usize::from(inner.width.saturating_sub(5));
+        let skip = state.query.chars().count().saturating_sub(room);
+        spans.push(Span::raw(state.query.chars().skip(skip).collect::<String>()));
+        spans.push(Span::styled(cursor, Style::new().fg(accent)));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), inner);
 }
 
 fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut Hits) {
@@ -181,7 +227,7 @@ fn follow(scroll: usize, cursor: usize, rows: usize, len: usize) -> usize {
 }
 
 fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut Hits) {
-    let focused = state.focus == Focus::List;
+    let focused = state.focus == Focus::List && !state.typing;
     let title = if state.section == Section::Queue {
         "Cola".to_string()
     } else {
@@ -191,6 +237,7 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
     let inner = panel(f, area, title, focused, accent);
     hits.list = inner;
     let rows = usize::from(inner.height);
+    state.page_rows = rows;
     let line = |i: usize| Rect { y: inner.y + i as u16, height: 1, ..inner };
     let playing = state.queue.current_entry().map(|e| (e.token, e.song.id.clone()));
 
@@ -434,9 +481,8 @@ fn bottom(
     f.render_widget(Paragraph::new(bar), track);
     hits.progress = track;
 
-    if let Some(input) = &state.input {
-        let line = format!(" / {input}█   (Enter busca · Esc cancela)");
-        text(f, options, line, accent, false);
+    if state.typing {
+        text(f, options, " Enter o ↓ va a los resultados · Esc borra y vuelve", accent, false);
         return;
     }
     let [left, spectrum, hint] = Layout::horizontal([
@@ -485,7 +531,7 @@ fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color) -> Vec<Rect> 
     used
 }
 
-fn help(f: &mut Frame, area: Rect, accent: Color) {
+fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
     // Two columns when one would not fit.
     let columns = if keys::BINDINGS.len() as u16 + 2 > area.height { 2 } else { 1 };
     let per = keys::BINDINGS.len().div_ceil(columns);
@@ -505,10 +551,15 @@ fn help(f: &mut Frame, area: Rect, accent: Color) {
         let lines: Vec<Line> = chunk
             .iter()
             .map(|b| {
-                Line::from(vec![
+                let mut spans = vec![
                     Span::styled(format!(" {:<11}", b.label), Style::new().fg(accent)),
                     Span::raw(b.help),
-                ])
+                ];
+                if b.action == Action::ToggleSidebar {
+                    let on = if state.hide_sidebar { " (oculta)" } else { " (visible)" };
+                    spans.push(Span::styled(on, Style::new().fg(DIM)));
+                }
+                Line::from(spans)
             })
             .collect();
         f.render_widget(Paragraph::new(lines), *column);

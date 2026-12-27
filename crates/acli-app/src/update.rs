@@ -27,6 +27,12 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
                 t.left = t.left.saturating_sub(dt);
             }
             state.toasts.retain(|t| !t.left.is_zero());
+            if let Some(left) = state.search_due {
+                state.search_due = Some(left.saturating_sub(dt));
+                if left <= dt {
+                    run_search(state, &mut fx);
+                }
+            }
         }
     }
     load_more(state, &mut fx);
@@ -80,6 +86,56 @@ fn go(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
     } else if again {
         state.stacks[section.index()].truncate(1);
     }
+}
+
+/// Shortest text worth searching.
+const SEARCH_MIN: usize = 2;
+const SEARCH_DELAY: Duration = Duration::from_millis(250);
+
+fn searching(page: &Page) -> bool {
+    matches!(page.request, Request::Search(_))
+}
+
+/// Removes the results, going back to what was there before.
+fn drop_search(state: &mut State) {
+    for stack in &mut state.stacks {
+        if let Some(i) = stack.iter().position(searching) {
+            stack.truncate(i);
+        }
+    }
+    if let Some(section) = state.search_from.take() {
+        state.section = section;
+    }
+}
+
+/// Searches what is in the box. Replacing the page drops late replies.
+fn run_search(state: &mut State, fx: &mut Vec<Effect>) {
+    state.search_due = None;
+    let query = state.query.trim().to_string();
+    if query.chars().count() < SEARCH_MIN {
+        return drop_search(state);
+    }
+    if state.section == Section::Queue {
+        state.search_from = Some(Section::Queue);
+        go(state, Section::Artists, fx);
+    }
+    let title = format!("Búsqueda «{query}»");
+    let next = page(state, title, Request::Search(query), fx);
+    let stack = &mut state.stacks[state.section.index()];
+    if let Some(i) = stack.iter().position(searching) {
+        stack.truncate(i);
+    }
+    stack.push(next);
+}
+
+/// Changes section, forgetting the search.
+fn switch(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
+    state.search_from = None;
+    state.search_due = None;
+    state.query.clear();
+    state.typing = false;
+    drop_search(state);
+    go(state, section, fx);
 }
 
 fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx: &mut Vec<Effect>) {
@@ -252,7 +308,7 @@ fn move_by(state: &mut State, area: Focus, delta: isize, fx: &mut Vec<Effect>) {
             let i = (state.section.index() as isize).saturating_add(delta).clamp(0, 4);
             let section = Section::ALL[i as usize];
             if section != state.section {
-                go(state, section, fx);
+                switch(state, section, fx);
             }
         }
         Focus::List => move_to(state, cursor(state).saturating_add(delta)),
@@ -338,7 +394,33 @@ fn set_volume(state: &mut State, volume: f32, fx: &mut Vec<Effect>) {
     fx.push(Effect::Volume(v));
 }
 
+/// What still works while only the stage is on screen.
+fn ambient_allows(action: Action) -> bool {
+    !matches!(
+        action,
+        Action::Up
+            | Action::Down
+            | Action::Top
+            | Action::Bottom
+            | Action::PageUp
+            | Action::PageDown
+            | Action::Enter
+            | Action::FocusNext
+            | Action::FocusPrev
+            | Action::Go(_)
+            | Action::Append
+            | Action::PlayNext
+            | Action::Remove
+            | Action::Search
+            | Action::ToggleSidebar
+            | Action::FullScreen
+    )
+}
+
 fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
+    if state.ambient && !ambient_allows(action) {
+        return;
+    }
     match action {
         Action::Up => move_by(state, state.focus, -1, fx),
         Action::Down => move_by(state, state.focus, 1, fx),
@@ -349,6 +431,8 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::Back => {
             if state.help {
                 state.help = false;
+            } else if state.ambient {
+                state.ambient = false;
             } else if state.full {
                 state.full = false;
             } else if state.focus == Focus::Now {
@@ -356,19 +440,23 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             } else if state.focus == Focus::List {
                 let stack = &mut state.stacks[state.section.index()];
                 if stack.len() > 1 {
-                    stack.pop();
-                } else {
+                    if stack.pop().is_some_and(|p| searching(&p)) {
+                        state.query.clear();
+                        drop_search(state);
+                    }
+                } else if !state.hide_sidebar {
                     state.focus = Focus::Sidebar;
                 }
             }
         }
         Action::Enter => enter(state, fx),
         Action::FocusNext | Action::FocusPrev => {
-            let areas: &[Focus] = if state.now_visible {
-                &[Focus::Sidebar, Focus::List, Focus::Now]
-            } else {
-                &[Focus::Sidebar, Focus::List]
-            };
+            let mut areas = vec![Focus::Sidebar, Focus::List, Focus::Now];
+            areas.retain(|f| match f {
+                Focus::Sidebar => !state.hide_sidebar,
+                Focus::Now => state.now_visible,
+                Focus::List => true,
+            });
             let at = areas.iter().position(|f| *f == state.focus).unwrap_or(0);
             let step = if action == Action::FocusNext { 1 } else { areas.len() - 1 };
             state.focus = areas[(at + step) % areas.len()];
@@ -376,7 +464,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::Go(section) => {
             state.full = false;
             state.focus = Focus::List;
-            go(state, section, fx);
+            switch(state, section, fx);
         }
         Action::PlayPause => match state.status.state {
             PlayState::Playing | PlayState::Loading => {
@@ -472,37 +560,50 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::Search => {
             state.full = false;
             state.help = false;
-            state.input = Some(String::new());
+            state.typing = true;
         }
         Action::SearchChar(c) => {
-            if let Some(s) = &mut state.input {
-                s.push(c);
+            if state.typing {
+                state.query.push(c);
+                state.search_due = Some(SEARCH_DELAY);
             }
         }
         Action::SearchBackspace => {
-            if let Some(s) = &mut state.input {
-                s.pop();
+            if state.typing && state.query.pop().is_some() {
+                if state.query.trim().chars().count() < SEARCH_MIN {
+                    state.search_due = None;
+                    drop_search(state);
+                } else {
+                    state.search_due = Some(SEARCH_DELAY);
+                }
             }
         }
-        Action::SearchCancel => state.input = None,
-        Action::SearchSubmit => {
-            let Some(query) = state.input.take() else { return };
-            let query = query.trim().to_string();
-            if query.is_empty() {
-                return;
-            }
-            if state.section == Section::Queue {
-                go(state, Section::Artists, fx);
-            }
+        Action::SearchCancel => {
+            state.typing = false;
+            state.search_due = None;
+            state.query.clear();
             state.focus = Focus::List;
-            let title = format!("Búsqueda «{query}»");
-            let next = page(state, title, Request::Search(query), fx);
-            let stack = &mut state.stacks[state.section.index()];
-            // A new search replaces the previous one.
-            if let Some(i) = stack.iter().position(|p| matches!(p.request, Request::Search(_))) {
-                stack.truncate(i);
+            drop_search(state);
+        }
+        Action::SearchBlur | Action::SearchSubmit => {
+            state.typing = false;
+            if state.search_due.is_some() {
+                run_search(state, fx);
             }
-            stack.push(next);
+            if action == Action::SearchSubmit {
+                state.focus = Focus::List;
+            }
+        }
+        Action::ToggleSidebar => {
+            state.hide_sidebar = !state.hide_sidebar;
+            if state.hide_sidebar && state.focus == Focus::Sidebar {
+                state.focus = Focus::List;
+            }
+        }
+        Action::ToggleStage => state.hide_stage = !state.hide_stage,
+        Action::Ambient => {
+            state.ambient = !state.ambient;
+            state.help = false;
         }
         Action::CycleViz => {
             state.viz = match state.viz {
@@ -525,7 +626,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             match area {
                 Focus::Sidebar => {
                     if let Some(s) = Section::ALL.get(i) {
-                        go(state, *s, fx);
+                        switch(state, *s, fx);
                     }
                 }
                 Focus::List => move_to(state, i as isize),

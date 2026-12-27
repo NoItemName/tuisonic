@@ -121,8 +121,16 @@ pub enum Action {
     PlayNext,
     /// Remove from the queue.
     Remove,
-    /// Open the search input.
+    /// Focus the search box.
     Search,
+    /// Leave the search box, keeping the text.
+    SearchBlur,
+    /// Show or hide the library panel.
+    ToggleSidebar,
+    /// Show or hide the stage.
+    ToggleStage,
+    /// Enter or leave the ambient mode.
+    Ambient,
     /// Cycle the visualiser.
     CycleViz,
     /// Toggle the full screen view.
@@ -147,7 +155,7 @@ pub enum Action {
     SearchBackspace,
     /// Run the search.
     SearchSubmit,
-    /// Close the search input.
+    /// Clear the search and go back.
     SearchCancel,
     /// Start or resume, never pause.
     Play,
@@ -338,8 +346,20 @@ pub struct State {
     pub queue: Queue,
     /// Latest player snapshot.
     pub status: PlayerStatus,
-    /// Search text while the input line is open.
-    pub input: Option<String>,
+    /// Text of the search box.
+    pub query: String,
+    /// The search box has the keyboard.
+    pub typing: bool,
+    /// Time left before searching what was typed.
+    pub search_due: Option<Duration>,
+    /// Section to return to when the search is cleared.
+    pub(crate) search_from: Option<Section>,
+    /// The library panel is hidden.
+    pub hide_sidebar: bool,
+    /// The stage is hidden.
+    pub hide_stage: bool,
+    /// Ambient mode: only the stage.
+    pub ambient: bool,
     /// Help overlay visible.
     pub help: bool,
     /// Full screen player visible.

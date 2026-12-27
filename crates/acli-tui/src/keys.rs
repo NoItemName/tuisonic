@@ -56,6 +56,9 @@ pub(crate) const BINDINGS: &[Binding] = &[
     bind(&[C('A')], "A", Action::PlayNext, "Reproducir a continuación"),
     bind(&[C('d'), KeyCode::Delete], "d", Action::Remove, "Quitar de la cola"),
     bind(&[C('/')], "/", Action::Search, "Buscar"),
+    bind(&[C('t')], "t Ctrl+B", Action::ToggleSidebar, "Biblioteca"),
+    bind(&[C('e')], "e", Action::ToggleStage, "Mostrar / ocultar escenario"),
+    bind(&[C('b')], "b", Action::Ambient, "Modo ambiente"),
     bind(&[C('v')], "v", Action::CycleViz, "Cambiar visualizador"),
     bind(&[C('V'), C('F'), C('f')], "V F", Action::FullScreen, "Pantalla completa"),
     bind(&[C('c')], "c", Action::ToggleCover, "Mostrar / ocultar carátula"),
@@ -66,7 +69,11 @@ pub(crate) const BINDINGS: &[Binding] = &[
 /// Translates a key press. While `typing`, keys only edit the search text.
 pub(crate) fn action(key: KeyEvent, typing: bool, help: bool) -> Option<Action> {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
-        return (key.code == C('c')).then_some(Action::Quit);
+        return match key.code {
+            C('c') => Some(Action::Quit),
+            C('b') if !typing && !help => Some(Action::ToggleSidebar),
+            _ => None,
+        };
     }
     if key.modifiers.contains(KeyModifiers::ALT) {
         return None;
@@ -75,7 +82,7 @@ pub(crate) fn action(key: KeyEvent, typing: bool, help: bool) -> Option<Action> 
         return match key.code {
             C(c) => Some(Action::SearchChar(c)),
             KeyCode::Backspace => Some(Action::SearchBackspace),
-            KeyCode::Enter => Some(Action::SearchSubmit),
+            KeyCode::Enter | KeyCode::Down => Some(Action::SearchSubmit),
             KeyCode::Esc => Some(Action::SearchCancel),
             _ => None,
         };
