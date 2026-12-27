@@ -160,10 +160,25 @@ fn accent(palette: &[(Rgb<u8>, usize)]) -> Rgb<u8> {
     };
     let max = c.0.into_iter().max().unwrap_or(0).max(1);
     let lift = (230.0 / f32::from(max)).max(1.0);
-    // Mixing with white keeps dark blues legible on the dark background.
-    Rgb(c
-        .0
-        .map(|v| ((f32::from(v) * lift).min(255.0) * 0.8 + 255.0 * 0.2) as u8))
+    let mixed = |white: f32| {
+        Rgb(c
+            .0
+            .map(|v| ((f32::from(v) * lift).min(255.0) * (1.0 - white) + 255.0 * white) as u8))
+    };
+    // Mixing with white keeps dark blues, and black, legible on the dark
+    // background: as little as it takes.
+    (2..10u8)
+        .map(|tenths| mixed(f32::from(tenths) / 10.0))
+        .find(|c| luminance(*c) >= LEGIBLE)
+        .unwrap_or_else(|| mixed(1.0))
+}
+
+/// Relative luminance that gives a contrast of 3:1 on the background.
+const LEGIBLE: f32 = 0.125;
+
+fn luminance(c: Rgb<u8>) -> f32 {
+    let [r, g, b] = c.0.map(|v| (f32::from(v) / 255.0).powf(2.2));
+    0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
 fn hsv(hue: f32, saturation: f32, value: f32) -> Rgb<u8> {
@@ -204,3 +219,6 @@ impl Cache {
         self.entries.last_mut()?.1.as_mut()
     }
 }
+
+#[cfg(test)]
+mod tests;
