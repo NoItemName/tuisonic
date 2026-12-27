@@ -155,6 +155,7 @@ impl Engine {
     }
 
     fn handle(&mut self, command: Command) {
+        self.announce();
         match command {
             Command::Play(track) => {
                 self.clear();
@@ -288,6 +289,7 @@ impl Engine {
         }
         let silent = self.current.is_some() && self.beat.1.elapsed() >= self.tuning.silence;
         if silent || self.out.dead.load(Ordering::SeqCst) {
+            self.announce();
             self.reopen();
             self.beat.1 = Instant::now();
         }
@@ -300,6 +302,26 @@ impl Engine {
             current.and_then(|c| c.tap.as_ref()),
         );
         self.publish();
+    }
+
+    /// Moves on to the track that is audible now and reports that it started.
+    /// Also done before anything that discards audio, or a start could be lost.
+    fn announce(&mut self) {
+        if self.flushing() {
+            return;
+        }
+        let consumed = self.controls.consumed.load(Ordering::Acquire);
+        let audible = |n: &Slot| n.start.is_some_and(|s| consumed > s);
+        if self.next.as_ref().is_some_and(audible) {
+            self.current = self.next.take();
+        }
+        if let Some(c) = &mut self.current
+            && !c.announced
+            && c.start.is_some_and(|s| consumed > s)
+        {
+            c.announced = true;
+            let _ = self.events.send(PlayerEvent::Started(c.track.token));
+        }
     }
 
     fn advance(&mut self) {
@@ -318,19 +340,9 @@ impl Engine {
             n.start.is_none() && (n.failed || n.ended && n.offset >= n.pending.len())
         });
 
-        let consumed = self.controls.consumed.load(Ordering::Acquire);
-        let audible = |n: &Slot| n.start.is_some_and(|s| consumed > s);
-        if self.next.as_ref().is_some_and(audible) {
-            self.current = self.next.take();
-        }
-        if let Some(c) = &mut self.current
-            && !c.announced
-            && c.start.is_some_and(|s| consumed > s)
-        {
-            c.announced = true;
-            let _ = self.events.send(PlayerEvent::Started(c.track.token));
-        }
+        self.announce();
 
+        let consumed = self.controls.consumed.load(Ordering::Acquire);
         let position = self.position();
         let Some(current) = &self.current else { return };
         // Load the prepared track ahead of time so the network leaves no gap.
