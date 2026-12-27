@@ -1,0 +1,209 @@
+//! Requests, authentication and response handling.
+
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use acli_domain::SourceError;
+use md5::{Digest, Md5};
+use reqwest::header::CONTENT_TYPE;
+use reqwest::redirect::Policy;
+use secrecy::{ExposeSecret, SecretString};
+use serde_json::Value;
+use url::{Host, Url};
+
+use crate::decode;
+
+const API_VERSION: &str = "1.13.0";
+const CLIENT_NAME: &str = "airsonic-cli";
+/// Subsonic error code: token authentication is not supported for this user.
+const TOKEN_UNSUPPORTED: i32 = 41;
+
+/// A successful response.
+pub(crate) enum Body {
+    /// Image bytes.
+    Image(Vec<u8>),
+    /// Content of the `subsonic-response` element.
+    Data(Value),
+}
+
+/// An authenticated connection to one server. No `Debug`: it holds the password.
+pub(crate) struct Http {
+    client: reqwest::Client,
+    base: Url,
+    username: String,
+    password: SecretString,
+    password_mode: AtomicBool,
+}
+
+impl Http {
+    pub(crate) fn new(
+        base_url: &str,
+        username: &str,
+        password: SecretString,
+    ) -> Result<Self, SourceError> {
+        let invalid = || SourceError::Network("invalid server address".to_owned());
+        let mut base = Url::parse(base_url.trim()).map_err(|_| invalid())?;
+        if !matches!(base.scheme(), "http" | "https") || base.host().is_none() {
+            return Err(invalid());
+        }
+        base.set_query(None);
+        base.set_fragment(None);
+        base.set_username("").map_err(|()| invalid())?;
+        base.set_password(None).map_err(|()| invalid())?;
+        let client = reqwest::Client::builder()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(network)?;
+        Ok(Self {
+            client,
+            base,
+            username: username.to_owned(),
+            password,
+            password_mode: AtomicBool::new(false),
+        })
+    }
+
+    /// The signed URL of an endpoint in the given authentication mode.
+    fn signed(&self, endpoint: &str, params: &[(&str, &str)], password_mode: bool) -> Url {
+        let mut url = self.base.clone();
+        let prefix = self.base.path().trim_end_matches('/');
+        url.set_path(&format!("{prefix}/rest/{endpoint}"));
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("u", &self.username);
+            let password = self.password.expose_secret();
+            if password_mode {
+                query.append_pair("p", &format!("enc:{}", hex(password.as_bytes())));
+            } else {
+                let salt = format!("{:016x}", rand::random::<u64>());
+                let token = Md5::digest(format!("{password}{salt}").as_bytes());
+                query.append_pair("t", &hex(&token));
+                query.append_pair("s", &salt);
+            }
+            query.append_pair("v", API_VERSION);
+            query.append_pair("c", CLIENT_NAME);
+            query.extend_pairs(params);
+        }
+        url
+    }
+
+    /// The signed URL of an endpoint in the active authentication mode.
+    pub(crate) fn url(&self, endpoint: &str, params: &[(&str, &str)]) -> Url {
+        self.signed(endpoint, params, self.password_mode.load(Ordering::Relaxed))
+    }
+
+    /// Whether sending the password itself is acceptable on this connection.
+    fn password_allowed(&self) -> bool {
+        if self.base.scheme() == "https" {
+            return true;
+        }
+        match self.base.host() {
+            Some(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
+            Some(Host::Ipv4(ip)) => is_local(IpAddr::V4(ip)),
+            Some(Host::Ipv6(ip)) => is_local(IpAddr::V6(ip)),
+            None => false,
+        }
+    }
+
+    async fn send(
+        &self,
+        endpoint: &str,
+        params: &[(&str, &str)],
+        password_mode: bool,
+    ) -> Result<Body, SourceError> {
+        let mut url = self.signed(endpoint, params, password_mode);
+        url.query_pairs_mut().append_pair("f", "json");
+        let response = self.client.get(url).send().await.map_err(network)?;
+        let status = response.status();
+        if status.is_redirection() || matches!(status.as_u16(), 404 | 405) {
+            return Err(SourceError::Unsupported);
+        }
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let bytes = response.bytes().await.map_err(network)?;
+        if content_type.starts_with("text/html") {
+            return Err(SourceError::Unsupported);
+        }
+        if status.is_success() && content_type.starts_with("image/") {
+            return Ok(Body::Image(bytes.to_vec()));
+        }
+        match decode::envelope(&bytes) {
+            Ok(_) | Err(SourceError::Decode(_)) if !status.is_success() => {
+                Err(SourceError::Server {
+                    code: i32::from(status.as_u16()),
+                    message: "HTTP error".to_owned(),
+                })
+            }
+            result => result.map(Body::Data),
+        }
+    }
+
+    /// Performs a request, switching to password authentication if the server asks for it.
+    pub(crate) async fn fetch(
+        &self,
+        endpoint: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Body, SourceError> {
+        let password_mode = self.password_mode.load(Ordering::Relaxed);
+        match self.send(endpoint, params, password_mode).await {
+            Err(SourceError::Server {
+                code: TOKEN_UNSUPPORTED,
+                ..
+            }) if !password_mode => {
+                if !self.password_allowed() {
+                    return Err(SourceError::Server {
+                        code: TOKEN_UNSUPPORTED,
+                        message: "this server needs a password login, which requires https"
+                            .to_owned(),
+                    });
+                }
+                self.password_mode.store(true, Ordering::Relaxed);
+                self.send(endpoint, params, true).await
+            }
+            result => result,
+        }
+    }
+
+    /// Performs a request that returns data.
+    pub(crate) async fn get(
+        &self,
+        endpoint: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Value, SourceError> {
+        match self.fetch(endpoint, params).await? {
+            Body::Data(value) => Ok(value),
+            Body::Image(_) => Err(SourceError::Decode("unexpected image".to_owned())),
+        }
+    }
+}
+
+fn is_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A transport error without its URL, which would carry the credentials.
+fn network(error: reqwest::Error) -> SourceError {
+    let error = error.without_url();
+    let message = if error.is_timeout() {
+        "timed out".to_owned()
+    } else if error.is_connect() {
+        "could not connect".to_owned()
+    } else {
+        error.to_string()
+    };
+    SourceError::Network(message)
+}
