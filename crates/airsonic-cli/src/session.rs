@@ -114,6 +114,10 @@ pub(crate) fn login(
         "Servidor (https://…)",
         current.as_ref().map(|s| s.url.as_str()),
     )?;
+    // The address is written to the configuration file as typed.
+    if holds_credentials(&url) {
+        bail!("no pongas usuario ni contraseña en la dirección del servidor");
+    }
     let username = console.ask("Usuario", current.as_ref().map(|s| s.username.as_str()))?;
     let password_command = current
         .filter(|s| s.url == url && s.username == username)
@@ -137,6 +141,13 @@ pub(crate) fn login(
     config.server = Some(server);
     profile.save(&config)?;
     Ok(source)
+}
+
+/// Whether the address has a `user[:password]@` part.
+fn holds_credentials(url: &str) -> bool {
+    let rest = url.split_once("//").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority.contains('@')
 }
 
 /// Removes the stored password of the configured server.

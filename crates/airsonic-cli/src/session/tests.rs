@@ -305,3 +305,26 @@ fn logout_forgets_the_password_of_the_configured_server() {
     assert!(failed.result.is_err());
     assert!(!failed.output.contains("olvidada"));
 }
+
+#[test]
+fn credentials_inside_the_address_are_refused_and_never_saved() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let url = server.uri().replace("http://", "http://ana:hunter2@"); // secret-scan:allow
+    let profile = Fake::default();
+
+    let run = do_login(&profile, &runtime, &format!("{url}\nana\n"));
+
+    let message = message(&run);
+    assert!(
+        message.contains("no pongas usuario ni contraseña"),
+        "{message}"
+    );
+    assert!(!message.contains("hunter2"));
+    assert!(run.prompts.is_empty());
+    assert!(profile.saved.borrow().is_none());
+    // An @ further on is part of the path, not a credential.
+    let path = format!("{}/me@home", server.uri());
+    let run = do_login(&Fake::default(), &runtime, &format!("{path}\nana\n"));
+    assert!(!format!("{:?}", run.result).contains("no pongas"));
+}
