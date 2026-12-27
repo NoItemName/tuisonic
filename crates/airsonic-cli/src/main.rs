@@ -1,12 +1,15 @@
 //! Entry point of the `airsonic-cli` binary: command line and wiring.
 
 use std::io::{IsTerminal, Write};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc::Receiver};
 
+use acli_app::{Action, State};
 use acli_config::{Config, Server};
-use acli_domain::{MusicSource, SourceError};
+use acli_desktop::{MediaCommand, MediaControls, NowPlaying, Status};
+use acli_domain::{MusicSource, PlayState, SourceError};
 use acli_player::NativePlayer;
 use acli_subsonic::SubsonicSource;
+use acli_tui::Remote;
 use clap::{Parser, Subcommand};
 use color_eyre::eyre::{Result, bail, eyre};
 use secrecy::SecretString;
@@ -55,13 +58,62 @@ fn play(runtime: &tokio::runtime::Runtime) -> Result<()> {
         }
     };
     let (player, events) = NativePlayer::new()?;
+    let remote = MediaControls::start().map(|(controls, commands)| {
+        Box::new(Desktop { controls, commands }) as Box<dyn Remote>
+    });
     acli_tui::run(
         source,
         Arc::new(player),
         events,
         runtime.handle().clone(),
+        remote,
     )?;
     Ok(())
+}
+
+/// Connects the desktop media controls with the interface.
+struct Desktop {
+    controls: MediaControls,
+    commands: Receiver<MediaCommand>,
+}
+
+impl Remote for Desktop {
+    fn actions(&mut self) -> Vec<Action> {
+        self.commands
+            .try_iter()
+            .map(|command| match command {
+                MediaCommand::PlayPause => Action::PlayPause,
+                MediaCommand::Play => Action::Play,
+                MediaCommand::Pause => Action::Pause,
+                MediaCommand::Stop => Action::Stop,
+                MediaCommand::Next => Action::Next,
+                MediaCommand::Previous => Action::Previous,
+                MediaCommand::SeekBy(micros) => Action::SeekBy(micros),
+                MediaCommand::SetPosition(to) => Action::SeekTo(to),
+                MediaCommand::SetVolume(volume) => Action::SetVolume(volume),
+                MediaCommand::Quit => Action::Quit,
+            })
+            .collect()
+    }
+
+    fn publish(&mut self, state: &State) {
+        let entry = state.queue.current_entry();
+        let song = entry.map(|e| &e.song);
+        self.controls.update(&NowPlaying {
+            track: entry.map(|e| e.token),
+            title: song.map(|s| s.title.as_str()),
+            artist: song.and_then(|s| s.artist.as_deref()),
+            album: song.and_then(|s| s.album.as_deref()),
+            duration: state.status.duration.or_else(|| song?.duration),
+            status: match state.status.state {
+                PlayState::Playing | PlayState::Loading => Status::Playing,
+                PlayState::Paused => Status::Paused,
+                PlayState::Stopped => Status::Stopped,
+            },
+            position: state.status.position,
+            volume: state.status.volume,
+        });
+    }
 }
 
 /// Asks for the server data, checks it and saves it.

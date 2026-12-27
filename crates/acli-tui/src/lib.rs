@@ -39,6 +39,14 @@ enum Reply {
     Cover(String, Box<art::Art>),
 }
 
+/// Control of the running interface from outside, such as the desktop's.
+pub trait Remote {
+    /// Requests received since the last call.
+    fn actions(&mut self) -> Vec<Action>;
+    /// Tells the other side what is going on; called on every loop turn.
+    fn publish(&mut self, state: &State);
+}
+
 /// Runs the interface until the user quits. The terminal is restored on exit,
 /// on error and on panic.
 pub fn run(
@@ -46,6 +54,7 @@ pub fn run(
     player: Arc<dyn Player>,
     events: Receiver<PlayerEvent>,
     runtime: Handle,
+    remote: Option<Box<dyn Remote>>,
 ) -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
     // ratatui restores the screen on panic; mouse capture is ours to undo.
@@ -55,7 +64,11 @@ pub fn run(
         previous(info);
     }));
     let result = execute!(io::stdout(), EnableMouseCapture)
-        .and_then(|()| Shell::new(source, player, runtime).main_loop(&mut terminal, &events));
+        .and_then(|()| {
+            let mut shell = Shell::new(source, player, runtime);
+            shell.remote = remote;
+            shell.main_loop(&mut terminal, &events)
+        });
     let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::try_restore()?;
     result
@@ -75,6 +88,7 @@ struct Shell {
     analyser: viz::Analyser,
     hits: ui::Hits,
     last_click: Option<(Position, Instant)>,
+    remote: Option<Box<dyn Remote>>,
 }
 
 impl Shell {
@@ -95,6 +109,7 @@ impl Shell {
             analyser: viz::Analyser::new(),
             hits: ui::Hits::default(),
             last_click: None,
+            remote: None,
         }
     }
 
@@ -193,8 +208,15 @@ impl Shell {
                 }
                 dirty = true;
             }
+            for action in self.remote.as_mut().map_or_else(Vec::new, |r| r.actions()) {
+                self.dispatch(Msg::Action(action));
+                dirty = true;
+            }
             let status = self.player.status();
             self.dispatch(Msg::Status(status));
+            if let Some(remote) = &mut self.remote {
+                remote.publish(&self.state);
+            }
             let now = (
                 status.state,
                 status.token,

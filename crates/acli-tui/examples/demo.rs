@@ -266,5 +266,5 @@ fn main() -> std::io::Result<()> {
         events,
         started: Instant::now(),
     };
-    acli_tui::run(Arc::new(Library), Arc::new(player), receiver, runtime.handle().clone())
+    acli_tui::run(Arc::new(Library), Arc::new(player), receiver, runtime.handle().clone(), None)
 }

@@ -26,8 +26,8 @@ dependencies = [
 name = "acli-desktop"
 version = "0.1.0"
 dependencies = [
- "acli-domain",
  "souvlaki",
+ "zbus",
 ]
 
 [[package]]
