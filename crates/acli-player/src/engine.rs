@@ -334,10 +334,11 @@ impl Engine {
         let position = self.position();
         let Some(current) = &self.current else { return };
         // Load the prepared track ahead of time so the network leaves no gap.
+        // Until audio arrives the duration is not known, not absent.
         let soon = current.ended
-            || current
-                .duration
-                .is_none_or(|d| d.saturating_sub(position) < self.tuning.preload);
+            || current.duration.map_or(current.start.is_some(), |d| {
+                d.saturating_sub(position) < self.tuning.preload
+            });
         if soon
             && self.next.is_none()
             && let Some((track, None)) = &self.prepared
