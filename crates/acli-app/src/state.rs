@@ -1,0 +1,402 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
+use acli_domain::{
+    Album, AlbumId, Artist, ArtistId, PlayerEvent, PlayerStatus, Playlist, PlaylistId,
+    SearchResults, Song,
+};
+
+use crate::Queue;
+
+/// Library sections.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    /// All artists.
+    #[default]
+    Artists,
+    /// All albums.
+    Albums,
+    /// Random songs.
+    Random,
+    /// Playlists.
+    Playlists,
+    /// The play queue.
+    Queue,
+}
+
+impl Section {
+    /// All sections in display order.
+    pub const ALL: [Self; 5] =
+        [Self::Artists, Self::Albums, Self::Random, Self::Playlists, Self::Queue];
+
+    /// Position in [`Section::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Spanish label.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Artists => "Artistas",
+            Self::Albums => "Álbumes",
+            Self::Random => "Aleatorio",
+            Self::Playlists => "Playlists",
+            Self::Queue => "Cola",
+        }
+    }
+}
+
+/// Focusable areas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Focus {
+    /// Section list.
+    Sidebar,
+    /// Central list.
+    #[default]
+    List,
+    /// Now playing panel.
+    Now,
+}
+
+/// Visualiser mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Viz {
+    /// Log-frequency bars.
+    #[default]
+    Spectrum,
+    /// Bars mirrored around the middle.
+    Mirror,
+    /// Oscilloscope.
+    Scope,
+    /// Nothing.
+    Off,
+}
+
+/// Something the user asked for, from the keyboard or the mouse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    /// Cursor up.
+    Up,
+    /// Cursor down.
+    Down,
+    /// First row.
+    Top,
+    /// Last row.
+    Bottom,
+    /// One page up.
+    PageUp,
+    /// One page down.
+    PageDown,
+    /// Go back or close.
+    Back,
+    /// Enter or play.
+    Enter,
+    /// Next focus area.
+    FocusNext,
+    /// Previous focus area.
+    FocusPrev,
+    /// Switch section.
+    Go(Section),
+    /// Play or pause.
+    PlayPause,
+    /// Next track.
+    Next,
+    /// Previous track or restart.
+    Previous,
+    /// Seek 10 s back.
+    SeekBack,
+    /// Seek 10 s forward.
+    SeekForward,
+    /// Volume down.
+    VolumeDown,
+    /// Volume up.
+    VolumeUp,
+    /// Toggle shuffle.
+    Shuffle,
+    /// Cycle repeat.
+    Repeat,
+    /// Append to the queue.
+    Append,
+    /// Queue after the current track.
+    PlayNext,
+    /// Remove from the queue.
+    Remove,
+    /// Open the search input.
+    Search,
+    /// Cycle the visualiser.
+    CycleViz,
+    /// Toggle the full screen view.
+    FullScreen,
+    /// Toggle pixel art covers.
+    ToggleCover,
+    /// Toggle help.
+    Help,
+    /// Quit.
+    Quit,
+    /// Focus an area.
+    Focus(Focus),
+    /// Select a row of the list or sidebar.
+    Select(Focus, usize),
+    /// Move the cursor of an area without focusing it.
+    Scroll(Focus, isize),
+    /// Seek to a fraction of the track.
+    SeekRatio(f32),
+    /// Type a search character.
+    SearchChar(char),
+    /// Delete a search character.
+    SearchBackspace,
+    /// Run the search.
+    SearchSubmit,
+    /// Close the search input.
+    SearchCancel,
+}
+
+/// Data requested from the music source.
+#[derive(Clone, Debug)]
+pub enum Request {
+    /// All artists.
+    Artists,
+    /// Albums of an artist.
+    ArtistAlbums(ArtistId),
+    /// One page of albums by name.
+    Albums {
+        /// First album.
+        offset: u32,
+    },
+    /// Songs of an album.
+    AlbumSongs(AlbumId),
+    /// Songs of a playlist.
+    PlaylistSongs(PlaylistId),
+    /// Random songs.
+    Random,
+    /// All playlists.
+    Playlists,
+    /// Library search.
+    Search(String),
+}
+
+/// Size of an album page.
+pub const ALBUM_PAGE: u32 = 100;
+
+/// Rows of a list.
+#[derive(Clone, Debug)]
+pub enum Items {
+    /// Artists.
+    Artists(Vec<Artist>),
+    /// Albums.
+    Albums(Vec<Album>),
+    /// Songs.
+    Songs(Vec<Song>),
+    /// Playlists.
+    Playlists(Vec<Playlist>),
+    /// Grouped search results.
+    Search(SearchResults),
+}
+
+/// One row of a list.
+#[derive(Clone, Copy, Debug)]
+pub enum Row<'a> {
+    /// Group title, not selectable.
+    Header(&'static str),
+    /// An artist.
+    Artist(&'a Artist),
+    /// An album.
+    Album(&'a Album),
+    /// A song.
+    Song(&'a Song),
+    /// A playlist.
+    Playlist(&'a Playlist),
+}
+
+impl Items {
+    /// Number of rows, headers included.
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Artists(v) => v.len(),
+            Self::Albums(v) => v.len(),
+            Self::Songs(v) => v.len(),
+            Self::Playlists(v) => v.len(),
+            Self::Search(r) => [r.artists.len(), r.albums.len(), r.songs.len()]
+                .iter()
+                .filter(|n| **n > 0)
+                .map(|n| n + 1)
+                .sum(),
+        }
+    }
+
+    /// Whether there are no rows.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The row at `i`.
+    pub fn row(&self, i: usize) -> Option<Row<'_>> {
+        match self {
+            Self::Artists(v) => v.get(i).map(Row::Artist),
+            Self::Albums(v) => v.get(i).map(Row::Album),
+            Self::Songs(v) => v.get(i).map(Row::Song),
+            Self::Playlists(v) => v.get(i).map(Row::Playlist),
+            Self::Search(r) => {
+                let mut i = i;
+                if !r.artists.is_empty() {
+                    if i == 0 {
+                        return Some(Row::Header("Artistas"));
+                    }
+                    if i <= r.artists.len() {
+                        return r.artists.get(i - 1).map(Row::Artist);
+                    }
+                    i -= r.artists.len() + 1;
+                }
+                if !r.albums.is_empty() {
+                    if i == 0 {
+                        return Some(Row::Header("Álbumes"));
+                    }
+                    if i <= r.albums.len() {
+                        return r.albums.get(i - 1).map(Row::Album);
+                    }
+                    i -= r.albums.len() + 1;
+                }
+                if r.songs.is_empty() {
+                    None
+                } else if i == 0 {
+                    Some(Row::Header("Canciones"))
+                } else {
+                    r.songs.get(i - 1).map(Row::Song)
+                }
+            }
+        }
+    }
+}
+
+/// Loading state of a view.
+#[derive(Clone, Debug)]
+pub enum Load<T> {
+    /// Waiting for the server.
+    Loading,
+    /// Data available.
+    Ready(T),
+    /// The request failed.
+    Failed(String),
+}
+
+/// One level of the browsing stack.
+#[derive(Debug)]
+pub struct Page {
+    /// Breadcrumb label.
+    pub title: String,
+    /// What was asked to fill this page.
+    pub request: Request,
+    /// Generation of the latest request; other replies are dropped.
+    pub generation: u64,
+    /// Rows.
+    pub content: Load<Items>,
+    /// Selected row.
+    pub cursor: usize,
+    /// First visible row, maintained by the view.
+    pub scroll: usize,
+    /// Whether more albums may exist.
+    pub more: bool,
+    /// Whether the next album page is in flight.
+    pub loading_more: bool,
+}
+
+/// A transient message.
+#[derive(Debug)]
+pub struct Toast {
+    /// Text.
+    pub text: String,
+    /// Time left on screen.
+    pub left: Duration,
+}
+
+/// The whole application state.
+#[derive(Debug, Default)]
+pub struct State {
+    /// Selected section.
+    pub section: Section,
+    /// Focused area.
+    pub focus: Focus,
+    /// Browsing stack per section; the queue one stays empty.
+    pub stacks: [Vec<Page>; 5],
+    /// Selected row in the queue.
+    pub queue_cursor: usize,
+    /// First visible queue row, maintained by the view.
+    pub queue_scroll: usize,
+    /// Play queue.
+    pub queue: Queue,
+    /// Latest player snapshot.
+    pub status: PlayerStatus,
+    /// Search text while the input line is open.
+    pub input: Option<String>,
+    /// Help overlay visible.
+    pub help: bool,
+    /// Full screen player visible.
+    pub full: bool,
+    /// Visualiser mode.
+    pub viz: Viz,
+    /// Smooth covers instead of pixel art.
+    pub smooth_cover: bool,
+    /// Pending messages.
+    pub toasts: Vec<Toast>,
+    /// The user asked to leave.
+    pub quit: bool,
+    /// Whether the now playing panel is on screen, set by the view.
+    pub now_visible: bool,
+    /// Visible list rows, set by the view.
+    pub page_rows: usize,
+    /// Consecutive playback failures.
+    pub(crate) failures: u8,
+    pub(crate) last_generation: u64,
+    /// Albums or playlists being fetched to be queued: true means play next.
+    pub(crate) pending_adds: HashMap<u64, bool>,
+}
+
+impl State {
+    /// The page on top of the current section.
+    pub fn page(&self) -> Option<&Page> {
+        self.stacks[self.section.index()].last()
+    }
+
+    /// Mutable version of [`State::page`].
+    pub fn page_mut(&mut self) -> Option<&mut Page> {
+        self.stacks[self.section.index()].last_mut()
+    }
+}
+
+/// Input of [`crate::update`].
+#[derive(Debug)]
+pub enum Msg {
+    /// Start up.
+    Init,
+    /// A user action.
+    Action(Action),
+    /// A player event.
+    Player(PlayerEvent),
+    /// A fresh player snapshot.
+    Status(PlayerStatus),
+    /// A reply from the music source.
+    Loaded(u64, Result<Items, String>),
+    /// Time passed.
+    Tick(Duration),
+}
+
+/// Work for the outside world.
+#[derive(Debug)]
+pub enum Effect {
+    /// Ask the source and reply with [`Msg::Loaded`] and the same generation.
+    Fetch(u64, Request),
+    /// Play a song under a token.
+    Play(u64, Song),
+    /// Prepare the following song.
+    PrepareNext(Option<(u64, Song)>),
+    /// Pause.
+    Pause,
+    /// Resume.
+    Resume,
+    /// Stop.
+    Stop,
+    /// Seek.
+    Seek(Duration),
+    /// Set the volume.
+    Volume(f32),
+}
