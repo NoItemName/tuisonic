@@ -171,7 +171,7 @@ impl Engine {
                     return;
                 }
                 // Audio of the old choice is already queued: rewind to where we are.
-                if self.next.is_some() {
+                if self.next.take_if(|n| n.start.is_none()).is_none() && self.next.is_some() {
                     let at = self.position();
                     self.next = None;
                     self.seek(at);
