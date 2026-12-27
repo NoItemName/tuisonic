@@ -128,18 +128,27 @@ impl Http {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let bytes = response.bytes().await.map_err(network)?;
+        let failed = || SourceError::Server {
+            code: i32::from(status.as_u16()),
+            message: "HTTP error".to_owned(),
+        };
+        // An HTML page with success is the web app answering for an unknown
+        // endpoint; with a failure status it is just an error page.
         if content_type.starts_with("text/html") {
-            return Err(SourceError::Unsupported);
+            return Err(if status.is_success() {
+                SourceError::Unsupported
+            } else {
+                failed()
+            });
         }
         if status.is_success() && content_type.starts_with("image/") {
             return Ok(Body::Image(bytes.to_vec()));
         }
         match decode::envelope(&bytes) {
-            Ok(_) | Err(SourceError::Decode(_)) if !status.is_success() => {
-                Err(SourceError::Server {
-                    code: i32::from(status.as_u16()),
-                    message: "HTTP error".to_owned(),
-                })
+            Ok(_) | Err(SourceError::Decode(_) | SourceError::Unsupported)
+                if !status.is_success() =>
+            {
+                Err(failed())
             }
             result => result.map(Body::Data),
         }
