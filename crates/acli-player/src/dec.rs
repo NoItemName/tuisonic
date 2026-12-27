@@ -184,7 +184,7 @@ fn mp4_edit(src: &mut Box<dyn MediaSource>) -> std::io::Result<Option<(i64, f64)
     let be = |b: &[u8]| b.iter().fold(0u64, |a, x| a << 8 | *x as u64);
     let len = src.byte_len().unwrap_or(0);
     let (mut at, mut found) = (0u64, None);
-    while at + 8 <= len {
+    while at.saturating_add(8) <= len {
         src.seek(SeekFrom::Start(at))?;
         let mut h = [0u8; 16];
         src.read_exact(&mut h[..8])?;
