@@ -54,8 +54,12 @@ impl Analyser {
         let hz = rate / SIZE as f32;
         let last = self.spectrum.len();
         let energy = |from: f32, to: f32| {
-            let range = ((from / hz) as usize).clamp(1, last)..((to / hz) as usize).clamp(1, last);
-            self.spectrum[range]
+            let from = ((from / hz) as usize).clamp(1, last);
+            // At high sample rates the whole bass fits in less than a bin.
+            let to = ((to / hz) as usize)
+                .clamp(1, last)
+                .max((from + 1).min(last));
+            self.spectrum[from..to]
                 .iter()
                 .map(|c| c.norm_sqr())
                 .sum::<f32>()
@@ -256,3 +260,6 @@ impl Analyser {
             .render(area, buf);
     }
 }
+
+#[cfg(test)]
+mod tests;
