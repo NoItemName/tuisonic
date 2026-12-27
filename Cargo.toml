@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/NoItemName/airsonic-cli"
+publish = false
+
+[workspace.dependencies]
+acli-domain = { path = "crates/acli-domain" }
+acli-subsonic = { path = "crates/acli-subsonic" }
+acli-player = { path = "crates/acli-player" }
+acli-config = { path = "crates/acli-config" }
+acli-desktop = { path = "crates/acli-desktop" }
+acli-app = { path = "crates/acli-app" }
+acli-tui = { path = "crates/acli-tui" }
+clap = { version = "4.6", features = ["derive"] }

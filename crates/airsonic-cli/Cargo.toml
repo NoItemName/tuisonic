@@ -1,0 +1,18 @@
+[package]
+name = "airsonic-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Terminal music client for Subsonic-compatible servers."
+
+[dependencies]
+acli-app.workspace = true
+acli-config.workspace = true
+acli-desktop.workspace = true
+acli-player.workspace = true
+acli-subsonic.workspace = true
+acli-tui.workspace = true
+clap.workspace = true

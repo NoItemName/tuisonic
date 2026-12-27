@@ -1,0 +1,13 @@
+[package]
+name = "acli-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Terminal UI: views, widgets, themes and key bindings."
+
+[dependencies]
+acli-app.workspace = true
+acli-domain.workspace = true
