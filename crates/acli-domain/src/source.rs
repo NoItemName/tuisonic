@@ -1,0 +1,92 @@
+//! Where music comes from.
+
+use std::fmt;
+
+use async_trait::async_trait;
+
+use crate::{
+    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Playlist, PlaylistId, SearchResults,
+    Song,
+};
+
+/// A signed URL. It works as a credential, so `Debug` never prints it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretUrl(String);
+
+impl SecretUrl {
+    /// Wraps a signed URL.
+    pub fn new(url: impl Into<String>) -> Self {
+        Self(url.into())
+    }
+
+    /// The real URL. Only hand it to the HTTP client; never log it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SecretUrl([REDACTED])")
+    }
+}
+
+/// Errors from a music source. Messages must not contain URLs or credentials.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum SourceError {
+    /// The server rejected the credentials.
+    #[error("wrong user name or password")]
+    Auth,
+    /// The server does not implement the operation.
+    #[error("not supported by this server")]
+    Unsupported,
+    /// The item does not exist.
+    #[error("not found")]
+    NotFound,
+    /// The server could not be reached.
+    #[error("network error: {0}")]
+    Network(String),
+    /// The server reported another error.
+    #[error("server error {code}: {message}")]
+    Server {
+        /// Subsonic error code.
+        code: i32,
+        /// Message from the server.
+        message: String,
+    },
+    /// The response could not be understood.
+    #[error("unexpected response: {0}")]
+    Decode(String),
+}
+
+/// A music library.
+#[async_trait]
+pub trait MusicSource: Send + Sync {
+    /// Checks connectivity and credentials.
+    async fn ping(&self) -> Result<(), SourceError>;
+    /// All artists, in server order.
+    async fn artists(&self) -> Result<Vec<Artist>, SourceError>;
+    /// Albums of one artist.
+    async fn artist_albums(&self, id: &ArtistId) -> Result<Vec<Album>, SourceError>;
+    /// One page of albums.
+    async fn albums(
+        &self,
+        order: AlbumOrder,
+        offset: u32,
+        size: u32,
+    ) -> Result<Vec<Album>, SourceError>;
+    /// Songs of one album, in playing order.
+    async fn album_songs(&self, id: &AlbumId) -> Result<Vec<Song>, SourceError>;
+    /// Searches the whole library.
+    async fn search(&self, query: &str) -> Result<SearchResults, SourceError>;
+    /// Random songs.
+    async fn random_songs(&self, size: u32) -> Result<Vec<Song>, SourceError>;
+    /// Playlists visible to the user.
+    async fn playlists(&self) -> Result<Vec<Playlist>, SourceError>;
+    /// Songs of one playlist.
+    async fn playlist_songs(&self, id: &PlaylistId) -> Result<Vec<Song>, SourceError>;
+    /// Encoded cover image (JPEG or PNG) of about `size` pixels.
+    async fn cover(&self, id: &CoverId, size: u32) -> Result<Vec<u8>, SourceError>;
+    /// URL of the original audio file. Performs no request.
+    fn stream_url(&self, song: &Song) -> SecretUrl;
+}

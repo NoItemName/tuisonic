@@ -1,0 +1,134 @@
+//! Music library models. Fields a server may omit are `Option`.
+
+use std::fmt;
+use std::time::Duration;
+
+macro_rules! id {
+    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(pub String);
+
+        impl $name {
+            /// The raw server id. Opaque: never parse it or use it as a file name.
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    )*};
+}
+
+id! {
+    /// Song id.
+    SongId,
+    /// Album id.
+    AlbumId,
+    /// Artist id.
+    ArtistId,
+    /// Playlist id.
+    PlaylistId,
+    /// Cover art id.
+    CoverId,
+}
+
+/// An artist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Artist {
+    /// Server id.
+    pub id: ArtistId,
+    /// Display name.
+    pub name: String,
+    /// Number of albums, when known.
+    pub album_count: Option<u32>,
+}
+
+/// An album without its songs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Album {
+    /// Server id.
+    pub id: AlbumId,
+    /// Display name.
+    pub name: String,
+    /// Artist name.
+    pub artist: Option<String>,
+    /// Artist id.
+    pub artist_id: Option<ArtistId>,
+    /// Cover art id.
+    pub cover: Option<CoverId>,
+    /// Number of songs.
+    pub song_count: Option<u32>,
+    /// Total duration.
+    pub duration: Option<Duration>,
+    /// Release year.
+    pub year: Option<u32>,
+    /// Genre.
+    pub genre: Option<String>,
+}
+
+/// A song.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Song {
+    /// Server id.
+    pub id: SongId,
+    /// Title.
+    pub title: String,
+    /// Artist name.
+    pub artist: Option<String>,
+    /// Album name.
+    pub album: Option<String>,
+    /// Album id.
+    pub album_id: Option<AlbumId>,
+    /// Cover art id.
+    pub cover: Option<CoverId>,
+    /// Track number.
+    pub track: Option<u32>,
+    /// Disc number.
+    pub disc: Option<u32>,
+    /// Release year.
+    pub year: Option<u32>,
+    /// Duration.
+    pub duration: Option<Duration>,
+    /// File extension without the dot, such as `flac`.
+    pub suffix: Option<String>,
+    /// Bit rate in kbps.
+    pub bit_rate: Option<u32>,
+}
+
+/// A playlist without its songs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Playlist {
+    /// Server id.
+    pub id: PlaylistId,
+    /// Display name.
+    pub name: String,
+    /// Number of songs.
+    pub song_count: Option<u32>,
+}
+
+/// Album ordering for listings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlbumOrder {
+    /// Most recently added first.
+    Newest,
+    /// Random selection.
+    Random,
+    /// Alphabetical by album name.
+    ByName,
+}
+
+/// Search results.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchResults {
+    /// Matching artists.
+    pub artists: Vec<Artist>,
+    /// Matching albums.
+    pub albums: Vec<Album>,
+    /// Matching songs.
+    pub songs: Vec<Song>,
+}

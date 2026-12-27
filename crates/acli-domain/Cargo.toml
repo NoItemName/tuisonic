@@ -12,3 +12,5 @@ description = "Models and traits shared by every airsonic-cli crate."
 workspace = true
 
 [dependencies]
+async-trait = "0.1"
+thiserror = "2"
