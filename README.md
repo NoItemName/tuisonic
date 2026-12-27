@@ -22,12 +22,12 @@ unitarias, el formato y los lints quedaron para más adelante. Ver el
 - Escenario aparte de la carátula, con personajes y escenas dibujados a mano y
   efectos (lluvia, tormenta, nieve, estrellas, luciérnagas, niebla, brasas)
   que siguen a la música.
-- La forma de onda del tema es la barra de progreso. Clic o arrastre para
-  buscar una posición.
+- La forma de onda del tema es la barra de progreso. Con un clic o arrastrando
+  se salta a otra posición.
 - Visualizadores: espectro, barras espejadas y osciloscopio.
 - Búsqueda siempre visible arriba, que busca mientras se escribe.
-- Control por D-Bus (MPRIS): reproducir, pausar, siguiente, anterior, buscar y
-  volumen.
+- Control por D-Bus (MPRIS): reproducir, pausar, siguiente, anterior, posición
+  y volumen.
 - Mouse: clic, doble clic, rueda y forma de onda.
 - Guarda entre sesiones el volumen, la mezcla, los paneles y las preferencias.
 
@@ -135,7 +135,8 @@ cargo deny check   # requiere cargo-deny
 - Todavía no hay ReplayGain ni transcodificación pedida al servidor.
 - El decodificador de Opus es un proyecto joven. Si falla, el plan B es usar
   libopus.
-- No se probaron redes lentas ni cambiar de auriculares en pleno tema.
+- Los cortes de red y el cambio de salida de audio se probaron con simulaciones,
+  no con una red mala ni con auriculares reales.
 - Los comandos `doctor`, `servers`, `completions` y `art` todavía no existen.
 
 ## Licencia
