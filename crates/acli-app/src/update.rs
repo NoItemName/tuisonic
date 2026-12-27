@@ -204,8 +204,12 @@ fn load_more(state: &mut State, fx: &mut Vec<Effect>) {
     }
 }
 
+/// Tells the player what plays after the current track. Nothing follows while stopped.
 fn prepare(state: &State, fx: &mut Vec<Effect>) {
-    let next = state.queue.following().map(|e| (e.token, e.song.clone()));
+    let next = match state.status.state {
+        PlayState::Stopped => None,
+        _ => state.queue.following().map(|e| (e.token, e.song.clone())),
+    };
     fx.push(Effect::PrepareNext(next));
 }
 
@@ -228,17 +232,19 @@ fn stop(state: &mut State, fx: &mut Vec<Effect>) {
     state.status.token = None;
     state.status.position = Duration::ZERO;
     fx.push(Effect::Stop);
+    // A track prepared for after the stop must not play on its own.
+    prepare(state, fx);
 }
 
 fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
     let current = state.queue.current_entry().map(|e| e.token);
     match event {
         PlayerEvent::Started(token) => {
-            state.failures = 0;
-            state.queue.clear_broken();
-            if current != Some(token)
-                && let Some(i) = state.queue.index_of(token)
-            {
+            // Clearing the broken marks can change what follows, so always
+            // prepare again, even when the track was already current.
+            if let Some(i) = state.queue.index_of(token) {
+                state.failures = 0;
+                state.queue.clear_broken();
                 state.queue.current = Some(i);
                 prepare(state, fx);
             }
@@ -587,7 +593,8 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::SeekBack => seek(state, state.status.position.saturating_sub(SEEK_STEP), fx),
         Action::SeekForward => seek(state, state.status.position + SEEK_STEP, fx),
         Action::SeekRatio(r) => {
-            if let Some(d) = state.status.duration {
+            // `Duration::mul_f32` panics on NaN, so a non-finite ratio is ignored.
+            if let Some(d) = state.status.duration.filter(|_| r.is_finite()) {
                 seek(state, d.mul_f32(r.clamp(0.0, 1.0)), fx);
             }
         }

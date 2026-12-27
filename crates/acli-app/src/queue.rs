@@ -143,34 +143,31 @@ impl Queue {
         self.broken.clear();
     }
 
-    /// Index `delta` steps away in playback order. `manual` ignores repeat-one.
+    /// Index `delta` steps away in playback order, passing over tracks marked
+    /// broken. Running off the end stops, unless repeating. `manual` ignores
+    /// repeat-one, so that Next and Previous always move.
     pub fn step(&self, delta: isize, manual: bool) -> Option<usize> {
         let current = self.current_entry()?;
         if self.repeat == Repeat::One && !manual {
             return self.current;
         }
-        let pos = self.order.iter().position(|t| *t == current.token)? as isize;
         let len = self.order.len() as isize;
-        let mut to = pos + delta;
-        if to < 0 || to >= len {
-            if self.repeat == Repeat::Off {
-                return None;
-            }
-            to = to.rem_euclid(len);
-        }
-        if !manual {
-            while self
-                .order
-                .get(to as usize)
-                .is_some_and(|t| self.broken.contains(t))
-            {
-                to += delta.signum();
-                if to >= len && self.repeat != Repeat::Off && self.broken.len() < self.order.len() {
-                    to = 0;
+        let mut pos = self.order.iter().position(|t| *t == current.token)? as isize;
+        for _ in 0..len {
+            let mut to = pos + delta;
+            if to < 0 || to >= len {
+                if self.repeat == Repeat::Off {
+                    return None;
                 }
+                to = to.rem_euclid(len);
             }
+            let token = self.order[to as usize];
+            if !self.broken.contains(&token) {
+                return self.index_of(token);
+            }
+            pos = to;
         }
-        self.index_of(*self.order.get(to as usize)?)
+        None
     }
 
     /// The entry that should follow the current one without user action.
