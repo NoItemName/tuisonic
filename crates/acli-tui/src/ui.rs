@@ -143,7 +143,7 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
         Constraint::Length(2 + wave_rows(area)),
     ])
     .areas(area);
-    state.now_visible = area.width >= 110;
+    state.now_visible = area.width >= 96;
     if !state.now_visible && state.focus == Focus::Now {
         state.focus = Focus::List;
     }
