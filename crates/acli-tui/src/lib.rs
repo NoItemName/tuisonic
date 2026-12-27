@@ -68,6 +68,8 @@ struct Shell {
     runtime: Handle,
     state: State,
     replies: (Sender<Reply>, Receiver<Reply>),
+    /// Background requests still to answer; keeps the loop responsive.
+    pending: usize,
     covers: art::Cache,
     cover_key: Option<String>,
     analyser: viz::Analyser,
@@ -87,6 +89,7 @@ impl Shell {
             runtime,
             state,
             replies: mpsc::channel(),
+            pending: 0,
             covers: art::Cache::default(),
             cover_key: None,
             analyser: viz::Analyser::new(),
@@ -110,6 +113,7 @@ impl Shell {
             Effect::Fetch(generation, request) => {
                 let source = Arc::clone(&self.source);
                 let replies = self.replies.0.clone();
+                self.pending += 1;
                 self.runtime.spawn(async move {
                     let result = fetch(source.as_ref(), request).await;
                     let result = result.map_err(|e| e.to_string());
@@ -151,6 +155,7 @@ impl Shell {
         self.covers.put(key.clone(), None);
         let source = Arc::clone(&self.source);
         let replies = self.replies.0.clone();
+        self.pending += 1;
         self.runtime.spawn(async move {
             let bytes = source.cover(&cover, 512).await.ok();
             let decoded = tokio::task::spawn_blocking(move || {
@@ -181,6 +186,7 @@ impl Shell {
                 dirty = true;
             }
             while let Ok(reply) = self.replies.1.try_recv() {
+                self.pending = self.pending.saturating_sub(1);
                 match reply {
                     Reply::Loaded(g, result) => self.dispatch(Msg::Loaded(g, result)),
                     Reply::Cover(key, art) => self.covers.put(key, Some(*art)),
@@ -228,7 +234,7 @@ impl Shell {
 
             let timeout = if animating {
                 FRAME.saturating_sub(last_frame.elapsed())
-            } else if playing {
+            } else if playing || self.pending > 0 {
                 FRAME
             } else {
                 IDLE
