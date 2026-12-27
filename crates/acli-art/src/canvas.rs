@@ -68,9 +68,8 @@ impl Canvas {
             for x in visible.left()..visible.right() {
                 let (cx, cy) = (i32::from(x - area.x), i32::from(y - area.y) * 2);
                 let (top, bottom) = (self.get(cx, cy), self.get(cx, cy + 1));
-                let Some(cell) = buf.cell_mut((x, y)) else {
-                    continue;
-                };
+                // Inside the intersection with the buffer, so always in range.
+                let cell = &mut buf[(x, y)];
                 let rgb = |p: [u8; 4]| Color::Rgb(p[0], p[1], p[2]);
                 let (symbol, fg, bg) = match (top[3] > 0, bottom[3] > 0) {
                     (true, true) => ("▀", rgb(top), rgb(bottom)),

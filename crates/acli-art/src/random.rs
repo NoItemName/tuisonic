@@ -34,7 +34,8 @@ pub(crate) fn mix(mut x: u64) -> u64 {
 
 /// Deterministic number in 0.0..1.0 for a particle and one of its traits.
 pub(crate) fn unit(index: u64, salt: u64) -> f32 {
-    (mix(index.wrapping_mul(0x1000_0001_b3).wrapping_add(salt)) >> 40) as f32 / (1u64 << 24) as f32
+    (mix(index.wrapping_mul(0x0010_0000_01b3).wrapping_add(salt)) >> 40) as f32
+        / (1u64 << 24) as f32
 }
 
 /// What is on stage for one kind, and what is left to show.

@@ -435,7 +435,7 @@ impl Layers {
             // Low in the middle so the character stays clear.
             let h = (n % 3) as i32 + if centre > 55 { 2 } else { 0 };
             self.front.rect(x, top - h, 1, 90 - top + h, colour);
-            if n % 7 == 0 {
+            if n.is_multiple_of(7) {
                 self.front.set(x, top - h, light);
             }
         }
@@ -668,7 +668,7 @@ fn city() -> Layers {
         b.rect(x, 74 - h, w, 1, 0x582a6c);
         for wy in (77 - h..70).step_by(4) {
             for wx in (x + 2..x + w - 1).step_by(3) {
-                if noise(wx, wy) % 6 == 0 {
+                if noise(wx, wy).is_multiple_of(6) {
                     b.set(wx, wy, 0xd98ab0);
                 }
             }

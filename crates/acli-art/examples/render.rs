@@ -27,7 +27,7 @@ fn audio(frame: u64) -> Audio {
         level: 0.7,
         bass: 0.7,
         treble: 0.5,
-        beat: frame % 15 == 0,
+        beat: frame.is_multiple_of(15),
     }
 }
 
