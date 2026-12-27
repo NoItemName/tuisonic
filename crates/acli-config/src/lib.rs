@@ -2,6 +2,8 @@
 
 mod config;
 mod error;
+mod password;
 
 pub use config::{Config, Server};
 pub use error::ConfigError;
+pub use password::{find_password, forget_password, store_password};
