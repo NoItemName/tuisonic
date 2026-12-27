@@ -45,6 +45,10 @@ sprites/
 - **Animación:** los cuadros van uno al lado del otro en el mismo PNG. Cuatro
   cuadros de 32×32 son una imagen de 128×32. Hasta 32 cuadros por estado.
 - **Mismo tamaño** de cuadro en todos los estados del personaje.
+- **Ancho de cuadro:** sin `frame_width`, si el ancho del PNG es múltiplo del alto
+  son cuadros cuadrados; si no, es un solo cuadro.
+- **Marcas:** las «zzz» en pausa y la lupa al buscar las agrega el programa; no
+  las dibujes.
 - **Fondo transparente.** Cada píxel es opaco o transparente, sin medias tintas.
 - **Escala 1:1.** Se exporta sin agrandar y sin suavizado.
 - **Colores:** hasta 16 por personaje se ven bien en todas las terminales. No es
@@ -113,7 +117,11 @@ fps = 4
   terminal, 160×90 ocupa 160 columnas por 45 filas.
 - **Recorte:** si la terminal es más chica se recorta desde los costados y desde
   arriba. Lo importante va abajo y al centro.
-- **Capas:** todas del mismo tamaño que el fondo, con transparencia.
+- **Capas:** todas del mismo tamaño de cuadro que el fondo, con transparencia. Si
+  una tiene varios cuadros, usa los `fps` del fondo.
+- **Datos:** `scene.toml` también acepta `author` y `license`.
+- **Estrellas:** solo aparecen sobre los colores del cielo: los que haya en la
+  fila de arriba o en la mitad superior de las columnas de los bordes.
 - **Orden:** fondo, luces, estrellas y niebla, personaje, lluvia, nieve y demás
   efectos, primer plano.
 - **Relámpagos:** son suaves y espaciados, y se apagan con `animations = "reduced"`.
