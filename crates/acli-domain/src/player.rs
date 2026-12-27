@@ -1,5 +1,6 @@
 //! What plays the music.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::SecretUrl;
@@ -79,4 +80,21 @@ pub trait Player: Send + Sync {
     /// Fills `out` with the most recent mono samples heard, oldest first,
     /// before volume is applied. Pads with zeros when paused or empty.
     fn samples(&self, out: &mut [f32]);
+    /// Waveform of the audible track, growing while it is analysed. `None`
+    /// until there is something to draw. Cheap enough to read on every frame.
+    fn waveform(&self) -> Option<Arc<Waveform>> {
+        None
+    }
+}
+
+/// Peaks of a whole track, for drawing it as a seek bar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Waveform {
+    /// Token of the track.
+    pub token: u64,
+    /// Peaks from 0.0 to 1.0, evenly spread over the whole track. The length is
+    /// fixed from the start; buckets not analysed yet are 0.0.
+    pub peaks: Vec<f32>,
+    /// How many of `peaks` are already known, from the beginning.
+    pub known: usize,
 }

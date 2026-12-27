@@ -29,4 +29,5 @@ acli-config = { path = "crates/acli-config" }
 acli-desktop = { path = "crates/acli-desktop" }
 acli-app = { path = "crates/acli-app" }
 acli-tui = { path = "crates/acli-tui" }
+acli-art = { path = "crates/acli-art" }
 clap = { version = "4.6", features = ["derive"] }
