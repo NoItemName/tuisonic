@@ -144,7 +144,9 @@ impl Drop for NativePlayer {
 
 impl Player for NativePlayer {
     fn play(&self, track: Track) {
-        self.controls.paused.store(false, Ordering::Relaxed);
+        // Unpausing must not let the old track out before the engine gets here.
+        self.controls.flush.fetch_add(1, Ordering::AcqRel);
+        self.controls.paused.store(false, Ordering::Release);
         self.send(Command::Play(track));
     }
 
