@@ -1,3 +1,5 @@
+//! Integration tests for the `airsonic-cli` binary.
+
 use std::error::Error;
 use std::process::Command;
 

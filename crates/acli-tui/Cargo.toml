@@ -8,6 +8,9 @@ repository.workspace = true
 publish.workspace = true
 description = "Terminal UI: views, widgets, themes and key bindings."
 
+[lints]
+workspace = true
+
 [dependencies]
 acli-app.workspace = true
 acli-domain.workspace = true

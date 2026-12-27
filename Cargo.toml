@@ -10,6 +10,17 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/NoItemName/airsonic-cli"
 publish = false
 
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
 [workspace.dependencies]
 acli-domain = { path = "crates/acli-domain" }
 acli-subsonic = { path = "crates/acli-subsonic" }

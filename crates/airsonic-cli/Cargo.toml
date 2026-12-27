@@ -8,6 +8,9 @@ repository.workspace = true
 publish.workspace = true
 description = "Terminal music client for Subsonic-compatible servers."
 
+[lints]
+workspace = true
+
 [dependencies]
 acli-app.workspace = true
 acli-config.workspace = true

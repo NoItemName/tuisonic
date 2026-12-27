@@ -8,5 +8,8 @@ repository.workspace = true
 publish.workspace = true
 description = "Audio decoding, output and analysis."
 
+[lints]
+workspace = true
+
 [dependencies]
 acli-domain.workspace = true

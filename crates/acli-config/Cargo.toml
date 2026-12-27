@@ -8,5 +8,8 @@ repository.workspace = true
 publish.workspace = true
 description = "Configuration: TOML files, paths and credentials."
 
+[lints]
+workspace = true
+
 [dependencies]
 acli-domain.workspace = true

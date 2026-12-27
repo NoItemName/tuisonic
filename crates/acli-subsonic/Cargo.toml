@@ -8,5 +8,8 @@ repository.workspace = true
 publish.workspace = true
 description = "Subsonic API client: HTTP, auth, decoding and server profiles."
 
+[lints]
+workspace = true
+
 [dependencies]
 acli-domain.workspace = true
