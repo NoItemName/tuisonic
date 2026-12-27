@@ -54,7 +54,7 @@ fn ids_show_their_raw_value() {
 
 #[test]
 fn ids_order_by_value() {
-    let mut ids = vec![AlbumId("b".into()), AlbumId("a".into())];
+    let mut ids = [AlbumId("b".into()), AlbumId("a".into())];
     ids.sort();
     assert_eq!(ids[0].as_str(), "a");
     assert_eq!(ids[1].as_str(), "b");
