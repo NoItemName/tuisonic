@@ -1,6 +1,6 @@
 //! Loading and validation of built-in and personal art.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -255,7 +255,14 @@ impl Source {
                 text.get(..s.start)
                     .map_or(1, |t| t.matches('\n').count() + 1)
             });
-            problem(format!("TOML inválido en la línea {line}: {}", e.message()))
+            let why = e
+                .message()
+                .split(", expected")
+                .next()
+                .unwrap_or_default()
+                .replace("unknown field", "clave desconocida")
+                .replace("unknown variant", "valor desconocido");
+            problem(format!("TOML inválido en la línea {line}: {why}"))
         })
     }
 
@@ -405,38 +412,17 @@ fn scene(source: &Source) -> Loaded<(Scene, Option<String>, Vec<String>)> {
     Ok((scene, meta.name, meta.tags))
 }
 
-/// Flood fill from the top row through pixels of similar colour.
+/// Pixels with a sky colour: one found on the top row or on the upper half of
+/// either side column.
 fn open_sky(image: &Anim) -> Vec<bool> {
-    let (w, h) = (image.width as usize, image.height as usize);
-    let at = |i: usize| image.pixel(0, (i % w) as u32, (i / w) as u32);
-    let mut open = vec![false; w * h];
-    let mut queue: Vec<usize> = (0..w).collect();
-    open.iter_mut().take(w).for_each(|o| *o = true);
-    while let Some(i) = queue.pop() {
-        let from = at(i);
-        let neighbours = [
-            (i % w > 0).then(|| i - 1),
-            (i % w + 1 < w).then(|| i + 1),
-            (i >= w).then(|| i - w),
-            (i + w < w * h).then(|| i + w),
-        ];
-        for n in neighbours.into_iter().flatten() {
-            let to = at(n);
-            let distance: u32 = from
-                .iter()
-                .zip(to)
-                .map(|(&a, b)| u32::from(a.abs_diff(b)))
-                .sum();
-            if let Some(o) = open.get_mut(n)
-                && !*o
-                && distance <= 28
-            {
-                *o = true;
-                queue.push(n);
-            }
-        }
-    }
-    open
+    let (w, h) = (image.width, image.height);
+    let top = (0..w).map(|x| image.pixel(0, x, 0));
+    let sides = (0..h / 2).flat_map(|y| [image.pixel(0, 0, y), image.pixel(0, w - 1, y)]);
+    let colours: BTreeSet<[u8; 4]> = top.chain(sides).collect();
+    (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .map(|(x, y)| colours.contains(&image.pixel(0, x, y)))
+        .collect()
 }
 
 fn parse_colour(text: &str) -> Option<[u8; 3]> {
