@@ -1,42 +1,5 @@
 use super::*;
 
-#[derive(Debug, PartialEq)]
-enum Sent {
-    Metadata {
-        title: Option<String>,
-        artist: Option<String>,
-        album: Option<String>,
-        duration: Option<Duration>,
-        cover: Option<String>,
-    },
-    Playback(MediaPlayback),
-    Volume(f64),
-}
-
-#[derive(Default)]
-struct Fake(Vec<Sent>);
-
-impl Backend for Fake {
-    fn set_metadata(&mut self, m: MediaMetadata<'_>) {
-        let owned = |s: Option<&str>| s.map(str::to_owned);
-        self.0.push(Sent::Metadata {
-            title: owned(m.title),
-            artist: owned(m.artist),
-            album: owned(m.album),
-            duration: m.duration,
-            cover: owned(m.cover_url),
-        });
-    }
-
-    fn set_playback(&mut self, playback: MediaPlayback) {
-        self.0.push(Sent::Playback(playback));
-    }
-
-    fn set_volume(&mut self, volume: f64) {
-        self.0.push(Sent::Volume(volume));
-    }
-}
-
 fn now() -> NowPlaying<'static> {
     NowPlaying {
         track: Some(1),
@@ -50,171 +13,187 @@ fn now() -> NowPlaying<'static> {
     }
 }
 
-fn publisher() -> (Publisher<Fake>, Arc<AtomicBool>) {
-    let written = Arc::new(AtomicBool::new(false));
-    (
-        Publisher::new(Fake::default(), Arc::clone(&written)),
-        written,
-    )
+/// The state after a first update, and when that was.
+fn served(first: &NowPlaying<'_>) -> (Served, Instant) {
+    let at = Instant::now();
+    let mut served = Served::new(at);
+    served.update(first, at);
+    (served, at)
 }
 
-fn sent(publisher: &mut Publisher<Fake>, now: &NowPlaying<'_>) -> Vec<Sent> {
-    publisher.update(now);
-    std::mem::take(&mut publisher.inner.0)
-}
-
-fn playing(millis: u64) -> Sent {
-    Sent::Playback(MediaPlayback::Playing {
-        progress: Some(MediaPosition(Duration::from_millis(millis))),
-    })
+fn player(first: &NowPlaying<'_>) -> (Player, Receiver<MediaCommand>) {
+    let (commands, received) = mpsc::channel();
+    let served = Arc::new(Mutex::new(served(first).0));
+    (Player { served, commands }, received)
 }
 
 #[test]
-fn the_first_update_publishes_everything_without_a_cover() {
-    let (mut publisher, _) = publisher();
-    assert_eq!(
-        sent(&mut publisher, &now()),
-        [
-            Sent::Metadata {
-                title: Some("Song".into()),
-                artist: Some("Ana".into()),
-                album: Some("One".into()),
-                duration: Some(Duration::from_secs(200)),
-                cover: None,
-            },
-            playing(1_100),
-            Sent::Volume(0.7),
-        ]
-    );
-}
-
-#[test]
-fn only_changes_are_published_and_position_once_per_second() {
-    let (mut publisher, _) = publisher();
+fn only_changes_are_told() {
+    let at = Instant::now();
+    let mut served = Served::new(at);
     let mut state = now();
-    sent(&mut publisher, &state);
-
-    state.position = Duration::from_millis(1_900);
-    assert!(sent(&mut publisher, &state).is_empty());
-    state.position = Duration::from_millis(2_000);
-    assert_eq!(sent(&mut publisher, &state), [playing(2_000)]);
-
+    state.position = Duration::ZERO;
+    assert_eq!(
+        served.update(&state, at),
+        [Change::Metadata, Change::Status, Change::Volume]
+    );
+    // Playing along is no news.
+    for second in 1..5 {
+        let time = Duration::from_secs(second);
+        state.position = time;
+        assert_eq!(served.update(&state, at + time), []);
+        assert_eq!(served.position, second as i64 * 1_000_000);
+    }
     state.status = Status::Paused;
-    let progress = Some(MediaPosition(state.position));
-    assert_eq!(
-        sent(&mut publisher, &state),
-        [Sent::Playback(MediaPlayback::Paused { progress })]
-    );
-    state.status = Status::Stopped;
-    assert_eq!(
-        sent(&mut publisher, &state),
-        [Sent::Playback(MediaPlayback::Stopped)]
-    );
+    let at = at + Duration::from_secs(5);
+    assert_eq!(served.update(&state, at), [Change::Status]);
     state.volume = 0.25;
-    assert_eq!(sent(&mut publisher, &state), [Sent::Volume(0.25)]);
+    assert_eq!(served.update(&state, at), [Change::Volume]);
 }
 
 #[test]
-fn a_new_track_or_a_late_duration_republishes_the_metadata() {
-    let (mut publisher, _) = publisher();
+fn a_new_track_or_a_late_duration_is_told() {
     let mut state = now();
     state.duration = None;
-    sent(&mut publisher, &state);
-
+    let (mut served, at) = served(&state);
     state.duration = Some(Duration::from_secs(90));
-    let changed = sent(&mut publisher, &state);
-    assert!(matches!(changed[..], [Sent::Metadata { duration, .. }] if duration == state.duration));
+    assert_eq!(served.update(&state, at), [Change::Metadata]);
+    state.duration = Some(Duration::from_millis(90_400));
+    assert_eq!(served.update(&state, at), [], "a finer length is no news");
 
+    // Another track starts anywhere without that being a jump.
     state.track = Some(2);
     state.title = Some("Next");
-    let changed = sent(&mut publisher, &state);
-    assert!(
-        matches!(&changed[..], [Sent::Metadata { title, .. }, Sent::Playback(_)]
-        if title.as_deref() == Some("Next"))
+    state.position = Duration::from_secs(60);
+    assert_eq!(served.update(&state, at), [Change::Metadata]);
+    assert_eq!(served.song.title.as_deref(), Some("Next"));
+}
+
+#[test]
+fn jumps_are_told_forwards_and_backwards() {
+    let mut state = now();
+    let (mut served, at) = served(&state);
+    let mut jump =
+        |state: &NowPlaying<'_>, millis| served.update(state, at + Duration::from_millis(millis));
+    state.position = Duration::from_secs(60);
+    assert_eq!(jump(&state, 100), [Change::Seeked(60_000_000)]);
+    state.position = Duration::from_secs(50);
+    assert_eq!(jump(&state, 200), [Change::Seeked(50_000_000)]);
+    // While paused no time passes.
+    state.status = Status::Paused;
+    assert_eq!(jump(&state, 300), [Change::Status]);
+    state.position = Duration::from_secs(55);
+    assert_eq!(jump(&state, 60_000), [Change::Seeked(55_000_000)]);
+    // With nothing playing there is nowhere to jump.
+    state.track = None;
+    jump(&state, 60_000);
+    state.position = Duration::ZERO;
+    assert_eq!(jump(&state, 60_000), []);
+}
+
+#[test]
+fn the_metadata_has_what_is_known_and_no_address() {
+    let (full, _) = player(&now());
+    let metadata = full.metadata();
+    let mut keys: Vec<_> = metadata.keys().copied().collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "mpris:length",
+            "mpris:trackid",
+            "xesam:album",
+            "xesam:artist",
+            "xesam:title"
+        ]
+    );
+    assert_eq!(metadata["mpris:length"], Value::from(200_000_000_i64));
+    assert_eq!(
+        metadata["xesam:artist"],
+        Value::from(vec!["Ana".to_owned()])
     );
 
-    state.track = None;
-    assert_eq!(sent(&mut publisher, &state).len(), 2);
+    let (empty, _) = player(&NowPlaying {
+        track: None,
+        title: None,
+        artist: None,
+        album: None,
+        // Does not fit: a server may say anything.
+        duration: Some(Duration::from_secs(u64::MAX / 2)),
+        ..now()
+    });
+    let metadata = empty.metadata();
+    assert_eq!(metadata.len(), 1);
+    let no_track = ObjectPath::try_from(NO_TRACK).unwrap();
+    assert_eq!(metadata["mpris:trackid"], Value::from(no_track));
 }
 
 #[test]
-fn a_written_volume_is_answered_with_the_real_one() {
-    let (mut publisher, written) = publisher();
-    let (commands, received) = mpsc::channel();
-    let listen = listener(written, commands);
-    sent(&mut publisher, &now());
-
-    listen(MediaControlEvent::SetVolume(3.0));
-
-    assert_eq!(received.try_recv(), Ok(MediaCommand::SetVolume(3.0)));
-    assert_eq!(sent(&mut publisher, &now()), [Sent::Volume(0.7)]);
-    assert!(sent(&mut publisher, &now()).is_empty());
-}
-
-#[test]
-fn the_listener_ignores_what_it_does_not_support() {
-    let (commands, received) = mpsc::channel();
-    let listen = listener(Arc::default(), commands);
-    listen(MediaControlEvent::Raise);
-    listen(MediaControlEvent::OpenUri("file:///x".into()));
-    listen(MediaControlEvent::Next);
+fn each_call_becomes_its_command() {
+    let (player, received) = player(&now());
+    player.next();
+    player.previous();
+    player.pause();
+    player.play_pause();
+    player.stop();
+    player.play();
+    player.seek(-5);
+    player.set_volume(0.5);
+    player.set_volume(-1.0);
+    player.set_volume(f64::NAN);
+    Root {
+        commands: player.commands.clone(),
+    }
+    .quit();
     assert_eq!(
         received.try_iter().collect::<Vec<_>>(),
-        [MediaCommand::Next]
+        [
+            MediaCommand::Next,
+            MediaCommand::Previous,
+            MediaCommand::Pause,
+            MediaCommand::PlayPause,
+            MediaCommand::Stop,
+            MediaCommand::Play,
+            MediaCommand::SeekBy(-5),
+            MediaCommand::SetVolume(0.5),
+            MediaCommand::SetVolume(0.0),
+            MediaCommand::Quit,
+        ]
     );
+    assert_eq!(player.volume(), 0.7, "asking is not changing");
+    assert!(player.open_uri("file:///x").is_err());
     // The application is gone: the request is dropped, not a panic.
     drop(received);
-    listen(MediaControlEvent::Play);
+    player.play();
 }
 
 #[test]
-fn every_desktop_event_becomes_its_command() {
-    use MediaControlEvent as E;
-    use SeekDirection::{Backward, Forward};
-    let second = Duration::from_secs(1);
-    let position = Duration::from_secs(42);
-    for (event, expected) in [
-        (E::Toggle, MediaCommand::PlayPause),
-        (E::Play, MediaCommand::Play),
-        (E::Pause, MediaCommand::Pause),
-        (E::Stop, MediaCommand::Stop),
-        (E::Next, MediaCommand::Next),
-        (E::Previous, MediaCommand::Previous),
-        (E::Seek(Forward), MediaCommand::SeekBy(10_000_000)),
-        (E::Seek(Backward), MediaCommand::SeekBy(-10_000_000)),
-        (E::SeekBy(Forward, second), MediaCommand::SeekBy(1_000_000)),
-        (
-            E::SeekBy(Backward, second),
-            MediaCommand::SeekBy(-1_000_000),
-        ),
-        (
-            E::SeekBy(Backward, Duration::MAX),
-            MediaCommand::SeekBy(-i64::MAX),
-        ),
-        (
-            E::SetPosition(MediaPosition(position)),
-            MediaCommand::SetPosition(position),
-        ),
-        (E::SetVolume(0.5), MediaCommand::SetVolume(0.5)),
-        (E::Quit, MediaCommand::Quit),
-    ] {
-        assert_eq!(command(event.clone()), Some(expected), "{event:?}");
-    }
-    assert_eq!(command(E::Raise), None);
-}
+fn a_position_counts_only_for_the_current_track_and_within_it() {
+    let (on, received) = player(&now());
+    let current = track_path(Some(1));
+    on.set_position(track_path(Some(2)), 5);
+    on.set_position(current.clone(), -1);
+    on.set_position(current.clone(), 200_000_001);
+    assert_eq!(received.try_iter().count(), 0);
+    on.set_position(current, 42_000_000);
+    let expected = MediaCommand::SetPosition(Duration::from_secs(42));
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [expected]);
 
-#[test]
-fn a_second_instance_takes_its_own_name() {
-    assert_eq!(bus_name(false, 7), "airsonic_cli");
-    assert_eq!(bus_name(true, 7), "airsonic_cli.instance7");
-}
-
-#[test]
-fn an_absurd_duration_from_the_server_is_not_published() {
-    // souvlaki unwraps the conversion to signed microseconds and would panic.
-    let (mut publisher, _) = publisher();
     let mut state = now();
-    state.duration = Some(Duration::from_secs(u64::MAX / 2));
-    let changed = sent(&mut publisher, &state);
-    assert!(matches!(changed[0], Sent::Metadata { duration: None, .. }));
+    state.track = None;
+    let (off, received) = player(&state);
+    off.set_position(track_path(None), 5);
+    assert_eq!(received.try_iter().count(), 0);
+}
+
+#[test]
+fn the_status_has_the_names_of_the_specification() {
+    for (status, name) in [
+        (Status::Playing, "Playing"),
+        (Status::Paused, "Paused"),
+        (Status::Stopped, "Stopped"),
+    ] {
+        let (player, _) = player(&NowPlaying { status, ..now() });
+        assert_eq!(player.playback_status(), name);
+    }
 }
