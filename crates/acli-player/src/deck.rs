@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use acli_domain::Track;
+use symphonia::core::errors::{Error, SeekErrorKind};
 use symphonia::core::formats::SeekMode;
 
 use crate::convert::Convert;
@@ -150,9 +151,14 @@ impl Worker {
                         SeekMode::Accurate
                     };
                     let mut sought = dec.seek(secs, mode);
-                    // Without a length there is no going back: start over on what
-                    // is already on disk and read forward to the target.
-                    if sought.is_err() && !progress.has_length() {
+                    // A stream opened before its length was known cannot go back,
+                    // even once it is all here: open it again and read forward.
+                    if matches!(
+                        sought,
+                        Err(Error::SeekError(
+                            SeekErrorKind::Unseekable | SeekErrorKind::ForwardOnly
+                        ))
+                    ) {
                         let again = progress.rewound(self.seeking.clone());
                         let suffix = track.suffix.as_deref();
                         if let Ok(again) = Dec::open(Box::new(again), &mime, suffix) {

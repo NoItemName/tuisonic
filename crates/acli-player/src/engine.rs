@@ -336,9 +336,8 @@ impl Engine {
 
         // A next track that failed, or turned out empty, before queuing audio is
         // dropped, so the current one still ends with `Finished`.
-        self.next.take_if(|n| {
-            n.start.is_none() && (n.failed || n.ended && n.offset >= n.pending.len())
-        });
+        self.next
+            .take_if(|n| n.start.is_none() && (n.failed || n.ended && n.offset >= n.pending.len()));
 
         self.announce();
 

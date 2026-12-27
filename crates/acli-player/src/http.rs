@@ -1,7 +1,7 @@
 //! Progressive download into an anonymous temp file, readable while it fills.
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize,Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -171,11 +171,6 @@ impl Tap {
 pub(crate) struct Progress(Arc<Shared>);
 
 impl Progress {
-    /// Whether the size of the file is known.
-    pub(crate) fn has_length(&self) -> bool {
-        self.0.lock().len.is_some()
-    }
-
     /// Another playback reader, from the start.
     pub(crate) fn rewound(&self, seeking: Arc<Seeking>) -> Source {
         self.0.readers.fetch_add(1, Relaxed);
