@@ -19,6 +19,10 @@ allow = [
     "BSL-1.0",
 ]
 unused-allowed-license = "allow"
+# Mozilla's root certificates are data under a permissive data license.
+exceptions = [
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"
