@@ -135,6 +135,7 @@ secrets.*
 !/crates/*/tests/fixtures/**/*.flac
 !/crates/*/tests/fixtures/**/*.ogg
 !/crates/*/tests/fixtures/**/*.opus
+!/crates/*/tests/fixtures/**/*.m4a
 !/crates/*/tests/fixtures/**/*.wav
 
 # --- Packaging ----------------------------------------------------------
