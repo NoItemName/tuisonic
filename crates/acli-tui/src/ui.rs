@@ -107,6 +107,11 @@ fn panel(f: &mut Frame, area: Rect, title: String, focused: bool, accent: Color)
         style = style.add_modifier(Modifier::BOLD);
     }
     let marker = if focused { "●" } else { "" };
+    // Corners, the spaces around the title and the focus marker.
+    let title = fit(
+        title,
+        area.width.saturating_sub(if focused { 6 } else { 4 }),
+    );
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(border))
@@ -395,10 +400,13 @@ fn search_box(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mu
     } else {
         // Keep the end of a long text in view.
         let room = usize::from(inner.width.saturating_sub(5));
-        let skip = state.query.chars().count().saturating_sub(room);
-        spans.push(Span::raw(
-            state.query.chars().skip(skip).collect::<String>(),
-        ));
+        let mut shown = state.query.as_str();
+        while Line::raw(shown).width() > room {
+            let mut rest = shown.chars();
+            rest.next();
+            shown = rest.as_str();
+        }
+        spans.push(Span::raw(shown));
         spans.push(Span::styled(cursor, Style::new().fg(accent)));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), inner);
@@ -582,7 +590,7 @@ fn row(
         Layout::horizontal([Constraint::Min(0), Constraint::Length(width)]).areas::<2>(area);
     let base = style.unwrap_or_default();
     f.buffer_mut().set_style(area, base);
-    f.render_widget(Paragraph::new(Line::from(left)), l);
+    f.render_widget(Paragraph::new(fit_line(left, l.width)), l);
     f.render_widget(Paragraph::new(format!("{right} ")).style(dim), r);
 }
 
@@ -597,6 +605,32 @@ fn fit(mut s: String, width: u16) -> String {
     }
     s.push('…');
     s
+}
+
+/// [`fit`] for a line of differently styled parts.
+fn fit_line(spans: Vec<Span<'_>>, width: u16) -> Line<'_> {
+    let line = Line::from(spans);
+    if line.width() <= usize::from(width) {
+        return line;
+    }
+    let mut room = width.saturating_sub(1);
+    let mut kept = Vec::new();
+    for span in line.spans {
+        let used = span.width();
+        if used <= usize::from(room) {
+            room -= used as u16;
+            kept.push(span);
+            continue;
+        }
+        let mut text = span.content.into_owned();
+        while Line::raw(text.as_str()).width() > usize::from(room) {
+            text.pop();
+        }
+        kept.push(Span::styled(text, span.style));
+        kept.push(Span::styled("…", span.style));
+        break;
+    }
+    Line::from(kept)
 }
 
 fn details(state: &State, accent: Color, width: u16) -> Vec<Line<'static>> {
@@ -693,7 +727,8 @@ fn full_screen(
     } else {
         view.graphics.rows(cols)
     };
-    let width = (cols.max(24) + 2).min(upper.width);
+    // Wide enough for the title, which says how to leave.
+    let width = (cols.max(30) + 2).min(upper.width);
     let height = (rows + chrome).min(upper.height);
     let framed = Rect {
         x: upper.x + 1.min(upper.width - width),
@@ -765,7 +800,7 @@ fn bottom(
         }
         None => spans.push(Span::styled("Detenido", Style::new().fg(DIM))),
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), title);
+    f.render_widget(Paragraph::new(fit_line(spans, title.width)), title);
     progress_row(f, progress, state, view.waveform, accent, hits);
 
     if state.typing {
@@ -867,7 +902,7 @@ fn options_row(
         Span::styled(format!(" {repeat} "), on(state.queue.repeat != Repeat::Off)),
         Span::styled(format!("  {format}"), Style::new().fg(DIM)),
     ]);
-    f.render_widget(Paragraph::new(line), left);
+    f.render_widget(Paragraph::new(fit_line(line.spans, left.width)), left);
     let mini = if viz(state) == Viz::Off {
         Viz::Off
     } else {
@@ -881,7 +916,10 @@ fn options_row(
 fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color) -> Vec<Rect> {
     let mut used = Vec::new();
     for (i, t) in state.toasts.iter().enumerate() {
-        let width = (t.text.chars().count() as u16 + 4).min(body.width.saturating_sub(2));
+        let columns = Line::raw(t.text.as_str())
+            .width()
+            .min(usize::from(u16::MAX - 4));
+        let width = (columns as u16 + 4).min(body.width.saturating_sub(2));
         let y = body.bottom().saturating_sub(2 + i as u16);
         let area = Rect {
             x: body.right().saturating_sub(width + 1),
@@ -892,18 +930,16 @@ fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color) -> Vec<Rect> 
         used.push(area);
         f.render_widget(Clear, area);
         let style = Style::new().bg(PANEL).fg(accent);
-        f.render_widget(Paragraph::new(format!("  {}  ", t.text)).style(style), area);
+        let message = fit(t.text.clone(), width.saturating_sub(4));
+        f.render_widget(Paragraph::new(format!("  {message}  ")).style(style), area);
     }
     used
 }
 
 fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
-    // Two columns when one would not fit.
-    let columns = if keys::BINDINGS.len() as u16 + 2 > area.height {
-        2
-    } else {
-        1
-    };
+    // As many columns as it takes for every key to be listed.
+    let rows = usize::from(area.height.saturating_sub(2)).max(1);
+    let columns = keys::BINDINGS.len().div_ceil(rows).max(1);
     let per = keys::BINDINGS.len().div_ceil(columns);
     let width = (44 * columns as u16 + 2).min(area.width);
     let height = (per as u16 + 2).min(area.height);
@@ -918,11 +954,13 @@ fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
     let inner = panel(f, popup, "Ayuda — Esc cierra".into(), true, accent);
     let areas = Layout::horizontal(vec![Constraint::Fill(1); columns]).split(inner);
     for (chunk, column) in keys::BINDINGS.chunks(per).zip(areas.iter()) {
+        // A column of space between the texts.
+        let room = column.width.saturating_sub(1);
         let lines: Vec<Line> = chunk
             .iter()
             .map(|b| {
                 let mut spans = vec![
-                    Span::styled(format!(" {:<11}", b.label), Style::new().fg(accent)),
+                    Span::styled(format!(" {:<10}", b.label), Style::new().fg(accent)),
                     Span::raw(b.help),
                 ];
                 if b.action == Action::ToggleSidebar {
@@ -933,7 +971,7 @@ fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
                     };
                     spans.push(Span::styled(on, Style::new().fg(DIM)));
                 }
-                Line::from(spans)
+                fit_line(spans, room)
             })
             .collect();
         f.render_widget(Paragraph::new(lines), *column);
