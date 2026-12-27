@@ -16,7 +16,11 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::Init => go(state, state.section, &mut fx),
         Msg::Action(a) => action(state, a, &mut fx),
         Msg::Player(e) => player(state, e, &mut fx),
-        Msg::Status(s) => state.status = s,
+        Msg::Status(mut s) => {
+            // Fall back to the library duration when the decoder reports none.
+            s.duration = s.duration.or_else(|| state.queue.current_entry()?.song.duration);
+            state.status = s;
+        }
         Msg::Loaded(generation, result) => loaded(state, generation, result, &mut fx),
         Msg::Tick(dt) => {
             for t in &mut state.toasts {
