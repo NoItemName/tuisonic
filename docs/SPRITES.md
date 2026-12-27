@@ -1,7 +1,7 @@
 # Guía de pixel art
 
-Cómo dibujar para la biblioteca de airsonic-cli. El programa todavía no existe;
-este es el formato que va a leer. Hay dos tipos de arte:
+Cómo dibujar para la biblioteca de airsonic-cli. Este es el formato que lee el
+programa al arrancar. Hay dos tipos de arte:
 
 - **Personajes:** figuras chicas que reaccionan a la música.
 - **Escenas:** fondos con ambiente, como una casa bajo la lluvia o un castillo de
@@ -36,7 +36,7 @@ sprites/
 | `sleep` | Pausa | `idle` con «zzz» |
 | `offline` | Sin conexión, desenchufado | `idle` en gris |
 | `search` | Buscando o cargando | `idle` |
-| `happy` | Al puntuar con 5 o marcar favorito | `dance` |
+| `happy` | Planeado: al puntuar con 5 o marcar favorito | `dance` |
 
 ## Reglas del dibujo
 
@@ -124,7 +124,8 @@ fps = 4
   fila de arriba o en la mitad superior de las columnas de los bordes.
 - **Orden:** fondo, luces, estrellas y niebla, personaje, lluvia, nieve y demás
   efectos, primer plano.
-- **Relámpagos:** son suaves y espaciados, y se apagan con `animations = "reduced"`.
+- **Relámpagos:** son suaves y espaciados. La tecla `x` los apaga (modo
+  «reducidas») y `NO_MOTION=1` también.
 
 ## Dónde se guardan
 
@@ -139,9 +140,14 @@ editables del programa de dibujo (por ejemplo `.aseprite`) pueden ir en
 
 ## Probarlos
 
-```
-airsonic-cli art check <carpeta>      explica qué está mal y en qué archivo
-airsonic-cli art preview <carpeta>    lo muestra y se actualiza al guardar
+El programa lee la carpeta personal al arrancar. Un archivo que no es válido se
+omite y el programa muestra por qué, sin cerrarse.
+
+Para ver los dibujos como imágenes, sin abrir el programa, el ejemplo `render`
+escribe PNG de vista previa:
+
+```sh
+cargo run --release -p acli-art --example render -- sheets <carpeta>
 ```
 
-Sirven para personajes y para escenas.
+Sirve para personajes y para escenas.
