@@ -4,7 +4,7 @@ use std::process::Command;
 
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::config::{non_empty_env, Server};
+use crate::config::{Server, non_empty_env};
 use crate::error::ConfigError;
 
 const ENV_PASSWORD: &str = "AIRSONIC_PASSWORD";
@@ -68,9 +68,10 @@ fn run_password_command(command: &[String]) -> Result<SecretString, ConfigError>
             status: output.status.to_string(),
         });
     }
-    let text = String::from_utf8(output.stdout).map_err(|_| ConfigError::PasswordCommandOutput {
-        program: program.clone(),
-    })?;
+    let text =
+        String::from_utf8(output.stdout).map_err(|_| ConfigError::PasswordCommandOutput {
+            program: program.clone(),
+        })?;
     let line = text
         .strip_suffix('\n')
         .map(|t| t.strip_suffix('\r').unwrap_or(t))

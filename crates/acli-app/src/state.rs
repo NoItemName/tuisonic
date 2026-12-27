@@ -26,8 +26,13 @@ pub enum Section {
 
 impl Section {
     /// All sections in display order.
-    pub const ALL: [Self; 5] =
-        [Self::Artists, Self::Albums, Self::Random, Self::Playlists, Self::Queue];
+    pub const ALL: [Self; 5] = [
+        Self::Artists,
+        Self::Albums,
+        Self::Random,
+        Self::Playlists,
+        Self::Queue,
+    ];
 
     /// Position in [`Section::ALL`].
     pub fn index(self) -> usize {

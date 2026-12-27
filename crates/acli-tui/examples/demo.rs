@@ -48,7 +48,9 @@ fn songs(a: &Album) -> Vec<Song> {
 }
 
 fn number(id: &str) -> u32 {
-    id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0)
+    id.trim_start_matches(|c: char| !c.is_ascii_digit())
+        .parse()
+        .unwrap_or(0)
 }
 
 #[async_trait]
@@ -82,8 +84,11 @@ impl MusicSource for Library {
     }
     async fn search(&self, query: &str) -> Result<SearchResults, SourceError> {
         let q = query.to_lowercase();
-        let albums: Vec<Album> =
-            (0..500).map(album).filter(|a| a.name.to_lowercase().contains(&q)).take(5).collect();
+        let albums: Vec<Album> = (0..500)
+            .map(album)
+            .filter(|a| a.name.to_lowercase().contains(&q))
+            .take(5)
+            .collect();
         Ok(SearchResults {
             artists: self
                 .artists()
@@ -97,7 +102,9 @@ impl MusicSource for Library {
         })
     }
     async fn random_songs(&self, size: u32) -> Result<Vec<Song>, SourceError> {
-        Ok((0..size).map(|i| song(&album(i * 37 % 500), 1 + i % 9)).collect())
+        Ok((0..size)
+            .map(|i| song(&album(i * 37 % 500), 1 + i % 9))
+            .collect())
     }
     async fn playlists(&self) -> Result<Vec<Playlist>, SourceError> {
         Ok(["Para trabajar", "Domingo"]
@@ -200,7 +207,10 @@ impl Player for FakePlayer {
     }
     fn stop(&self) {
         let mut d = self.deck();
-        *d = Deck { volume: d.volume, ..Deck::default() };
+        *d = Deck {
+            volume: d.volume,
+            ..Deck::default()
+        };
     }
     fn seek(&self, position: Duration) {
         let mut d = self.deck();
@@ -242,15 +252,26 @@ impl Player for FakePlayer {
         let d = self.deck();
         let token = d.track.as_ref()?.token;
         // Analysed at 100 buckets a second, as if it were being downloaded.
-        let known = d.loaded.map_or(0, |t| t.elapsed().as_millis() as usize / 10).min(400);
+        let known = d
+            .loaded
+            .map_or(0, |t| t.elapsed().as_millis() as usize / 10)
+            .min(400);
         let peaks = (0..400)
             .map(|i| {
                 let x = i as f32;
                 let swell = 0.55 + 0.45 * (x / 23.0).sin();
-                if i < known { (swell * (0.6 + 0.4 * (x / 3.7).sin())).abs() } else { 0.0 }
+                if i < known {
+                    (swell * (0.6 + 0.4 * (x / 3.7).sin())).abs()
+                } else {
+                    0.0
+                }
             })
             .collect();
-        Some(Arc::new(Waveform { token, peaks, known }))
+        Some(Arc::new(Waveform {
+            token,
+            peaks,
+            known,
+        }))
     }
     fn samples(&self, out: &mut [f32]) {
         out.fill(0.0);
@@ -269,7 +290,10 @@ impl Player for FakePlayer {
             .collect();
         for (i, s) in out.iter_mut().enumerate() {
             let time = t + i as f32 / 44_100.0;
-            *s = tones.iter().map(|(f, a)| a * (std::f32::consts::TAU * f * time).sin()).sum();
+            *s = tones
+                .iter()
+                .map(|(f, a)| a * (std::f32::consts::TAU * f * time).sin())
+                .sum();
         }
     }
 }
@@ -278,7 +302,10 @@ fn main() -> std::io::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let (events, receiver) = mpsc::channel();
     let player = FakePlayer {
-        deck: Mutex::new(Deck { volume: 0.8, ..Deck::default() }),
+        deck: Mutex::new(Deck {
+            volume: 0.8,
+            ..Deck::default()
+        }),
         events,
         started: Instant::now(),
     };
@@ -287,5 +314,12 @@ fn main() -> std::io::Result<()> {
         still: false,
         save: Box::new(|_| {}),
     };
-    acli_tui::run(Arc::new(Library), Arc::new(player), receiver, runtime.handle().clone(), None, memory)
+    acli_tui::run(
+        Arc::new(Library),
+        Arc::new(player),
+        receiver,
+        runtime.handle().clone(),
+        None,
+        memory,
+    )
 }

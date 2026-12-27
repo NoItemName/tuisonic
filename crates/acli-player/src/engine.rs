@@ -89,7 +89,10 @@ pub(crate) fn run(
             return;
         }
     };
-    status.lock().unwrap_or_else(PoisonError::into_inner).sample_rate = out.rate;
+    status
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .sample_rate = out.rate;
     let _ = ready.send(Ok(()));
     let mut engine = Engine {
         client,
@@ -146,7 +149,11 @@ impl Engine {
             }
             Command::Stop => self.clear(),
             Command::Prepare(track) => {
-                let chosen = self.next.as_ref().map(|n| &n.track).or(self.prepared.as_ref().map(|p| &p.0));
+                let chosen = self
+                    .next
+                    .as_ref()
+                    .map(|n| &n.track)
+                    .or(self.prepared.as_ref().map(|p| &p.0));
                 if chosen.is_some_and(|c| track.as_ref().is_some_and(|t| t.token == c.token)) {
                     return;
                 }
@@ -184,7 +191,9 @@ impl Engine {
             // Back to the current track; the queued one loads again later.
             self.prepared = Some((next.track, None));
         }
-        let Some(mut slot) = self.current.take() else { return };
+        let Some(mut slot) = self.current.take() else {
+            return;
+        };
         let to = slot.duration.map_or(to, |d| to.min(d));
         self.flush();
         slot.epoch += 1;
@@ -243,7 +252,9 @@ impl Engine {
                 Ok(Msg::End(epoch)) if epoch == slot.epoch => slot.ended = true,
                 Ok(Msg::Pcm(..) | Msg::End(_)) => {}
                 Ok(Msg::Failed(message)) => self.fail(slot, message),
-                Err(TryRecvError::Disconnected) => self.fail(slot, "playback stopped unexpectedly".into()),
+                Err(TryRecvError::Disconnected) => {
+                    self.fail(slot, "playback stopped unexpectedly".into())
+                }
                 Err(TryRecvError::Empty) => return,
             }
         }
@@ -252,7 +263,9 @@ impl Engine {
     fn fail(&self, slot: &mut Slot, message: String) {
         slot.ended = true;
         slot.failed = true;
-        let _ = self.events.send(PlayerEvent::Failed(slot.track.token, message));
+        let _ = self
+            .events
+            .send(PlayerEvent::Failed(slot.track.token, message));
     }
 
     fn tick(&mut self) {
@@ -269,7 +282,10 @@ impl Engine {
             self.advance();
         }
         let current = self.current.as_ref();
-        self.waves.follow(current.map(|c| &c.track), current.and_then(|c| c.tap.as_ref()));
+        self.waves.follow(
+            current.map(|c| &c.track),
+            current.and_then(|c| c.tap.as_ref()),
+        );
         self.publish();
     }
 
@@ -303,8 +319,14 @@ impl Engine {
         let position = self.position();
         let Some(current) = &self.current else { return };
         // Load the prepared track ahead of time so the network leaves no gap.
-        let soon = current.ended || current.duration.is_none_or(|d| d.saturating_sub(position) < PRELOAD);
-        if soon && self.next.is_none() && let Some((track, None)) = &self.prepared {
+        let soon = current.ended
+            || current
+                .duration
+                .is_none_or(|d| d.saturating_sub(position) < PRELOAD);
+        if soon
+            && self.next.is_none()
+            && let Some((track, None)) = &self.prepared
+        {
             let deck = self.spawn(track, Duration::ZERO);
             if let Some(p) = &mut self.prepared {
                 p.1 = Some(deck);
@@ -339,14 +361,23 @@ impl Engine {
         } else if let Some(p) = &mut self.prepared {
             p.1 = None;
         }
-        let recent = self.reopened.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+        let recent = self
+            .reopened
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(5));
         self.reopened = Some(Instant::now());
-        let opened = if recent { Err("the device keeps failing".to_owned()) } else { output::open(&self.controls) };
+        let opened = if recent {
+            Err("the device keeps failing".to_owned())
+        } else {
+            output::open(&self.controls)
+        };
         match opened {
             Ok(out) => {
                 self.out = out;
                 self.pushed = 0;
-                self.controls.flushed.store(self.controls.flush.load(Ordering::Acquire), Ordering::Release);
+                self.controls.flushed.store(
+                    self.controls.flush.load(Ordering::Acquire),
+                    Ordering::Release,
+                );
                 self.current = current.map(|c| {
                     let mut slot = self.load(c.track, None, at);
                     slot.announced = c.announced;
@@ -359,7 +390,9 @@ impl Engine {
                 self.prepared = None;
                 if let Some(c) = current {
                     let message = format!("audio output lost: {e}");
-                    let _ = self.events.send(PlayerEvent::Failed(c.track.token, message));
+                    let _ = self
+                        .events
+                        .send(PlayerEvent::Failed(c.track.token, message));
                 }
             }
         }

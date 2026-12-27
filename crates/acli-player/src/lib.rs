@@ -57,8 +57,19 @@ impl NativePlayer {
             .name("acli-player".into())
             .spawn(move || engine::run(&command_rx, c, s, w, events, &ready))
             .map_err(|e| PlayerError::Thread(e.to_string()))?;
-        opened.recv().map_err(|e| PlayerError::Thread(e.to_string()))??;
-        Ok((Self { commands, controls, status, wave, thread: Some(thread) }, event_rx))
+        opened
+            .recv()
+            .map_err(|e| PlayerError::Thread(e.to_string()))??;
+        Ok((
+            Self {
+                commands,
+                controls,
+                status,
+                wave,
+                thread: Some(thread),
+            },
+            event_rx,
+        ))
     }
 
     fn send(&self, command: Command) {
@@ -103,7 +114,11 @@ impl Player for NativePlayer {
     }
 
     fn set_volume(&self, volume: f32) {
-        let v = if volume.is_nan() { 0.0 } else { volume.clamp(0.0, 1.0) };
+        let v = if volume.is_nan() {
+            0.0
+        } else {
+            volume.clamp(0.0, 1.0)
+        };
         self.controls.volume.store(v.to_bits(), Ordering::Relaxed);
     }
 
@@ -114,12 +129,17 @@ impl Player for NativePlayer {
     }
 
     fn waveform(&self) -> Option<Arc<Waveform>> {
-        self.wave.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.wave
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn samples(&self, out: &mut [f32]) {
         match self.status().state {
-            PlayState::Playing | PlayState::Loading if !self.controls.paused.load(Ordering::Relaxed) => {
+            PlayState::Playing | PlayState::Loading
+                if !self.controls.paused.load(Ordering::Relaxed) =>
+            {
                 self.controls.read_tap(out);
             }
             _ => out.fill(0.0),

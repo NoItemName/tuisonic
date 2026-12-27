@@ -29,7 +29,11 @@ pub(crate) fn draw(
         let to = ((usize::from(column) + 1) * count / usize::from(area.width)).max(from + 1);
         let known = wave.filter(|w| from < w.known.min(count));
         let Some(wave) = known else {
-            let thin = if wave.is_none() && column < done { '━' } else { '─' };
+            let thin = if wave.is_none() && column < done {
+                '━'
+            } else {
+                '─'
+            };
             if let Some(cell) = buf.cell_mut((x, bottom)) {
                 cell.set_char(thin).set_fg(colour);
             }

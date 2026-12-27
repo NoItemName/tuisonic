@@ -70,7 +70,9 @@ pub(crate) struct Output {
 
 /// Opens the default output device at its default configuration, with a one second ring.
 pub(crate) fn open(controls: &Arc<Controls>) -> Result<Output, String> {
-    let device = cpal::default_host().default_output_device().ok_or("no output device")?;
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or("no output device")?;
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let config = supported.config();
     let (rate, channels) = (config.sample_rate, usize::from(config.channels));
@@ -87,7 +89,13 @@ pub(crate) fn open(controls: &Arc<Controls>) -> Result<Output, String> {
         other => Err(format!("unsupported sample format {other}")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
-    Ok(Output { ring, rate, channels, dead, _stream: stream })
+    Ok(Output {
+        ring,
+        rate,
+        channels,
+        dead,
+        _stream: stream,
+    })
 }
 
 fn build<T: SizedSample + FromSample<f32>>(
@@ -112,7 +120,9 @@ fn build<T: SizedSample + FromSample<f32>>(
                     while ring.pop().is_ok() {
                         dropped += 1;
                     }
-                    controls.consumed.fetch_add((dropped / channels) as u64, Ordering::Release);
+                    controls
+                        .consumed
+                        .fetch_add((dropped / channels) as u64, Ordering::Release);
                     controls.flushed.store(flush, Ordering::Release);
                 }
                 let paused = controls.paused.load(Ordering::Relaxed);
@@ -124,13 +134,18 @@ fn build<T: SizedSample + FromSample<f32>>(
                     let audible = !paused && ring.slots() >= channels;
                     let mut mono = 0.0;
                     for sample in frame.iter_mut() {
-                        let v = if audible { ring.pop().unwrap_or(0.0) } else { 0.0 };
+                        let v = if audible {
+                            ring.pop().unwrap_or(0.0)
+                        } else {
+                            0.0
+                        };
                         mono += v;
                         *sample = T::from_sample(v * gain);
                     }
                     frames += u64::from(audible);
                     if !paused {
-                        controls.tap[at % TAP].store((mono / channels as f32).to_bits(), Ordering::Relaxed);
+                        controls.tap[at % TAP]
+                            .store((mono / channels as f32).to_bits(), Ordering::Relaxed);
                         at = at.wrapping_add(1);
                     }
                 }
@@ -138,7 +153,10 @@ fn build<T: SizedSample + FromSample<f32>>(
                 controls.consumed.fetch_add(frames, Ordering::Release);
             },
             move |e| {
-                if !matches!(e.kind(), ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied) {
+                if !matches!(
+                    e.kind(),
+                    ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied
+                ) {
                     dead.store(true, Ordering::SeqCst);
                 }
             },

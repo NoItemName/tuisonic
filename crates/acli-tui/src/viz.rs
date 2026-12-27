@@ -55,12 +55,22 @@ impl Analyser {
         let last = self.spectrum.len();
         let energy = |from: f32, to: f32| {
             let range = ((from / hz) as usize).clamp(1, last)..((to / hz) as usize).clamp(1, last);
-            self.spectrum[range].iter().map(|c| c.norm_sqr()).sum::<f32>().sqrt()
+            self.spectrum[range]
+                .iter()
+                .map(|c| c.norm_sqr())
+                .sum::<f32>()
+                .sqrt()
         };
-        let raw = [(squares / SIZE as f32).sqrt(), energy(0.0, 150.0), energy(4000.0, rate)];
+        let raw = [
+            (squares / SIZE as f32).sqrt(),
+            energy(0.0, 150.0),
+            energy(4000.0, rate),
+        ];
         let mut out = [0.0; 3];
         for i in 0..3 {
-            self.maxima[i] = (self.maxima[i] * (1.0 - dt * 0.1)).max(raw[i]).max(FLOORS[i]);
+            self.maxima[i] = (self.maxima[i] * (1.0 - dt * 0.1))
+                .max(raw[i])
+                .max(FLOORS[i]);
             out[i] = (raw[i] / self.maxima[i]).clamp(0.0, 1.0);
         }
         self.since_beat += dt;
@@ -69,7 +79,12 @@ impl Analyser {
             self.since_beat = 0.0;
         }
         self.average += (raw[1] - self.average) * (dt / 0.8).min(1.0);
-        self.audio = Audio { level: out[0], bass: out[1], treble: out[2], beat };
+        self.audio = Audio {
+            level: out[0],
+            bass: out[1],
+            treble: out[2],
+            beat,
+        };
     }
 
     /// Plans the transform and allocates the buffers.
@@ -115,8 +130,8 @@ impl Analyser {
         let rate = if rate == 0 { 44_100 } else { rate } as f32;
         self.listen(rate, dt);
         let top = 16_000.0_f32.min(rate / 2.0);
-        let bin = |band: usize| 40.0 * (top / 40.0).powf(band as f32 / BANDS as f32) / rate
-            * SIZE as f32;
+        let bin =
+            |band: usize| 40.0 * (top / 40.0).powf(band as f32 / BANDS as f32) / rate * SIZE as f32;
         let last = self.spectrum.len() - 1;
         for i in 0..BANDS {
             let (from, to) = (bin(i), bin(i + 1));
@@ -128,7 +143,10 @@ impl Analyser {
                 self.spectrum[k].norm() * (1.0 - f) + self.spectrum[k + 1].norm() * f
             } else {
                 let range = (from as usize).min(last)..(to as usize).min(last);
-                self.spectrum[range].iter().map(|c| c.norm()).fold(0.0, f32::max)
+                self.spectrum[range]
+                    .iter()
+                    .map(|c| c.norm())
+                    .fold(0.0, f32::max)
             };
             let db = 20.0 * (magnitude * 4.0 / SIZE as f32).max(1e-9).log10();
             let target = ((db + 62.0) / 56.0).clamp(0.0, 1.0);
@@ -161,12 +179,19 @@ impl Analyser {
         let span = usize::from(area.width + gap);
         let count = (span / usize::from(width + gap)).max(1);
         let mirrored = mirror && area.height > 1;
-        let height = if mirrored { area.height / 2 } else { area.height };
+        let height = if mirrored {
+            area.height / 2
+        } else {
+            area.height
+        };
         let base = area.y + height;
         let slice = |v: &[f32; BANDS], i: usize| {
             let from = i * BANDS / count;
             let to = ((i + 1) * BANDS / count).clamp(from + 1, BANDS);
-            v[from.min(BANDS - 1)..to].iter().copied().fold(0.0, f32::max)
+            v[from.min(BANDS - 1)..to]
+                .iter()
+                .copied()
+                .fold(0.0, f32::max)
         };
         for i in 0..count {
             let eighths = (slice(&self.levels, i) * f32::from(height * 8)) as u16;
@@ -192,7 +217,9 @@ impl Analyser {
                             cell.set_char('█').set_fg(colour);
                         } else {
                             let background = cell.bg;
-                            cell.set_char(BLOCKS[8 - fill]).set_fg(background).set_bg(colour);
+                            cell.set_char(BLOCKS[8 - fill])
+                                .set_fg(background)
+                                .set_bg(colour);
                         }
                     }
                 }
@@ -217,7 +244,13 @@ impl Analyser {
             .y_bounds([-1.0, 1.0])
             .paint(|ctx| {
                 for i in 1..points {
-                    ctx.draw(&Line::new((i - 1) as f64, at(i - 1), i as f64, at(i), colour));
+                    ctx.draw(&Line::new(
+                        (i - 1) as f64,
+                        at(i - 1),
+                        i as f64,
+                        at(i),
+                        colour,
+                    ));
                 }
             })
             .render(area, buf);

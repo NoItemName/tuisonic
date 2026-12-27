@@ -22,7 +22,10 @@ const REFUSED: &str = "the server refused the stream";
 /// Builds the client. Must be called outside any async runtime.
 pub(crate) fn client() -> Result<Client, reqwest::Error> {
     // In the blocking client the timeout applies to each operation, not to the whole body.
-    Client::builder().connect_timeout(Duration::from_secs(5)).timeout(STALL).build()
+    Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(STALL)
+        .build()
 }
 
 struct State {
@@ -42,7 +45,10 @@ struct State {
 
 impl State {
     fn filled_to(&self, pos: u64) -> Option<u64> {
-        self.ranges.iter().find(|r| r.0 <= pos && pos < r.1).map(|r| r.1)
+        self.ranges
+            .iter()
+            .find(|r| r.0 <= pos && pos < r.1)
+            .map(|r| r.1)
     }
 
     fn gap_from(&self, from: u64) -> u64 {
@@ -113,7 +119,14 @@ impl Tap {
     /// A reader from the start that waits for bytes until `stop` is set, and the content type.
     pub(crate) fn reader(&self, stop: Arc<AtomicBool>) -> (Source, String) {
         let mime = self.0.lock().mime.clone().unwrap_or_default();
-        (Source { shared: self.0.clone(), pos: 0, passive: Some(stop) }, mime)
+        (
+            Source {
+                shared: self.0.clone(),
+                pos: 0,
+                passive: Some(stop),
+            },
+            mime,
+        )
     }
 }
 
@@ -133,7 +146,11 @@ impl Progress {
 
 impl Source {
     /// Starts downloading and waits for the response headers.
-    pub(crate) fn open(client: Client, url: SecretUrl, cancel: Arc<AtomicBool>) -> io::Result<(Self, String)> {
+    pub(crate) fn open(
+        client: Client,
+        url: SecretUrl,
+        cancel: Arc<AtomicBool>,
+    ) -> io::Result<(Self, String)> {
         let state = State {
             file: tempfile::tempfile()?,
             ranges: Vec::new(),
@@ -144,7 +161,12 @@ impl Source {
             want: None,
             error: None,
         };
-        let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new(), cancel, closed: false.into() });
+        let shared = Arc::new(Shared {
+            state: Mutex::new(state),
+            changed: Condvar::new(),
+            cancel,
+            closed: false.into(),
+        });
         let worker = shared.clone();
         thread::Builder::new()
             .name("acli-download".into())
@@ -163,7 +185,14 @@ impl Source {
             s = shared.wait(s);
         };
         drop(s);
-        Ok((Self { shared, pos: 0, passive: None }, mime))
+        Ok((
+            Self {
+                shared,
+                pos: 0,
+                passive: None,
+            },
+            mime,
+        ))
     }
 
     /// A handle for secondary readers.
@@ -213,7 +242,11 @@ impl Read for Source {
             if self.shared.cancelled() {
                 return Err(cancelled_error());
             }
-            if self.passive.is_none() && s.ranges_ok && s.len.is_some() && (self.pos < s.at || self.pos - s.at > SKIP) {
+            if self.passive.is_none()
+                && s.ranges_ok
+                && s.len.is_some()
+                && (self.pos < s.at || self.pos - s.at > SKIP)
+            {
                 s.want = Some(self.pos);
             }
             s = self.shared.wait(s);
@@ -308,7 +341,10 @@ fn redact(e: reqwest::Error) -> String {
 }
 
 fn header_str(res: &Response, name: header::HeaderName) -> &str {
-    res.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+    res.headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
 }
 
 /// The `message` attribute of a Subsonic error body, XML or JSON.
@@ -328,22 +364,36 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
     let status = res.status();
     if !status.is_success() {
         let msg = format!("{REFUSED} (HTTP {})", status.as_u16());
-        return Err(if status.is_server_error() { Stop::Retry(msg) } else { Stop::Fatal(msg) });
+        return Err(if status.is_server_error() {
+            Stop::Retry(msg)
+        } else {
+            Stop::Fatal(msg)
+        });
     }
-    let mime = header_str(&res, header::CONTENT_TYPE).split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let mime = header_str(&res, header::CONTENT_TYPE)
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if mime.starts_with("text/") || ["xml", "json", "html"].iter().any(|t| mime.ends_with(t)) {
         let mut body = Vec::new();
         let _ = res.take(4096).read_to_end(&mut body);
         let body = String::from_utf8_lossy(&body);
-        let msg = server_message(&body).map_or_else(|| REFUSED.to_owned(), |m| format!("{REFUSED}: {m}"));
+        let msg =
+            server_message(&body).map_or_else(|| REFUSED.to_owned(), |m| format!("{REFUSED}: {m}"));
         return Err(Stop::Fatal(msg));
     }
     let partial = status == StatusCode::PARTIAL_CONTENT;
     let (start, total) = if partial {
-        let range = header_str(&res, header::CONTENT_RANGE).strip_prefix("bytes ").unwrap_or("");
+        let range = header_str(&res, header::CONTENT_RANGE)
+            .strip_prefix("bytes ")
+            .unwrap_or("");
         let start: Option<u64> = range.split('-').next().and_then(|v| v.parse().ok());
         if start != Some(*at) {
-            return Err(Stop::Fatal("the server returned the wrong byte range".into()));
+            return Err(Stop::Fatal(
+                "the server returned the wrong byte range".into(),
+            ));
         }
         (*at, range.rsplit('/').next().and_then(|v| v.parse().ok()))
     } else {
@@ -357,7 +407,8 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
         if s.len.zip(total).is_some_and(|(known, now)| known != now) {
             return Err(Stop::Fatal("the stream changed on the server".into()));
         }
-        s.ranges_ok =!ignored && (partial || header_str(&res, header::ACCEPT_RANGES).eq_ignore_ascii_case("bytes"));
+        s.ranges_ok = !ignored
+            && (partial || header_str(&res, header::ACCEPT_RANGES).eq_ignore_ascii_case("bytes"));
         s.len = s.len.or(total);
         s.mime.get_or_insert(mime);
         s.at = *at;
@@ -379,7 +430,9 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
                     s.len = Some(*at);
                     Ok(())
                 }
-                Some(len) if *at < len => Err(Stop::Retry("network error: the download was cut short".into())),
+                Some(len) if *at < len => Err(Stop::Retry(
+                    "network error: the download was cut short".into(),
+                )),
                 Some(_) => Err(Stop::Moved),
             };
         }

@@ -47,15 +47,22 @@ impl Preferences {
 
     /// Loads the file. Anything wrong with it means defaults.
     pub fn load() -> Self {
-        let text = Self::path().ok().filter(|p| p.is_file()).and_then(|p| fs::read_to_string(p).ok());
-        text.and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+        let text = Self::path()
+            .ok()
+            .filter(|p| p.is_file())
+            .and_then(|p| fs::read_to_string(p).ok());
+        text.and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
     }
 
     /// Writes the file atomically, mode 0600 on Unix.
     pub fn save(&self) -> Result<(), ConfigError> {
         let path = Self::path()?;
         let dir = path.parent().ok_or(ConfigError::NoConfigDir)?;
-        fs::create_dir_all(dir).map_err(|source| ConfigError::Io { path: dir.to_path_buf(), source })?;
+        fs::create_dir_all(dir).map_err(|source| ConfigError::Io {
+            path: dir.to_path_buf(),
+            source,
+        })?;
         write_atomic(&path, toml::to_string_pretty(self)?.as_bytes())
     }
 }

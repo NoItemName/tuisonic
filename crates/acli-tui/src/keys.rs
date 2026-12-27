@@ -21,7 +21,12 @@ const fn bind(
     action: Action,
     help: &'static str,
 ) -> Binding {
-    Binding { keys, label, action, help }
+    Binding {
+        keys,
+        label,
+        action,
+        help,
+    }
 }
 
 use KeyCode::Char as C;
@@ -30,14 +35,39 @@ use KeyCode::Char as C;
 pub(crate) const BINDINGS: &[Binding] = &[
     bind(&[C('k'), KeyCode::Up], "k ↑", Action::Up, "Subir"),
     bind(&[C('j'), KeyCode::Down], "j ↓", Action::Down, "Bajar"),
-    bind(&[C('g'), KeyCode::Home], "g", Action::Top, "Ir al principio"),
+    bind(
+        &[C('g'), KeyCode::Home],
+        "g",
+        Action::Top,
+        "Ir al principio",
+    ),
     bind(&[C('G'), KeyCode::End], "G", Action::Bottom, "Ir al final"),
     bind(&[KeyCode::PageUp], "RePág", Action::PageUp, "Página arriba"),
-    bind(&[KeyCode::PageDown], "AvPág", Action::PageDown, "Página abajo"),
-    bind(&[C('h'), KeyCode::Esc, KeyCode::Left], "h Esc ←", Action::Back, "Volver / cerrar"),
-    bind(&[C('l'), KeyCode::Right, KeyCode::Enter], "l → ⏎", Action::Enter, "Entrar / reproducir"),
+    bind(
+        &[KeyCode::PageDown],
+        "AvPág",
+        Action::PageDown,
+        "Página abajo",
+    ),
+    bind(
+        &[C('h'), KeyCode::Esc, KeyCode::Left],
+        "h Esc ←",
+        Action::Back,
+        "Volver / cerrar",
+    ),
+    bind(
+        &[C('l'), KeyCode::Right, KeyCode::Enter],
+        "l → ⏎",
+        Action::Enter,
+        "Entrar / reproducir",
+    ),
     bind(&[KeyCode::Tab], "Tab", Action::FocusNext, "Panel siguiente"),
-    bind(&[KeyCode::BackTab], "Mayús+Tab", Action::FocusPrev, "Panel anterior"),
+    bind(
+        &[KeyCode::BackTab],
+        "Mayús+Tab",
+        Action::FocusPrev,
+        "Panel anterior",
+    ),
     bind(&[C('1')], "1", Action::Go(Section::Artists), "Artistas"),
     bind(&[C('2')], "2", Action::Go(Section::Albums), "Álbumes"),
     bind(&[C('3')], "3", Action::Go(Section::Random), "Aleatorio"),
@@ -53,18 +83,48 @@ pub(crate) const BINDINGS: &[Binding] = &[
     bind(&[C('z')], "z", Action::Shuffle, "Mezcla"),
     bind(&[C('r')], "r", Action::Repeat, "Repetición"),
     bind(&[C('a')], "a", Action::Append, "Encolar al final"),
-    bind(&[C('A')], "A", Action::PlayNext, "Reproducir a continuación"),
-    bind(&[C('d'), KeyCode::Delete], "d", Action::Remove, "Quitar de la cola"),
+    bind(
+        &[C('A')],
+        "A",
+        Action::PlayNext,
+        "Reproducir a continuación",
+    ),
+    bind(
+        &[C('d'), KeyCode::Delete],
+        "d",
+        Action::Remove,
+        "Quitar de la cola",
+    ),
     bind(&[C('/')], "/", Action::Search, "Buscar"),
     bind(&[C('t')], "t Ctrl+B", Action::ToggleSidebar, "Biblioteca"),
-    bind(&[C('e')], "e", Action::ToggleStage, "Mostrar / ocultar escenario"),
+    bind(
+        &[C('e')],
+        "e",
+        Action::ToggleStage,
+        "Mostrar / ocultar escenario",
+    ),
     bind(&[C('b')], "b", Action::Ambient, "Modo ambiente"),
-    bind(&[C('m')], "m", Action::Gallery, "Galería de arte (Tab cambia)"),
+    bind(
+        &[C('m')],
+        "m",
+        Action::Gallery,
+        "Galería de arte (Tab cambia)",
+    ),
     bind(&[C('M')], "M", Action::ShuffleArt, "Otro arte al azar"),
     bind(&[C('v')], "v", Action::CycleViz, "Cambiar visualizador"),
-    bind(&[C('V'), C('F'), C('f')], "V F", Action::FullScreen, "Pantalla completa"),
+    bind(
+        &[C('V'), C('F'), C('f')],
+        "V F",
+        Action::FullScreen,
+        "Pantalla completa",
+    ),
     bind(&[C('x')], "x", Action::CycleMotion, "Animaciones: nivel"),
-    bind(&[C('c')], "c", Action::ToggleCover, "Mostrar / ocultar carátula"),
+    bind(
+        &[C('c')],
+        "c",
+        Action::ToggleCover,
+        "Mostrar / ocultar carátula",
+    ),
     bind(&[C('?')], "?", Action::Help, "Ayuda"),
     bind(&[C('q')], "q Ctrl+C", Action::Quit, "Salir"),
 ];
@@ -93,5 +153,8 @@ pub(crate) fn action(key: KeyEvent, typing: bool, help: bool) -> Option<Action> 
     if help {
         return matches!(key.code, KeyCode::Esc | C('?') | C('q')).then_some(Action::Help);
     }
-    BINDINGS.iter().find(|b| b.keys.contains(&key.code)).map(|b| b.action)
+    BINDINGS
+        .iter()
+        .find(|b| b.keys.contains(&key.code))
+        .map(|b| b.action)
 }

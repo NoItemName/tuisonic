@@ -325,7 +325,11 @@ fn anim(
         width: frame_width,
         height: h,
         frames,
-        fps: if fps.is_finite() { fps.clamp(0.0, 60.0) } else { 4.0 },
+        fps: if fps.is_finite() {
+            fps.clamp(0.0, 60.0)
+        } else {
+            4.0
+        },
         beats: timing.beats.unwrap_or(1).clamp(1, 64),
         pixels,
     })
@@ -352,7 +356,10 @@ fn character(source: &Source) -> Loaded<(Character, Option<String>, Vec<String>)
         let guess = if w % h == 0 { h } else { w };
         let anim = anim(&file, png, meta.frame_width.unwrap_or(guess), 64, timing)?;
         if *size.get_or_insert((anim.width, anim.height)) != (anim.width, anim.height) {
-            return Err(Problem(file, "el cuadro no mide lo mismo que en idle".into()));
+            return Err(Problem(
+                file,
+                "el cuadro no mide lo mismo que en idle".into(),
+            ));
         }
         states.insert(state, anim);
     }
@@ -387,16 +394,18 @@ fn scene(source: &Source) -> Loaded<(Scene, Option<String>, Vec<String>)> {
     let lights = layer("lights.png")?;
     let foreground = layer("foreground.png")?;
     let sky = match &meta.sky {
-        Some(text) => parse_colour(text).ok_or_else(|| {
-            Problem("scene.toml".into(), format!("color inválido: {text:?}"))
-        })?,
+        Some(text) => parse_colour(text)
+            .ok_or_else(|| Problem("scene.toml".into(), format!("color inválido: {text:?}")))?,
         None => {
             let [r, g, b, _] = background.pixel(0, 0, 0);
             [r, g, b]
         }
     };
     if meta.ground.is_some_and(|g| g >= background.height) {
-        return Err(Problem("scene.toml".into(), "ground cae fuera del fondo".into()));
+        return Err(Problem(
+            "scene.toml".into(),
+            "ground cae fuera del fondo".into(),
+        ));
     }
     let open_sky = open_sky(&background);
     let scene = Scene {
@@ -452,7 +461,11 @@ impl Library {
     pub(crate) fn entries(&self) -> Vec<Entry> {
         let mut entries: Vec<Entry> = self.entries.values().cloned().collect();
         entries.sort_by_cached_key(|e| {
-            (e.kind == Kind::Scene, e.title.to_lowercase(), e.name.clone())
+            (
+                e.kind == Kind::Scene,
+                e.title.to_lowercase(),
+                e.name.clone(),
+            )
         });
         entries
     }
@@ -535,14 +548,22 @@ fn list(dir: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
 }
 
 fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(String, Source)> {
-    let folder = if kind == Kind::Scene { "scenes" } else { "sprites" };
+    let folder = if kind == Kind::Scene {
+        "scenes"
+    } else {
+        "sprites"
+    };
     let mut sources: BTreeMap<String, Source> = BTreeMap::new();
     for path in list(dir, warnings) {
         let single = !path.is_dir();
         if single && path.extension().is_none_or(|e| e != "png") {
             continue;
         }
-        let name = if single { path.file_stem() } else { path.file_name() };
+        let name = if single {
+            path.file_stem()
+        } else {
+            path.file_name()
+        };
         let Some(name) = name.and_then(|n| n.to_str()) else {
             warnings.push(format!("{}: el nombre no es UTF-8", path.display()));
             continue;
@@ -558,7 +579,9 @@ fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(Stri
                 if let Some(f) = file.file_name().and_then(|n| n.to_str()) {
                     let known = match kind {
                         Kind::Character => STATES.iter().any(|(s, _)| f == format!("{s}.png")),
-                        Kind::Scene => ["background.png", "lights.png", "foreground.png"].contains(&f),
+                        Kind::Scene => {
+                            ["background.png", "lights.png", "foreground.png"].contains(&f)
+                        }
                     };
                     if f.ends_with(".png") && !known {
                         warnings.push(format!("{}: nombre desconocido, no se usa", file.display()));
@@ -574,7 +597,10 @@ fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(Stri
         };
         // A folder wins over a lone PNG of the same name.
         if let Some(other) = sources.get(name) {
-            warnings.push(format!("{}: nombre repetido, gana la carpeta", path.display()));
+            warnings.push(format!(
+                "{}: nombre repetido, gana la carpeta",
+                path.display()
+            ));
             if !other.single {
                 continue;
             }

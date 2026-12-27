@@ -81,7 +81,10 @@ impl Sky<'_> {
         let now = self.motion.drift();
         let height = canvas.height as f32;
         // Three drifting bands near the bottom.
-        for (band, (centre, speed)) in [(0.66, 2.5), (0.80, -4.0), (0.93, 6.0)].into_iter().enumerate() {
+        for (band, (centre, speed)) in [(0.66, 2.5), (0.80, -4.0), (0.93, 6.0)]
+            .into_iter()
+            .enumerate()
+        {
             let half = (height * 0.07).max(2.0);
             let mid = height * centre;
             for y in (mid - half) as i32..=(mid + half) as i32 {
@@ -131,7 +134,12 @@ impl Sky<'_> {
                 let spread = 1 + age / 5;
                 let lift = i32::from(age < 7);
                 for side in [-spread, spread] {
-                    canvas.blend(x + side, floor - lift, [190, 215, 255], 0.55 - age as f32 * 0.035);
+                    canvas.blend(
+                        x + side,
+                        floor - lift,
+                        [190, 215, 255],
+                        0.55 - age as f32 * 0.035,
+                    );
                 }
             }
         }

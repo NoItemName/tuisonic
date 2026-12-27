@@ -34,9 +34,18 @@ pub(crate) struct Dec {
 
 impl Dec {
     /// Probes the source and builds the decoder.
-    pub(crate) fn open(mut src: Box<dyn MediaSource>, mime: &str, ext: Option<&str>) -> Result<Self> {
-        let is_mp4 = matches!(mime, "audio/mp4" | "audio/x-m4a" | "video/mp4") || ext == Some("m4a");
-        let edit = if is_mp4 && src.is_seekable() { mp4_edit(&mut src)? } else { None };
+    pub(crate) fn open(
+        mut src: Box<dyn MediaSource>,
+        mime: &str,
+        ext: Option<&str>,
+    ) -> Result<Self> {
+        let is_mp4 =
+            matches!(mime, "audio/mp4" | "audio/x-m4a" | "video/mp4") || ext == Some("m4a");
+        let edit = if is_mp4 && src.is_seekable() {
+            mp4_edit(&mut src)?
+        } else {
+            None
+        };
         let mut hint = Hint::new();
         if !mime.is_empty() {
             hint.mime_type(mime);
@@ -45,9 +54,15 @@ impl Dec {
             hint.with_extension(e);
         }
         let mss = MediaSourceStream::new(src, Default::default());
-        let format =
-            symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())?;
-        let t = format.default_track(TrackType::Audio).ok_or(Error::Unsupported("no audio track"))?;
+        let format = symphonia::default::get_probe().probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )?;
+        let t = format
+            .default_track(TrackType::Audio)
+            .ok_or(Error::Unsupported("no audio track"))?;
         let mut params = t
             .codec_params
             .as_ref()
@@ -100,7 +115,9 @@ impl Dec {
             let pkt = match self.format.next_packet() {
                 Ok(Some(p)) => p,
                 Ok(None) => return Ok(false),
-                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Ok(false);
+                }
                 Err(e) => return Err(e),
             };
             if pkt.track_id != self.track {
@@ -119,7 +136,9 @@ impl Dec {
             buf.copy_to_vec_interleaved(tmp);
             // Position of the first decoded frame on the track timeline.
             let ticks = pkt.pts.saturating_add(pkt.trim_start).get() as f64;
-            let secs = self.tb.map_or(0.0, |tb| tb.numer.get() as f64 / tb.denom.get() as f64);
+            let secs = self
+                .tb
+                .map_or(0.0, |tb| tb.numer.get() as f64 / tb.denom.get() as f64);
             let pos = (ticks * secs * self.rate as f64).round() as i64 - self.lead;
             let mut frames = buf.frames() as i64;
             if self.trim_end {
@@ -130,7 +149,9 @@ impl Dec {
                 return Ok(true);
             }
             let from = (self.skip_to - pos).clamp(0, frames.max(0));
-            let to = self.end.map_or(frames, |e| (e - pos).clamp(0, frames.max(0)));
+            let to = self
+                .end
+                .map_or(frames, |e| (e - pos).clamp(0, frames.max(0)));
             if from >= to {
                 continue;
             }
@@ -144,7 +165,13 @@ impl Dec {
         const PREROLL: f64 = 0.1;
         let start = (secs - PREROLL).max(0.0) + self.lead as f64 / self.rate.max(1) as f64;
         let time = Time::try_from_secs_f64(start).ok_or(Error::Unsupported("bad time"))?;
-        self.format.seek(mode, SeekTo::Time { time, track_id: Some(self.track) })?;
+        self.format.seek(
+            mode,
+            SeekTo::Time {
+                time,
+                track_id: Some(self.track),
+            },
+        )?;
         self.decoder.reset();
         self.skip_to = (secs * self.rate as f64).round() as i64;
         Ok(())
@@ -174,11 +201,18 @@ fn mp4_edit(src: &mut Box<dyn MediaSource>) -> std::io::Result<Option<(i64, f64)
                 && v.len() >= 24
                 && e.len() >= 24
             {
-                let scale = if v[0] == 1 { be(&v[20..24]) } else { be(&v[12..16]) };
+                let scale = if v[0] == 1 {
+                    be(&v[20..24])
+                } else {
+                    be(&v[12..16])
+                };
                 // Only the common case: a single edit.
                 if be(&e[4..8]) == 1 && scale > 0 {
-                    let (dur, start) =
-                        if e[0] == 1 { (be(&e[8..16]), be(&e[16..24])) } else { (be(&e[8..12]), be(&e[12..16])) };
+                    let (dur, start) = if e[0] == 1 {
+                        (be(&e[8..16]), be(&e[16..24]))
+                    } else {
+                        (be(&e[8..12]), be(&e[12..16]))
+                    };
                     found = Some((start as i64, dur as f64 / scale as f64));
                 }
             }

@@ -29,8 +29,14 @@ impl Convert {
         let resample = if source.0 == rate {
             None
         } else {
-            let fft = Fft::<f32>::new(source.0 as usize, rate as usize, CHUNK, channels, FixedSync::Input)
-                .map_err(|e| format!("cannot resample: {e}"))?;
+            let fft = Fft::<f32>::new(
+                source.0 as usize,
+                rate as usize,
+                CHUNK,
+                channels,
+                FixedSync::Input,
+            )
+            .map_err(|e| format!("cannot resample: {e}"))?;
             Some(Resample {
                 delay: fft.output_delay(),
                 output: vec![0.0; fft.output_frames_max() * channels],
@@ -41,7 +47,12 @@ impl Convert {
                 fft,
             })
         };
-        Ok(Self { source, channels, resample, mapped: Vec::new() })
+        Ok(Self {
+            source,
+            channels,
+            resample,
+            mapped: Vec::new(),
+        })
     }
 
     /// Appends the converted form of `pcm` to `out`.
@@ -52,8 +63,12 @@ impl Convert {
             match (from, to) {
                 (a, b) if a == b => self.mapped.extend_from_slice(f),
                 (_, 1) => self.mapped.push(f.iter().sum::<f32>() / from as f32),
-                (1, _) => self.mapped.extend((0..to).map(|i| if i < 2 { f[0] } else { 0.0 })),
-                _ => self.mapped.extend((0..to).map(|i| f.get(i).copied().unwrap_or(0.0))),
+                (1, _) => self
+                    .mapped
+                    .extend((0..to).map(|i| if i < 2 { f[0] } else { 0.0 })),
+                _ => self
+                    .mapped
+                    .extend((0..to).map(|i| f.get(i).copied().unwrap_or(0.0))),
             }
         }
         let Some(r) = &mut self.resample else {
@@ -73,7 +88,9 @@ impl Convert {
     /// Appends the tail held back by the resampler.
     pub(crate) fn finish(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
         let to = self.channels;
-        let Some(r) = &mut self.resample else { return Ok(()) };
+        let Some(r) = &mut self.resample else {
+            return Ok(());
+        };
         let expected = (r.frames_in as f64 * r.ratio).ceil() as u64;
         let mut valid = r.input.len() / to;
         while r.frames_out < expected {
@@ -87,15 +104,25 @@ impl Convert {
 }
 
 impl Resample {
-    fn process(&mut self, channels: usize, partial: Option<usize>, limit: u64, out: &mut Vec<f32>) -> Result<(), String> {
+    fn process(
+        &mut self,
+        channels: usize,
+        partial: Option<usize>,
+        limit: u64,
+        out: &mut Vec<f32>,
+    ) -> Result<(), String> {
         let fail = |e: &dyn std::fmt::Display| format!("cannot resample: {e}");
         let in_frames = self.input.len() / channels;
         let out_frames = self.output.len() / channels;
-        let input = InterleavedSlice::new(&self.input, channels, in_frames).map_err(|e| fail(&e))?;
-        let mut output = InterleavedSlice::new_mut(&mut self.output, channels, out_frames).map_err(|e| fail(&e))?;
+        let input =
+            InterleavedSlice::new(&self.input, channels, in_frames).map_err(|e| fail(&e))?;
+        let mut output = InterleavedSlice::new_mut(&mut self.output, channels, out_frames)
+            .map_err(|e| fail(&e))?;
         let indexing = partial.map(|n| Indexing::new().partial_len(n));
-        let (_, produced) =
-            self.fft.process_into_buffer(&input, &mut output, indexing.as_ref()).map_err(|e| fail(&e))?;
+        let (_, produced) = self
+            .fft
+            .process_into_buffer(&input, &mut output, indexing.as_ref())
+            .map_err(|e| fail(&e))?;
         let skip = self.delay.min(produced);
         self.delay -= skip;
         let take = ((produced - skip) as u64).min(limit.saturating_sub(self.frames_out)) as usize;

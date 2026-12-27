@@ -180,7 +180,10 @@ impl Stage {
         let (audio, now) = match self.animation {
             Animation::Full => (audio, now),
             // Time advances in steps, however often the screen is drawn.
-            Animation::Reduced => (&still, Duration::from_millis(now.as_millis() as u64 / 125 * 125)),
+            Animation::Reduced => (
+                &still,
+                Duration::from_millis(now.as_millis() as u64 / 125 * 125),
+            ),
             Animation::Off => (&still, Duration::ZERO),
         };
         self.motion.update(audio, now);

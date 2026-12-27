@@ -57,7 +57,10 @@ impl Queue {
 
     fn entry(&mut self, song: Song) -> Entry {
         self.last_token += 1;
-        Entry { token: self.last_token, song }
+        Entry {
+            token: self.last_token,
+            song,
+        }
     }
 
     /// The current entry.
@@ -156,7 +159,11 @@ impl Queue {
             to = to.rem_euclid(len);
         }
         if !manual {
-            while self.order.get(to as usize).is_some_and(|t| self.broken.contains(t)) {
+            while self
+                .order
+                .get(to as usize)
+                .is_some_and(|t| self.broken.contains(t))
+            {
                 to += delta.signum();
                 if to >= len && self.repeat != Repeat::Off && self.broken.len() < self.order.len() {
                     to = 0;

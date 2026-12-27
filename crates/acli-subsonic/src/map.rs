@@ -139,7 +139,10 @@ pub(crate) fn songs(value: &Value, key: &str) -> Vec<Song> {
 
 /// Playlists of the `playlist` list.
 pub(crate) fn playlists(value: &Value) -> Vec<Playlist> {
-    list(value, "playlist").iter().filter_map(playlist).collect()
+    list(value, "playlist")
+        .iter()
+        .filter_map(playlist)
+        .collect()
 }
 
 /// The three lists of a search result.

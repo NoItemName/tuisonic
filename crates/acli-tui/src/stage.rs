@@ -41,7 +41,8 @@ impl Scenery {
     /// Draws the scene over `area` and the character inside `character`.
     pub(crate) fn render(&mut self, buf: &mut Buffer, area: Rect, character: Rect) {
         let now = self.started.elapsed();
-        self.stage.render(buf, area, character, self.mood, &self.audio, now);
+        self.stage
+            .render(buf, area, character, self.mood, &self.audio, now);
     }
 
     /// Sets how much the stage moves.
@@ -61,7 +62,13 @@ impl Scenery {
     /// Titles of one kind, marking the user's own.
     pub(crate) fn titles(&self, kind: Kind) -> Vec<String> {
         self.of(kind)
-            .map(|e| if e.personal { format!("{} ★", e.title) } else { e.title.clone() })
+            .map(|e| {
+                if e.personal {
+                    format!("{} ★", e.title)
+                } else {
+                    e.title.clone()
+                }
+            })
             .collect()
     }
 
@@ -72,7 +79,10 @@ impl Scenery {
     /// Row 0 is "at random".
     fn select(&mut self, tab: usize, index: usize) {
         let kind = KINDS[tab.min(1)];
-        let name = index.checked_sub(1).and_then(|i| self.of(kind).nth(i)).map(|e| e.name.clone());
+        let name = index
+            .checked_sub(1)
+            .and_then(|i| self.of(kind).nth(i))
+            .map(|e| e.name.clone());
         self.stage.select(kind, name.as_deref());
     }
 
@@ -113,7 +123,9 @@ impl Scenery {
             let pinned = self.pinned();
             for (tab, kind) in KINDS.into_iter().enumerate() {
                 gallery.len[tab] = self.of(kind).count() + 1;
-                let at = self.of(kind).position(|e| Some(&e.name) == pinned[tab].as_ref());
+                let at = self
+                    .of(kind)
+                    .position(|e| Some(&e.name) == pinned[tab].as_ref());
                 gallery.cursor[tab] = at.map_or(0, |i| i + 1);
             }
             self.saved = Some(pinned);

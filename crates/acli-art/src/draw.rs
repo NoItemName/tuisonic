@@ -1,10 +1,10 @@
 //! Composition of scene, character and marks on the canvas.
 
+use crate::Mood;
 use crate::canvas::Canvas;
 use crate::library::{Anim, Character, React, Scene};
 use crate::motion::Motion;
 use crate::random::unit;
-use crate::Mood;
 
 /// Where a scene lands on the canvas.
 #[derive(Clone, Copy)]
@@ -133,10 +133,7 @@ pub(crate) fn character(
         Mood::Offline => &[Mood::Offline, Mood::Idle],
         Mood::Search => &[Mood::Search, Mood::Idle],
     };
-    let Some((used, anim)) = fallbacks
-        .iter()
-        .find_map(|&m| Some((m, art.state(m)?)))
-    else {
+    let Some((used, anim)) = fallbacks.iter().find_map(|&m| Some((m, art.state(m)?))) else {
         return;
     };
     let (room_w, room_h) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
@@ -186,7 +183,13 @@ pub(crate) fn character(
         Mood::Sleep => snore(canvas, left + w * 3 / 4, top + h / 4, motion.now),
         Mood::Search => {
             let bob = (motion.now * 2.0).sin().round() as i32;
-            glyph(canvas, left + w - 2, top - 4 + bob, &MAGNIFIER, [255, 224, 130]);
+            glyph(
+                canvas,
+                left + w - 2,
+                top - 4 + bob,
+                &MAGNIFIER,
+                [255, 224, 130],
+            );
         }
         _ => {}
     }

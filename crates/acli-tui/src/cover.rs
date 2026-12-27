@@ -65,16 +65,24 @@ impl Graphics {
     /// Asks the terminal what it supports. Call in the alternate screen, before
     /// reading events.
     pub(crate) fn query() -> Self {
-        let options = QueryStdioOptions { timeout_ms: QUERY_MS, ..QueryStdioOptions::default() };
+        let options = QueryStdioOptions {
+            timeout_ms: QUERY_MS,
+            ..QueryStdioOptions::default()
+        };
         let picker = Picker::from_query_stdio_with_options(options)
             .ok()
             .filter(|p| p.protocol_type() != ProtocolType::Halfblocks);
-        Self { picker, ..Self::default() }
+        Self {
+            picker,
+            ..Self::default()
+        }
     }
 
     /// Whether images must be repainted by clearing the screen when they move.
     pub(crate) fn needs_clear(&self) -> bool {
-        self.picker.as_ref().is_some_and(|p| p.protocol_type() != ProtocolType::Kitty)
+        self.picker
+            .as_ref()
+            .is_some_and(|p| p.protocol_type() != ProtocolType::Kitty)
     }
 
     /// Rows of a square picture `cols` wide.
@@ -91,14 +99,25 @@ impl Graphics {
 
     /// Draws the cover in `area`; half blocks until, or unless, graphics work.
     pub(crate) fn draw(&mut self, buf: &mut Buffer, key: &str, art: &mut Art, area: Rect) {
-        let Some(picker) = &self.picker else { return art.draw(buf, area) };
+        let Some(picker) = &self.picker else {
+            return art.draw(buf, area);
+        };
         if area.is_empty() {
             return;
         }
         let size = Size::new(area.width, area.height);
-        let Some(i) = self.entries.iter().position(|e| e.key == key && e.size == size) else {
+        let Some(i) = self
+            .entries
+            .iter()
+            .position(|e| e.key == key && e.size == size)
+        else {
             let (picker, image) = (picker.clone(), Arc::clone(&art.full));
-            self.job = Some(Job { picker, image, key: key.into(), size });
+            self.job = Some(Job {
+                picker,
+                image,
+                key: key.into(),
+                size,
+            });
             return art.draw(buf, area);
         };
         // Most recently used last.
@@ -113,7 +132,9 @@ impl Graphics {
                     height: fit.height.min(area.height),
                 };
                 Image::new(protocol).render(rect, buf);
-                entry.id = entry.id.or_else(|| sent_id(buf.cell((rect.x, rect.y))?.symbol()));
+                entry.id = entry
+                    .id
+                    .or_else(|| sent_id(buf.cell((rect.x, rect.y))?.symbol()));
                 self.shown = Some((key.into(), rect));
             }
             None => art.draw(buf, area),
@@ -138,7 +159,11 @@ impl Graphics {
 
     /// Stores a finished encoding.
     pub(crate) fn done(&mut self, key: &str, size: Size, protocol: Option<Protocol>) {
-        if let Some(e) = self.entries.iter_mut().find(|e| e.key == key && e.size == size) {
+        if let Some(e) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.key == key && e.size == size)
+        {
             e.protocol = protocol;
         }
     }

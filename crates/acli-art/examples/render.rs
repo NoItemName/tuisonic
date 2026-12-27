@@ -62,7 +62,11 @@ fn paint(image: &mut RgbaImage, buf: &Buffer, left: u32, top: u32) {
             for dy in 0..16 {
                 let colour = rgb(if dy < 8 { upper } else { lower });
                 for dx in 0..8 {
-                    image.put_pixel(left + u32::from(x) * 8 + dx, top + u32::from(y) * 16 + dy, colour);
+                    image.put_pixel(
+                        left + u32::from(x) * 8 + dx,
+                        top + u32::from(y) * 16 + dy,
+                        colour,
+                    );
                 }
             }
         }
@@ -87,8 +91,18 @@ fn sheets(stage: &mut Stage, out: &Path) -> Result<(), Box<dyn Error>> {
         // 160x45 on top; 84x16 and 40x12 below.
         let mut image = blank(1280, 720 + 8 + 256);
         paint(&mut image, &shot(stage, (160, 45), Mood::Dance, 8.1), 0, 0);
-        paint(&mut image, &shot(stage, (84, 16), Mood::Dance, 8.35), 0, 728);
-        paint(&mut image, &shot(stage, (40, 12), Mood::Sleep, 9.2), 680, 728);
+        paint(
+            &mut image,
+            &shot(stage, (84, 16), Mood::Dance, 8.35),
+            0,
+            728,
+        );
+        paint(
+            &mut image,
+            &shot(stage, (40, 12), Mood::Sleep, 9.2),
+            680,
+            728,
+        );
         image.save(out.join(format!("sheet-{scene}.png")))?;
     }
     // Every character in every mood.
@@ -121,7 +135,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             let (w, h) = size.split_once('x').ok_or("size is WxH")?;
             let (w, h): (u16, u16) = (w.parse()?, h.parse()?);
             let mut image = blank(u32::from(w) * 8, u32::from(h) * 16);
-            let buf = shot(&mut stage, (w, h), mood.unwrap_or_default(), seconds.parse()?);
+            let buf = shot(
+                &mut stage,
+                (w, h),
+                mood.unwrap_or_default(),
+                seconds.parse()?,
+            );
             paint(&mut image, &buf, 0, 0);
             image.save(out)?;
         }

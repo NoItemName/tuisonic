@@ -56,10 +56,16 @@ async fn main() -> Result<(), SourceError> {
         .and_then(|s| s.cover.clone())
         .or_else(|| albums.iter().find_map(|a| a.cover.clone()));
     if let Some(id) = cover {
-        println!("cover bytes: {:?}", source.cover(&id, 300).await.map(|b| b.len()));
+        println!(
+            "cover bytes: {:?}",
+            source.cover(&id, 300).await.map(|b| b.len())
+        );
     }
     if let Some(a) = albums.iter().find_map(|a| a.cover.as_ref()) {
-        println!("album cover bytes: {:?}", source.cover(a, 300).await.map(|b| b.len()));
+        println!(
+            "album cover bytes: {:?}",
+            source.cover(a, 300).await.map(|b| b.len())
+        );
     }
     if let Some(song) = songs.first() {
         let response = reqwest::Client::new()

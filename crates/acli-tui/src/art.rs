@@ -26,7 +26,11 @@ pub(crate) struct Art {
 impl Art {
     fn new(full: RgbImage) -> Self {
         let small = imageops::resize(&full, 32, 32, FilterType::Triangle);
-        Self { accent: accent(&palette(&small)), full: Arc::new(full), smooth: None }
+        Self {
+            accent: accent(&palette(&small)),
+            full: Arc::new(full),
+            smooth: None,
+        }
     }
 
     /// Decodes JPEG or PNG bytes. CPU heavy: call off the UI thread.
@@ -46,7 +50,11 @@ impl Art {
         seed.hash(&mut hasher);
         let mut bits = hasher.finish() | 1;
         let hue = (bits % 360) as f32;
-        let colours = [hsv(hue, 0.55, 0.22), hsv(hue, 0.6, 0.85), hsv(hue + 40.0, 0.5, 0.6)];
+        let colours = [
+            hsv(hue, 0.55, 0.22),
+            hsv(hue, 0.6, 0.85),
+            hsv(hue + 40.0, 0.5, 0.6),
+        ];
         let mut cells = [[0usize; 8]; 8];
         for row in &mut cells {
             for cell in row.iter_mut().take(4) {
@@ -72,8 +80,12 @@ impl Art {
             return;
         }
         if self.smooth.as_ref().is_none_or(|i| i.width() != side) {
-            self.smooth =
-                Some(imageops::resize(&*self.full, side, side, FilterType::Triangle));
+            self.smooth = Some(imageops::resize(
+                &*self.full,
+                side,
+                side,
+                FilterType::Triangle,
+            ));
         }
         if let Some(img) = &self.smooth {
             blit(buf, area, img, side);
@@ -91,7 +103,9 @@ fn blit(buf: &mut Buffer, area: Rect, img: &RgbImage, side: u32) {
     for row in 0..side / 2 {
         for col in 0..side {
             if let Some(cell) = buf.cell_mut((left + col as u16, area.y + row as u16)) {
-                cell.set_char('▀').set_fg(pixel(col, row * 2)).set_bg(pixel(col, row * 2 + 1));
+                cell.set_char('▀')
+                    .set_fg(pixel(col, row * 2))
+                    .set_bg(pixel(col, row * 2 + 1));
             }
         }
     }
@@ -112,7 +126,9 @@ fn palette(img: &RgbImage) -> Vec<(Rgb<u8>, usize)> {
                 (max - min, i, c)
             })
             .max();
-        let Some((range, i, channel)) = widest else { break };
+        let Some((range, i, channel)) = widest else {
+            break;
+        };
         if range < 8 {
             break;
         }
@@ -145,7 +161,9 @@ fn accent(palette: &[(Rgb<u8>, usize)]) -> Rgb<u8> {
     let max = c.0.into_iter().max().unwrap_or(0).max(1);
     let lift = (230.0 / f32::from(max)).max(1.0);
     // Mixing with white keeps dark blues legible on the dark background.
-    Rgb(c.0.map(|v| ((f32::from(v) * lift).min(255.0) * 0.8 + 255.0 * 0.2) as u8))
+    Rgb(c
+        .0
+        .map(|v| ((f32::from(v) * lift).min(255.0) * 0.8 + 255.0 * 0.2) as u8))
 }
 
 fn hsv(hue: f32, saturation: f32, value: f32) -> Rgb<u8> {

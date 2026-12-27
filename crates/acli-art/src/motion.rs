@@ -52,7 +52,11 @@ impl Motion {
         self.now = now;
         // Rises fast and falls slowly.
         let follow = |old: &mut f32, new: f32| {
-            let new = if new.is_finite() { new.clamp(0.0, 1.0) } else { 0.0 };
+            let new = if new.is_finite() {
+                new.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             let rate = if new > *old { 18.0 } else { 4.0 };
             *old += (new - *old) * (1.0 - (-rate * dt).exp());
         };

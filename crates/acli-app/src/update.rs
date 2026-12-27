@@ -3,8 +3,8 @@ use std::time::Duration;
 use acli_domain::{PlayState, PlayerEvent};
 
 use crate::{
-    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, Repeat, Request, Row, Section,
-    State, Toast, Viz,
+    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, Repeat, Request,
+    Row, Section, State, Toast, Viz,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -18,7 +18,9 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::Player(e) => player(state, e, &mut fx),
         Msg::Status(mut s) => {
             // Fall back to the library duration when the decoder reports none.
-            s.duration = s.duration.or_else(|| state.queue.current_entry()?.song.duration);
+            s.duration = s
+                .duration
+                .or_else(|| state.queue.current_entry()?.song.duration);
             state.status = s;
         }
         Msg::Loaded(generation, result) => loaded(state, generation, result, &mut fx),
@@ -41,7 +43,10 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
 }
 
 fn toast(state: &mut State, text: impl Into<String>) {
-    state.toasts.push(Toast { text: text.into(), left: Duration::from_secs(4) });
+    state.toasts.push(Toast {
+        text: text.into(),
+        left: Duration::from_secs(4),
+    });
     if state.toasts.len() > 3 {
         state.toasts.remove(0);
     }
@@ -148,7 +153,12 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
         }
         return;
     }
-    let Some(page) = state.stacks.iter_mut().flatten().find(|p| p.generation == generation) else {
+    let Some(page) = state
+        .stacks
+        .iter_mut()
+        .flatten()
+        .find(|p| p.generation == generation)
+    else {
         return;
     };
     let paged = matches!(page.request, Request::Albums { .. });
@@ -182,7 +192,9 @@ fn load_more(state: &mut State, fx: &mut Vec<Effect>) {
     let next = state.last_generation + 1;
     let rows = state.page_rows;
     let Some(page) = state.page_mut() else { return };
-    let Load::Ready(Items::Albums(albums)) = &page.content else { return };
+    let Load::Ready(Items::Albums(albums)) = &page.content else {
+        return;
+    };
     if page.more && !page.loading_more && page.cursor + rows.max(30) >= albums.len() {
         let offset = albums.len() as u32;
         page.loading_more = true;
@@ -198,7 +210,9 @@ fn prepare(state: &State, fx: &mut Vec<Effect>) {
 }
 
 fn play_index(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
-    let Some(e) = state.queue.entries.get(index) else { return };
+    let Some(e) = state.queue.entries.get(index) else {
+        return;
+    };
     let (token, song) = (e.token, e.song.clone());
     state.queue.current = Some(index);
     state.status.state = PlayState::Loading;
@@ -273,7 +287,11 @@ fn add(state: &mut State, songs: Vec<acli_domain::Song>, next: bool, fx: &mut Ve
     }
     let n = songs.len();
     state.queue.insert(songs, next);
-    let place = if next { "a continuación" } else { "al final de la cola" };
+    let place = if next {
+        "a continuación"
+    } else {
+        "al final de la cola"
+    };
     toast(state, format!("{n} tema(s) {place}"));
     prepare(state, fx);
 }
@@ -286,7 +304,9 @@ fn move_to(state: &mut State, to: isize) {
         return;
     }
     let Some(page) = state.page_mut() else { return };
-    let Load::Ready(items) = &page.content else { return };
+    let Load::Ready(items) = &page.content else {
+        return;
+    };
     let last = items.len().saturating_sub(1) as isize;
     let forward = to > page.cursor as isize;
     let mut i = to.clamp(0, last) as usize;
@@ -306,7 +326,9 @@ fn cursor(state: &State) -> isize {
 fn move_by(state: &mut State, area: Focus, delta: isize, fx: &mut Vec<Effect>) {
     match area {
         Focus::Sidebar => {
-            let i = (state.section.index() as isize).saturating_add(delta).clamp(0, 4);
+            let i = (state.section.index() as isize)
+                .saturating_add(delta)
+                .clamp(0, 4);
             let section = Section::ALL[i as usize];
             if section != state.section {
                 switch(state, section, fx);
@@ -366,7 +388,9 @@ fn enter(state: &mut State, fx: &mut Vec<Effect>) {
 
 fn enqueue(state: &mut State, next: bool, fx: &mut Vec<Effect>) {
     let Some(page) = state.page() else { return };
-    let Load::Ready(items) = &page.content else { return };
+    let Load::Ready(items) = &page.content else {
+        return;
+    };
     let request = match items.row(page.cursor) {
         Some(Row::Song(s)) => {
             let song = s.clone();
@@ -420,7 +444,9 @@ fn ambient_allows(action: Action) -> bool {
 
 /// Handles what belongs to the open gallery; returns whether it did.
 fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
-    let Some(g) = &mut state.gallery else { return false };
+    let Some(g) = &mut state.gallery else {
+        return false;
+    };
     let tab = g.tab;
     let at = g.cursor[tab] as isize;
     let to = |i: isize| i.clamp(0, g.len[tab].saturating_sub(1) as isize) as usize;
@@ -442,11 +468,7 @@ fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
         Action::Back | Action::Gallery => state.gallery = None,
         Action::Append | Action::PlayNext | Action::Remove | Action::Focus(_) => {}
         // Anything that changes the view closes the gallery first.
-        Action::Search
-        | Action::Help
-        | Action::FullScreen
-        | Action::Ambient
-        | Action::Go(_) => {
+        Action::Search | Action::Help | Action::FullScreen | Action::Ambient | Action::Go(_) => {
             state.gallery = None;
             return false;
         }
@@ -496,7 +518,11 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
                 Focus::List => true,
             });
             let at = areas.iter().position(|f| *f == state.focus).unwrap_or(0);
-            let step = if action == Action::FocusNext { 1 } else { areas.len() - 1 };
+            let step = if action == Action::FocusNext {
+                1
+            } else {
+                areas.len() - 1
+            };
             state.focus = areas[(at + step) % areas.len()];
         }
         Action::Go(section) => {
@@ -533,7 +559,11 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::SeekBy(micros) => {
             let by = Duration::from_micros(micros.unsigned_abs());
             let at = state.status.position;
-            let to = if micros < 0 { at.saturating_sub(by) } else { at.saturating_add(by) };
+            let to = if micros < 0 {
+                at.saturating_sub(by)
+            } else {
+                at.saturating_add(by)
+            };
             seek(state, to, fx);
         }
         Action::SeekTo(to) => seek(state, to, fx),
@@ -562,7 +592,11 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             }
         }
         Action::VolumeDown | Action::VolumeUp => {
-            let step = if action == Action::VolumeUp { 0.05 } else { -0.05 };
+            let step = if action == Action::VolumeUp {
+                0.05
+            } else {
+                -0.05
+            };
             set_volume(state, state.status.volume + step, fx);
         }
         Action::Shuffle => {

@@ -1,7 +1,9 @@
 //! One thread per loaded track: download, decode and convert.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError, channel, sync_channel};
+use std::sync::mpsc::{
+    Receiver, Sender, SyncSender, TryRecvError, TrySendError, channel, sync_channel,
+};
 use std::thread;
 use std::time::Duration;
 
@@ -36,22 +38,40 @@ pub(crate) struct Deck {
 
 impl Deck {
     /// Starts loading `track` at `start`, converting to the given device format.
-    pub(crate) fn spawn(client: &Client, track: &Track, rate: u32, channels: usize, start: Duration) -> Self {
+    pub(crate) fn spawn(
+        client: &Client,
+        track: &Track,
+        rate: u32,
+        channels: usize,
+        start: Duration,
+    ) -> Self {
         let (msg_tx, msgs) = sync_channel(AHEAD);
         let (seeks, seek_rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let worker = Worker { msgs: msg_tx, seeks: seek_rx, cancel: cancel.clone(), rate, channels };
+        let worker = Worker {
+            msgs: msg_tx,
+            seeks: seek_rx,
+            cancel: cancel.clone(),
+            rate,
+            channels,
+        };
         let (client, track) = (client.clone(), track.clone());
         if !start.is_zero() {
             let _ = seeks.send((0, start));
         }
         // If the thread cannot start, `msgs` disconnects and the engine reports it.
-        let _ = thread::Builder::new().name("acli-decode".into()).spawn(move || {
-            if let Err(e) = worker.run(client, &track) {
-                worker.send_last(Msg::Failed(e));
-            }
-        });
-        Self { msgs, seeks, cancel }
+        let _ = thread::Builder::new()
+            .name("acli-decode".into())
+            .spawn(move || {
+                if let Err(e) = worker.run(client, &track) {
+                    worker.send_last(Msg::Failed(e));
+                }
+            });
+        Self {
+            msgs,
+            seeks,
+            cancel,
+        }
     }
 
     /// Jumps within the track; audio that follows carries `epoch`.
@@ -86,8 +106,8 @@ impl Worker {
     }
 
     fn run(&self, client: Client, track: &Track) -> Result<(), String> {
-        let (source, mime) =
-            Source::open(client, track.url.clone(), self.cancel.clone()).map_err(|e| e.to_string())?;
+        let (source, mime) = Source::open(client, track.url.clone(), self.cancel.clone())
+            .map_err(|e| e.to_string())?;
         let progress = source.progress();
         self.send_last(Msg::Tap(source.tap()));
         let fail = |e: symphonia::core::errors::Error| format!("cannot decode: {e}");
@@ -113,8 +133,13 @@ impl Worker {
                         secs = secs.min(d);
                     }
                     // Accurate MP3 seek reads every byte up to the target: only when local.
-                    let local = duration.is_some_and(|d| progress.local_fraction() >= (secs / d + 0.05).min(1.0));
-                    let mode = if dec.mp3 && !local { SeekMode::Coarse } else { SeekMode::Accurate };
+                    let local = duration
+                        .is_some_and(|d| progress.local_fraction() >= (secs / d + 0.05).min(1.0));
+                    let mode = if dec.mp3 && !local {
+                        SeekMode::Coarse
+                    } else {
+                        SeekMode::Accurate
+                    };
                     if dec.seek(secs, mode).is_err() {
                         // Past the last packet: treat it as the end of the track.
                         if duration.is_some_and(|d| secs >= d - 0.5) {

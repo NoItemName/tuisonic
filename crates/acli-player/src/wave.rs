@@ -44,7 +44,13 @@ pub(crate) struct Waves {
 
 impl Waves {
     pub(crate) fn new(shown: Shown) -> Self {
-        Self { shown, cache: Cache::default(), token: None, cached: false, running: None }
+        Self {
+            shown,
+            cache: Cache::default(),
+            token: None,
+            cached: false,
+            running: None,
+        }
     }
 
     fn cancel(&mut self) {
@@ -64,17 +70,29 @@ impl Waves {
             self.cached = hit.is_some();
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = hit;
         }
-        let (Some(track), Some(tap), false) = (track, tap, self.cached) else { return };
+        let (Some(track), Some(tap), false) = (track, tap, self.cached) else {
+            return;
+        };
         if self.running.as_ref().is_some_and(|r| r.tap.same(tap)) {
             return;
         }
         self.cancel();
         let stop = Arc::new(AtomicBool::new(false));
-        self.running = Some(Running { tap: tap.clone(), stop: stop.clone() });
-        let job = Job { token: track.token, shown: self.shown.clone(), cache: self.cache.clone(), stop };
+        self.running = Some(Running {
+            tap: tap.clone(),
+            stop: stop.clone(),
+        });
+        let job = Job {
+            token: track.token,
+            shown: self.shown.clone(),
+            cache: self.cache.clone(),
+            stop,
+        };
         let (tap, suffix) = (tap.clone(), track.suffix.clone());
         // Without the thread there is simply no waveform.
-        let _ = thread::Builder::new().name("acli-wave".into()).spawn(move || job.run(&tap, suffix.as_deref()));
+        let _ = thread::Builder::new()
+            .name("acli-wave".into())
+            .spawn(move || job.run(&tap, suffix.as_deref()));
     }
 }
 
@@ -131,13 +149,19 @@ impl Job {
         for (i, p) in peaks.iter_mut().enumerate() {
             *p = if i < known { (*p / top).min(1.0) } else { 0.0 };
         }
-        Arc::new(Waveform { token: self.token, peaks, known })
+        Arc::new(Waveform {
+            token: self.token,
+            peaks,
+            known,
+        })
     }
 
     fn publish(&self, wave: Arc<Waveform>) {
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         // A restarted analysis of the same track stays hidden until it catches up.
-        let behind = shown.as_ref().is_some_and(|s| s.token == wave.token && s.known > wave.known);
+        let behind = shown
+            .as_ref()
+            .is_some_and(|s| s.token == wave.token && s.known > wave.known);
         // Checked under the lock, so a cancelled job cannot overwrite its successor.
         if !self.stop.load(Relaxed) && !behind {
             *shown = Some(wave);
@@ -147,7 +171,9 @@ impl Job {
     fn run(&self, tap: &Tap, suffix: Option<&str>) {
         let (source, mime) = tap.reader(self.stop.clone());
         // Decoding problems are reported by the playback side.
-        let Ok(mut dec) = Dec::open(Box::new(source), &mime, suffix) else { return };
+        let Ok(mut dec) = Dec::open(Box::new(source), &mime, suffix) else {
+            return;
+        };
         let duration = dec.duration_secs();
         let mut bins = vec![Bin::default(); BUCKETS];
         let mut blocks: Vec<Bin> = Vec::new();

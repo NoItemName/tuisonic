@@ -41,7 +41,11 @@ fn failure(response: &Value) -> SourceError {
 }
 
 fn is_html(text: &str) -> bool {
-    let head: String = text.chars().take(14).collect::<String>().to_ascii_lowercase();
+    let head: String = text
+        .chars()
+        .take(14)
+        .collect::<String>()
+        .to_ascii_lowercase();
     head.starts_with("<!doctype html") || head.starts_with("<html")
 }
 

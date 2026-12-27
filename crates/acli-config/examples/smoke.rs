@@ -17,7 +17,11 @@ fn random_token() -> String {
         .unwrap_or(0);
     let mut h = RandomState::new().build_hasher();
     h.write_u128(nanos);
-    format!("{:016x}{:016x}", h.finish(), RandomState::new().build_hasher().finish())
+    format!(
+        "{:016x}{:016x}",
+        h.finish(),
+        RandomState::new().build_hasher().finish()
+    )
 }
 
 fn check(label: &str, ok: bool) {
@@ -31,7 +35,9 @@ fn matches(found: &Option<SecretString>, expected: &str) -> bool {
 fn main() -> Res {
     let path = Config::path()?;
     println!("config path: {}", path.display());
-    let env_pw = std::env::var("AIRSONIC_PASSWORD").ok().filter(|v| !v.is_empty());
+    let env_pw = std::env::var("AIRSONIC_PASSWORD")
+        .ok()
+        .filter(|v| !v.is_empty());
     println!("AIRSONIC_PASSWORD set: {}", env_pw.is_some());
 
     // 1. save / load / permissions / no password key in the file
@@ -54,18 +60,24 @@ fn main() -> Res {
         check(&format!("file mode is 0600 (got {mode:o})"), mode == 0o600);
     }
     let text = std::fs::read_to_string(&path)?;
-    let has_pw_key = text
-        .lines()
-        .any(|l| l.trim_start().starts_with("password ") || l.trim_start().starts_with("password="));
+    let has_pw_key = text.lines().any(|l| {
+        l.trim_start().starts_with("password ") || l.trim_start().starts_with("password=")
+    });
     check("file has no password key", !has_pw_key);
 
     // 2. resolve
-    check("resolve_server returns a server", loaded.resolve_server().is_some());
+    check(
+        "resolve_server returns a server",
+        loaded.resolve_server().is_some(),
+    );
 
     // 3. password lookup: env wins, otherwise password_command
     let found = find_password(&server)?;
     match &env_pw {
-        Some(v) => check("AIRSONIC_PASSWORD matches env (precedence)", matches(&found, v)),
+        Some(v) => check(
+            "AIRSONIC_PASSWORD matches env (precedence)",
+            matches(&found, v),
+        ),
         None => check("password_command output matches", matches(&found, &token)),
     }
     if env_pw.is_none() {
@@ -73,7 +85,10 @@ fn main() -> Res {
             password_command: Some(vec!["false".into()]),
             ..server.clone()
         };
-        check("failing password_command is an error", find_password(&failing).is_err());
+        check(
+            "failing password_command is an error",
+            find_password(&failing).is_err(),
+        );
     }
 
     // 4. keyring round trip (only without env override, so the keyring is actually consulted)
@@ -97,7 +112,10 @@ fn main() -> Res {
             Err(e) => println!("FAIL keyring store/find: {e}"),
         }
         check("keyring cleanup (forget) ok", cleanup.is_ok());
-        check("after forget, keyring has no entry", find_password(&kr)?.is_none());
+        check(
+            "after forget, keyring has no entry",
+            find_password(&kr)?.is_none(),
+        );
     }
 
     // 5. password key and unknown keys are rejected with a clear message
@@ -114,7 +132,10 @@ fn main() -> Res {
     }
     std::fs::write(&path, "[server]\nfoo = 1\n")?;
     match Config::load() {
-        Err(e) => check(&format!("unknown key rejected: {e}"), e.to_string().contains("server.foo")),
+        Err(e) => check(
+            &format!("unknown key rejected: {e}"),
+            e.to_string().contains("server.foo"),
+        ),
         Ok(_) => check("unknown key rejected", false),
     }
     Ok(())

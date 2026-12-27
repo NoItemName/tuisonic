@@ -76,7 +76,11 @@ impl Art {
         let ys = p.map(|v| v.1);
         for y in ys.into_iter().min().unwrap_or(0)..=ys.into_iter().max().unwrap_or(0) {
             for x in xs.into_iter().min().unwrap_or(0)..=xs.into_iter().max().unwrap_or(0) {
-                let e = [edge(p[0], p[1], x, y), edge(p[1], p[2], x, y), edge(p[2], p[0], x, y)];
+                let e = [
+                    edge(p[0], p[1], x, y),
+                    edge(p[1], p[2], x, y),
+                    edge(p[2], p[0], x, y),
+                ];
                 if e.iter().all(|&v| v >= 0) || e.iter().all(|&v| v <= 0) {
                     self.set(x, y, c);
                 }
@@ -114,7 +118,8 @@ impl Art {
             let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
             for x in x0..x1 {
                 let t = (x - x0) as f32 / (x1 - x0) as f32;
-                let y = (y0 as f32 + (y1 - y0) as f32 * t).round() as i32 + (noise(x / 2, y0) % 2) as i32;
+                let y = (y0 as f32 + (y1 - y0) as f32 * t).round() as i32
+                    + (noise(x / 2, y0) % 2) as i32;
                 self.rect(x, y, 1, self.0.height() as i32 - y, c);
                 self.set(x, y, rim);
             }
@@ -226,7 +231,15 @@ fn head(a: &mut Art, x: i32, y: i32, eyes: Eyes) {
 }
 
 fn headphones(a: &mut Art, x: i32, y: i32) {
-    for (dx, dy) in [(-9, -5), (-7, -7), (-4, -9), (0, -9), (3, -9), (6, -7), (8, -5)] {
+    for (dx, dy) in [
+        (-9, -5),
+        (-7, -7),
+        (-4, -9),
+        (0, -9),
+        (3, -9),
+        (6, -7),
+        (8, -5),
+    ] {
         a.rect(x + dx - 1, y + dy, 3, 2, PHONES_DARK);
     }
     for side in [x - 12, x + 9] {
@@ -237,10 +250,16 @@ fn headphones(a: &mut Art, x: i32, y: i32) {
 }
 
 fn tail(a: &mut Art, tip: i32, lift: i32) {
-    for (i, (dx, dy)) in [(22, 27), (25, 27), (27, 25), (28 + tip / 2, 22 - lift / 2), (27 + tip, 19 - lift)]
-        .windows(2)
-        .map(|p| (p[0], p[1]))
-        .enumerate()
+    for (i, (dx, dy)) in [
+        (22, 27),
+        (25, 27),
+        (27, 25),
+        (28 + tip / 2, 22 - lift / 2),
+        (27 + tip, 19 - lift),
+    ]
+    .windows(2)
+    .map(|p| (p[0], p[1]))
+    .enumerate()
     {
         for o in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             let colour = if i == 3 { CREAM } else { SHADE };
@@ -269,7 +288,12 @@ fn cat_idle(i: i32) -> Art {
     paw(&mut a, 9, 28);
     paw(&mut a, 17, 28);
     let breath = i32::from((2..6).contains(&i));
-    head(&mut a, 15, 14 + breath, if i == 6 { Eyes::Shut } else { Eyes::Open });
+    head(
+        &mut a,
+        15,
+        14 + breath,
+        if i == 6 { Eyes::Shut } else { Eyes::Open },
+    );
     a.outline(INK);
     a
 }
@@ -288,7 +312,12 @@ fn cat_dance(i: i32) -> Art {
         2 => (24, 17),
         _ => (22, 22),
     };
-    head(&mut a, 15 + lean, 14 + bob, if i % 4 >= 2 { Eyes::Happy } else { Eyes::Open });
+    head(
+        &mut a,
+        15 + lean,
+        14 + bob,
+        if i % 4 >= 2 { Eyes::Happy } else { Eyes::Open },
+    );
     headphones(&mut a, 15 + lean, 14 + bob);
     paw(&mut a, 3, left);
     paw(&mut a, 23, right);
@@ -417,9 +446,30 @@ fn house() -> Layers {
     let mut s = Layers::new();
     let b = &mut s.back;
     b.sky(78, &[0x121735, 0x1c2450, 0x2c3566, 0x464478, 0x66507f]);
-    b.ridge(&[(0, 58), (22, 47), (48, 60), (74, 52), (104, 63), (138, 45), (160, 55)], 0x2a2d55, 0x3d3c6b);
-    for (i, x) in [3, 11, 17, 27, 36, 50, 61, 70, 146, 155].into_iter().enumerate() {
-        b.pine(x, 72, 18 + (noise(i as i32, 3) % 12) as i32, 0x17213a, 0x2c3d5c);
+    b.ridge(
+        &[
+            (0, 58),
+            (22, 47),
+            (48, 60),
+            (74, 52),
+            (104, 63),
+            (138, 45),
+            (160, 55),
+        ],
+        0x2a2d55,
+        0x3d3c6b,
+    );
+    for (i, x) in [3, 11, 17, 27, 36, 50, 61, 70, 146, 155]
+        .into_iter()
+        .enumerate()
+    {
+        b.pine(
+            x,
+            72,
+            18 + (noise(i as i32, 3) % 12) as i32,
+            0x17213a,
+            0x2c3d5c,
+        );
     }
     b.rect(0, 70, 160, 20, 0x1d3040);
     b.rect(0, 70, 160, 1, 0x35586a);
@@ -496,9 +546,34 @@ fn castle() -> Layers {
     for (x, y, r) in [(30.0, 36.0, 2.5), (38.0, 42.0, 2.0), (33.0, 45.0, 1.5)] {
         b.ellipse(x, y, r, r, 0xcfc9ac);
     }
-    b.ridge(&[(0, 62), (20, 50), (38, 63), (60, 46), (84, 64), (120, 52), (142, 40), (160, 56)], 0x1c2150, 0x565a96);
+    b.ridge(
+        &[
+            (0, 62),
+            (20, 50),
+            (38, 63),
+            (60, 46),
+            (84, 64),
+            (120, 52),
+            (142, 40),
+            (160, 56),
+        ],
+        0x1c2150,
+        0x565a96,
+    );
     // The hill under the castle.
-    b.ridge(&[(0, 76), (40, 72), (72, 58), (86, 55), (136, 55), (150, 66), (160, 68)], 0x131a33, 0x3b4470);
+    b.ridge(
+        &[
+            (0, 76),
+            (40, 72),
+            (72, 58),
+            (86, 55),
+            (136, 55),
+            (150, 66),
+            (160, 68),
+        ],
+        0x131a33,
+        0x3b4470,
+    );
     let (stone, dark, lit) = (0x3a3f63, 0x272b49, 0x565c86);
     // Keep, side towers and wall.
     b.rect(100, 26, 22, 30, stone);
@@ -519,7 +594,10 @@ fn castle() -> Layers {
         b.rect(x, 40, 3, 3, stone);
     }
     for i in 0..90 {
-        let (x, y) = (83 + (noise(i, 4) % 56) as i32, 35 + (noise(i, 5) % 21) as i32);
+        let (x, y) = (
+            83 + (noise(i, 4) % 56) as i32,
+            35 + (noise(i, 5) % 21) as i32,
+        );
         if b.0.get_pixel(x as u32, y as u32) == &rgba(stone) {
             b.rect(x, y, 2, 1, [lit, dark][(i % 2) as usize]);
         }
@@ -556,7 +634,8 @@ fn castle() -> Layers {
     // Torches by the gate and along the road.
     for (x, y) in [(103, 51), (120, 51), (60, 76), (100, 70)] {
         s.back.rect(x, y, 1, 5, 0x4a3428);
-        s.lights.ellipse(x as f32 + 0.5, y as f32 - 1.0, 1.8, 2.5, 0xff8a2a);
+        s.lights
+            .ellipse(x as f32 + 0.5, y as f32 - 1.0, 1.8, 2.5, 0xff8a2a);
         s.lights.rect(x, y - 2, 1, 3, 0xffe27a);
         s.lights.rect(x - 2, y + 5, 5, 1, 0x7a4a3a);
     }
@@ -597,7 +676,13 @@ fn city() -> Layers {
         x += w + (noise(i, 13) % 3) as i32;
         i += 1;
     }
-    for (x, y, w) in [(0, 30, 22), (24, 48, 18), (96, 36, 20), (118, 22, 22), (142, 44, 18)] {
+    for (x, y, w) in [
+        (0, 30, 22),
+        (24, 48, 18),
+        (96, 36, 20),
+        (118, 22, 22),
+        (142, 44, 18),
+    ] {
         b.rect(x, y, w, 76 - y, 0x170d2e);
         b.rect(x, y, 1, 76 - y, 0x3a2260);
         b.rect(x, y, w, 1, 0x4a2c74);
@@ -618,7 +703,11 @@ fn city() -> Layers {
     let sign = |s: &mut Layers, x: i32, y: i32, w: i32, h: i32, c: Colour| {
         let dim = (c >> 1) & 0x7f7f7f;
         for layer_colour in [(true, dim), (false, c)] {
-            let art = if layer_colour.0 { &mut s.back } else { &mut s.lights };
+            let art = if layer_colour.0 {
+                &mut s.back
+            } else {
+                &mut s.lights
+            };
             let c = layer_colour.1;
             art.rect(x, y, w, 1, c);
             art.rect(x, y + h - 1, w, 1, c);
@@ -655,11 +744,18 @@ fn city() -> Layers {
     for x in (0..160).step_by(14) {
         b.rect(x, 78, 1, 4, 0x2e2250);
     }
-    for (x, w, c) in [(121, 10, pink), (98, 16, cyan), (4, 9, cyan), (26, 14, gold), (52, 24, 0xff8a6a)] {
+    for (x, w, c) in [
+        (121, 10, pink),
+        (98, 16, cyan),
+        (4, 9, cyan),
+        (26, 14, gold),
+        (52, 24, 0xff8a6a),
+    ] {
         for y in (84..90).step_by(2) {
             let shift = (noise(x, y) % 3) as i32;
             s.back.rect(x + shift, y, w - 3, 1, (c >> 2) & 0x3f3f3f);
-            s.lights.rect(x + shift + 2, y, w / 2, 1, (c >> 1) & 0x7f7f7f);
+            s.lights
+                .rect(x + shift + 2, y, w / 2, 1, (c >> 1) & 0x7f7f7f);
         }
     }
     let f = &mut s.front;
@@ -683,18 +779,44 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let cat = assets.join("sprites/gato");
     fs::create_dir_all(&cat)?;
-    strip((0..8).map(cat_idle).collect()).0.save(cat.join("idle.png"))?;
-    strip((0..8).map(cat_dance).collect()).0.save(cat.join("dance.png"))?;
-    strip((0..2).map(cat_sleep).collect()).0.save(cat.join("sleep.png"))?;
-    strip((0..2).map(cat_offline).collect()).0.save(cat.join("offline.png"))?;
-    let toml = header("Gato") + "tags = [\"animales\"]\n\n[dance]\nbeats = 4\n\n[sleep]\nfps = 1\n\n[offline]\nfps = 2\n";
+    strip((0..8).map(cat_idle).collect())
+        .0
+        .save(cat.join("idle.png"))?;
+    strip((0..8).map(cat_dance).collect())
+        .0
+        .save(cat.join("dance.png"))?;
+    strip((0..2).map(cat_sleep).collect())
+        .0
+        .save(cat.join("sleep.png"))?;
+    strip((0..2).map(cat_offline).collect())
+        .0
+        .save(cat.join("offline.png"))?;
+    let toml = header("Gato")
+        + "tags = [\"animales\"]\n\n[dance]\nbeats = 4\n\n[sleep]\nfps = 1\n\n[offline]\nfps = 2\n";
     fs::write(cat.join("sprite.toml"), toml)?;
-    strip((0..4).map(ghost).collect()).0.save(assets.join("sprites/fantasma.png"))?;
+    strip((0..4).map(ghost).collect())
+        .0
+        .save(assets.join("sprites/fantasma.png"))?;
 
     let scenes = [
-        ("casa-lluvia", "Casa bajo la lluvia", house(), "tags = [\"noche\", \"tranquilo\"]\neffects = [\"rain\"]\nground = 83\n\n[lights]\nreact = \"bass\"\n"),
-        ("castillo-noche", "Castillo de noche", castle(), "tags = [\"noche\", \"fantasia\"]\neffects = [\"stars\", \"fireflies\"]\nground = 84\n\n[lights]\nreact = \"flicker\"\n"),
-        ("ciudad-neon", "Ciudad neón", city(), "tags = [\"noche\", \"ciudad\"]\neffects = [\"fog\", \"rain\"]\nground = 82\n\n[lights]\nreact = \"beat\"\n"),
+        (
+            "casa-lluvia",
+            "Casa bajo la lluvia",
+            house(),
+            "tags = [\"noche\", \"tranquilo\"]\neffects = [\"rain\"]\nground = 83\n\n[lights]\nreact = \"bass\"\n",
+        ),
+        (
+            "castillo-noche",
+            "Castillo de noche",
+            castle(),
+            "tags = [\"noche\", \"fantasia\"]\neffects = [\"stars\", \"fireflies\"]\nground = 84\n\n[lights]\nreact = \"flicker\"\n",
+        ),
+        (
+            "ciudad-neon",
+            "Ciudad neón",
+            city(),
+            "tags = [\"noche\", \"ciudad\"]\neffects = [\"fog\", \"rain\"]\nground = 82\n\n[lights]\nreact = \"beat\"\n",
+        ),
     ];
     for (folder, name, layers, rest) in scenes {
         let dir = assets.join("scenes").join(folder);

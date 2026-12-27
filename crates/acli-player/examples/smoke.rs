@@ -9,8 +9,13 @@ use acli_domain::{Player, PlayerEvent, SecretUrl, Track};
 use acli_player::NativePlayer;
 
 fn track(n: u64) -> Result<Track, String> {
-    let url = std::env::var(format!("SMOKE_URL{n}")).map_err(|_| format!("SMOKE_URL{n} is not set"))?;
-    Ok(Track { token: n, url: SecretUrl::new(url), suffix: std::env::var(format!("SMOKE_EXT{n}")).ok() })
+    let url =
+        std::env::var(format!("SMOKE_URL{n}")).map_err(|_| format!("SMOKE_URL{n} is not set"))?;
+    Ok(Track {
+        token: n,
+        url: SecretUrl::new(url),
+        suffix: std::env::var(format!("SMOKE_EXT{n}")).ok(),
+    })
 }
 
 fn report(p: &NativePlayer, label: &str) {
@@ -23,16 +28,26 @@ fn report(p: &NativePlayer, label: &str) {
         s.state,
         s.token,
         s.position.as_secs_f64(),
-        s.duration.map(|d| (d.as_secs_f64() * 100.0).round() / 100.0),
+        s.duration
+            .map(|d| (d.as_secs_f64() * 100.0).round() / 100.0),
         s.sample_rate
     );
 }
 
 fn expect_event(rx: &Receiver<PlayerEvent>, want: &str, secs: u64) -> Result<(), String> {
     let begin = Instant::now();
-    let event = rx.recv_timeout(Duration::from_secs(secs)).map_err(|_| format!("no event, wanted {want}"))?;
-    println!("event {event:?} after {:.2}s", begin.elapsed().as_secs_f64());
-    if format!("{event:?}") == want { Ok(()) } else { Err(format!("wanted {want}")) }
+    let event = rx
+        .recv_timeout(Duration::from_secs(secs))
+        .map_err(|_| format!("no event, wanted {want}"))?;
+    println!(
+        "event {event:?} after {:.2}s",
+        begin.elapsed().as_secs_f64()
+    );
+    if format!("{event:?}") == want {
+        Ok(())
+    } else {
+        Err(format!("wanted {want}"))
+    }
 }
 
 fn run() -> Result<(), String> {

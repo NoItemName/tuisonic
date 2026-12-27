@@ -28,7 +28,12 @@ pub(crate) struct Keeper {
 
 impl Keeper {
     pub(crate) fn new(memory: Memory) -> Self {
-        Self { saved: memory.settings, changed: None, forced: memory.still, save: memory.save }
+        Self {
+            saved: memory.settings,
+            changed: None,
+            forced: memory.still,
+            save: memory.save,
+        }
     }
 
     /// Takes the current choices; `leaving` saves without waiting.

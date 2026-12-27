@@ -85,14 +85,13 @@ pub fn run(
     }));
     // Before anything reads the terminal: the answer comes on standard input.
     let graphics = cover::Graphics::query();
-    let result = execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)
-        .and_then(|()| {
-            let mut shell = Shell::new(source, player, runtime);
-            shell.remote = remote;
-            shell.recall(memory);
-            shell.graphics = graphics;
-            shell.main_loop(&mut terminal, &events)
-        });
+    let result = execute!(io::stdout(), EnableMouseCapture, EnableFocusChange).and_then(|()| {
+        let mut shell = Shell::new(source, player, runtime);
+        shell.remote = remote;
+        shell.recall(memory);
+        shell.graphics = graphics;
+        shell.main_loop(&mut terminal, &events)
+    });
     let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
     ratatui::try_restore()?;
     result
@@ -131,7 +130,9 @@ struct Shell {
 impl Shell {
     fn new(source: Arc<dyn MusicSource>, player: Arc<dyn Player>, runtime: Handle) -> Self {
         let mut state = State::default();
-        let seed = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64);
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64);
         state.queue.set_seed(seed.unwrap_or(1));
         state.status = player.status();
         let (scenery, warnings) = stage::Scenery::load();
@@ -167,7 +168,8 @@ impl Shell {
         let settings = &memory.settings;
         self.state.apply(settings);
         self.player.set_volume(settings.volume);
-        self.scenery.pin([settings.character.as_deref(), settings.scene.as_deref()]);
+        self.scenery
+            .pin([settings.character.as_deref(), settings.scene.as_deref()]);
         if memory.still {
             self.state.motion = Motion::Off;
         }
@@ -209,7 +211,11 @@ impl Shell {
     }
 
     fn track(&self, token: u64, song: &Song) -> Track {
-        Track { token, url: self.source.stream_url(song), suffix: song.suffix.clone() }
+        Track {
+            token,
+            url: self.source.stream_url(song),
+            suffix: song.suffix.clone(),
+        }
     }
 
     fn execute(&mut self, effect: Effect) {
@@ -362,7 +368,8 @@ impl Shell {
             if animating && elapsed >= frame {
                 if sound {
                     let dt = elapsed.as_secs_f32().min(0.1);
-                    self.analyser.update(self.player.as_ref(), status.sample_rate, dt);
+                    self.analyser
+                        .update(self.player.as_ref(), status.sample_rate, dt);
                     self.scenery.audio = self.analyser.audio();
                 }
                 dirty = true;
@@ -478,7 +485,11 @@ impl Shell {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = m.kind == MouseEventKind::ScrollUp;
                 if hits.volume.contains(at) {
-                    Some(if up { Action::VolumeUp } else { Action::VolumeDown })
+                    Some(if up {
+                        Action::VolumeUp
+                    } else {
+                        Action::VolumeDown
+                    })
                 } else if hits.list.contains(at) {
                     Some(Action::Scroll(Focus::List, if up { -3 } else { 3 }))
                 } else if hits.sidebar.contains(at) {
@@ -508,7 +519,11 @@ impl Shell {
                     let row = usize::from(at.y - hits.sidebar.y);
                     Some(Action::Select(Focus::Sidebar, row))
                 } else if hits.now.contains(at) {
-                    Some(if double { Action::Enter } else { Action::Focus(Focus::Now) })
+                    Some(if double {
+                        Action::Enter
+                    } else {
+                        Action::Focus(Focus::Now)
+                    })
                 } else {
                     None
                 }
@@ -560,7 +575,10 @@ fn gallery_click(
             } else if double {
                 Some(Action::Enter)
             } else {
-                Some(Action::Select(Focus::List, hits.scroll + usize::from(at.y - hits.list.y)))
+                Some(Action::Select(
+                    Focus::List,
+                    hits.scroll + usize::from(at.y - hits.list.y),
+                ))
             }
         }
         _ => None,
@@ -571,9 +589,11 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
     Ok(match request {
         Request::Artists => Items::Artists(source.artists().await?),
         Request::ArtistAlbums(id) => Items::Albums(source.artist_albums(&id).await?),
-        Request::Albums { offset } => {
-            Items::Albums(source.albums(AlbumOrder::ByName, offset, ALBUM_PAGE).await?)
-        }
+        Request::Albums { offset } => Items::Albums(
+            source
+                .albums(AlbumOrder::ByName, offset, ALBUM_PAGE)
+                .await?,
+        ),
         Request::AlbumSongs(id) => Items::Songs(source.album_songs(&id).await?),
         Request::PlaylistSongs(id) => Items::Songs(source.playlist_songs(&id).await?),
         Request::Random => Items::Songs(source.random_songs(100).await?),
