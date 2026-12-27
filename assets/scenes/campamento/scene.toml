@@ -1,0 +1,13 @@
+name = "Campamento junto al lago"
+author = "airsonic-cli"
+license = "GPL-3.0-or-later"
+tags = ["noche", "naturaleza"]
+effects = ["stars", "fireflies"]
+ground = 85
+
+[background]
+frame_width = 160
+fps = 6
+
+[lights]
+react = "bass"
