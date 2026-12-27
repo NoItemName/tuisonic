@@ -69,7 +69,11 @@ impl<B: Backend> Publisher<B> {
                 title: now.title,
                 artist: now.artist,
                 album: now.album,
-                duration: now.duration,
+                // souvlaki panics on a length that does not fit in an i64 of
+                // microseconds, and the length comes from the server.
+                duration: now
+                    .duration
+                    .filter(|d| i64::try_from(d.as_micros()).is_ok()),
                 cover_url: None,
             });
         }

@@ -208,3 +208,13 @@ fn a_second_instance_takes_its_own_name() {
     assert_eq!(bus_name(false, 7), "airsonic_cli");
     assert_eq!(bus_name(true, 7), "airsonic_cli.instance7");
 }
+
+#[test]
+fn an_absurd_duration_from_the_server_is_not_published() {
+    // souvlaki unwraps the conversion to signed microseconds and would panic.
+    let (mut publisher, _) = publisher();
+    let mut state = now();
+    state.duration = Some(Duration::from_secs(u64::MAX / 2));
+    let changed = sent(&mut publisher, &state);
+    assert!(matches!(changed[0], Sent::Metadata { duration: None, .. }));
+}
