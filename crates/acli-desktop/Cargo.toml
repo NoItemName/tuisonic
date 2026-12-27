@@ -13,3 +13,4 @@ workspace = true
 
 [dependencies]
 acli-domain.workspace = true
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }

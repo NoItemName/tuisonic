@@ -14,3 +14,7 @@ workspace = true
 [dependencies]
 acli-app.workspace = true
 acli-domain.workspace = true
+crossterm = "0.29"
+image = "0.25"
+ratatui = "0.30"
+realfft = "3"
