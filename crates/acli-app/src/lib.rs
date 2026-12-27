@@ -9,3 +9,6 @@ pub use queue::*;
 pub use settings::Settings;
 pub use state::*;
 pub use update::update;
+
+#[cfg(test)]
+mod tests;

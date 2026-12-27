@@ -197,7 +197,7 @@ pub enum Action {
 }
 
 /// Data requested from the music source.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// All artists.
     Artists,
