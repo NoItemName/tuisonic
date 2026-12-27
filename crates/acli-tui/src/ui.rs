@@ -286,16 +286,32 @@ fn row(
     f.render_widget(Paragraph::new(format!("{right} ")).style(dim), r);
 }
 
-fn details(state: &State, accent: Color) -> Vec<Line<'static>> {
+/// Cuts `s` to `width` columns, marking the cut.
+fn fit(mut s: String, width: u16) -> String {
+    let width = usize::from(width);
+    if Line::raw(s.as_str()).width() <= width {
+        return s;
+    }
+    while !s.is_empty() && Line::raw(s.as_str()).width() >= width {
+        s.pop();
+    }
+    s.push('…');
+    s
+}
+
+fn details(state: &State, accent: Color, width: u16) -> Vec<Line<'static>> {
     let Some(s) = current_song(state) else {
         return vec![Line::styled("Nada en reproducción", Style::new().fg(DIM))];
     };
     let year = s.year.map(|y| format!(" · {y}")).unwrap_or_default();
     vec![
-        Line::styled(s.title.clone(), Style::new().fg(accent).add_modifier(Modifier::BOLD)),
-        Line::raw(s.artist.clone().unwrap_or_default()),
         Line::styled(
-            format!("{}{year}", s.album.clone().unwrap_or_default()),
+            fit(s.title.clone(), width),
+            Style::new().fg(accent).add_modifier(Modifier::BOLD),
+        ),
+        Line::raw(fit(s.artist.clone().unwrap_or_default(), width)),
+        Line::styled(
+            fit(format!("{}{year}", s.album.clone().unwrap_or_default()), width),
             Style::new().fg(DIM),
         ),
     ]
@@ -323,7 +339,7 @@ fn now_playing(
         view.cover(f, cover, state.smooth_cover);
     }
     let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
-    f.render_widget(Paragraph::new(details(state, accent)).centered(), info);
+    f.render_widget(Paragraph::new(details(state, accent, info.width)).centered(), info);
     view.analyser.draw(f.buffer_mut(), spectrum, state.viz, accent);
 }
 
@@ -352,7 +368,7 @@ fn full_screen(f: &mut Frame, area: Rect, state: &State, view: &mut View<'_>, ac
         Constraint::Min(0),
     ])
     .areas(info);
-    f.render_widget(Paragraph::new(details(state, accent)), info);
+    f.render_widget(Paragraph::new(details(state, accent, info.width)), info);
     view.analyser.draw(f.buffer_mut(), bottom, state.viz, accent);
 }
 
