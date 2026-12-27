@@ -58,7 +58,7 @@ pub(crate) const BINDINGS: &[Binding] = &[
     bind(&[C('/')], "/", Action::Search, "Buscar"),
     bind(&[C('v')], "v", Action::CycleViz, "Cambiar visualizador"),
     bind(&[C('V'), C('F'), C('f')], "V F", Action::FullScreen, "Pantalla completa"),
-    bind(&[C('c')], "c", Action::ToggleCover, "Carátula pixel / suave"),
+    bind(&[C('c')], "c", Action::ToggleCover, "Mostrar / ocultar carátula"),
     bind(&[C('?')], "?", Action::Help, "Ayuda"),
     bind(&[C('q')], "q Ctrl+C", Action::Quit, "Salir"),
 ];

@@ -12,7 +12,7 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Paragraph},
 };
 
-use crate::{art, keys, viz::Analyser};
+use crate::{art, cover::Graphics, keys, viz::Analyser};
 
 const BG: Color = Color::Rgb(17, 17, 27);
 const PANEL: Color = Color::Rgb(49, 50, 68);
@@ -41,7 +41,10 @@ pub(crate) struct Hits {
 /// What the views need besides the state.
 pub(crate) struct View<'a> {
     pub(crate) covers: &'a mut art::Cache,
+    pub(crate) graphics: &'a mut Graphics,
     pub(crate) cover_key: Option<&'a str>,
+    /// Where this frame wants the cover; drawn last, if nothing covers it.
+    pub(crate) cover_area: Option<Rect>,
     pub(crate) analyser: &'a Analyser,
 }
 
@@ -53,9 +56,11 @@ impl View<'_> {
         }
     }
 
-    fn cover(&mut self, f: &mut Frame, area: Rect, smooth: bool) {
-        match self.cover_key.and_then(|k| self.covers.get(k)) {
-            Some(a) => a.draw(f.buffer_mut(), area, smooth),
+    fn cover(&mut self, f: &mut Frame) {
+        let Some(area) = self.cover_area else { return };
+        let Some(key) = self.cover_key else { return };
+        match self.covers.get(key) {
+            Some(a) => self.graphics.draw(f.buffer_mut(), key, a, area),
             None => {
                 let y = area.y + area.height / 2;
                 text(f, Rect { y, height: 1.min(area.height), ..area }, "♪", DIM, true);
@@ -133,10 +138,12 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
     } else {
         list(f, body, state, accent, &mut hits);
     }
-    toasts(f, body, state, accent);
+    let toasted = toasts(f, body, state, accent);
     bottom(f, bar, state, view, accent, &mut hits);
     if state.help {
         help(f, area, accent);
+    } else if view.cover_area.is_some_and(|c| toasted.iter().all(|t| !t.intersects(c))) {
+        view.cover(f);
     }
     hits
 }
@@ -328,7 +335,11 @@ fn now_playing(
     let inner =
         panel(f, area, "Reproduciendo".into(), state.focus == Focus::Now, accent);
     hits.now = inner;
-    let cover_rows = (inner.width / 2).min(inner.height.saturating_sub(7));
+    let cover_rows = if state.hide_cover {
+        0
+    } else {
+        view.graphics.rows(inner.width).min(inner.height.saturating_sub(7))
+    };
     let [cover, info, spectrum] = Layout::vertical([
         Constraint::Length(cover_rows),
         Constraint::Length(4),
@@ -336,7 +347,7 @@ fn now_playing(
     ])
     .areas(inner);
     if current_song(state).is_some() {
-        view.cover(f, cover, state.smooth_cover);
+        view.cover_area = (!cover.is_empty()).then_some(cover);
     }
     let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
     f.render_widget(Paragraph::new(details(state, accent, info.width)).centered(), info);
@@ -345,14 +356,14 @@ fn now_playing(
 
 fn full_screen(f: &mut Frame, area: Rect, state: &State, view: &mut View<'_>, accent: Color) {
     let inner = panel(f, area, "Reproduciendo — Esc cierra".into(), true, accent);
-    let limit = u32::from(inner.height * 7 / 10 * 2).min(u32::from(inner.width) * 6 / 10);
-    let width = art::pixel_side(limit) as u16;
-    let [top, bottom] = if state.viz == Viz::Off {
-        [inner, Rect::default()]
-    } else {
-        let height = (inner.height * 65 / 100).max(width / 2);
-        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(inner)
-    };
+    let height = if state.viz == Viz::Off { inner.height } else { inner.height * 65 / 100 };
+    let mut width = (inner.width * 6 / 10).min(inner.width.saturating_sub(20));
+    while width > 0 && view.graphics.rows(width) > height {
+        width -= 1;
+    }
+    let width = if state.hide_cover { 0 } else { width };
+    let [top, bottom] =
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(inner);
     let [_, cover, _, info] = Layout::horizontal([
         Constraint::Length(2),
         Constraint::Length(width),
@@ -360,8 +371,9 @@ fn full_screen(f: &mut Frame, area: Rect, state: &State, view: &mut View<'_>, ac
         Constraint::Min(0),
     ])
     .areas(top);
-    if current_song(state).is_some() {
-        view.cover(f, cover, state.smooth_cover);
+    if current_song(state).is_some() && !cover.is_empty() {
+        let height = view.graphics.rows(cover.width).min(cover.height);
+        view.cover_area = Some(Rect { height, ..cover });
     }
     let [_, info] = Layout::vertical([
         Constraint::Length(info.height.saturating_sub(3) / 2),
@@ -458,15 +470,19 @@ fn bottom(
     text(f, hint, " ? ayuda", DIM, false);
 }
 
-fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color) {
+/// Draws the messages and returns where they are.
+fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color) -> Vec<Rect> {
+    let mut used = Vec::new();
     for (i, t) in state.toasts.iter().enumerate() {
         let width = (t.text.chars().count() as u16 + 4).min(body.width.saturating_sub(2));
         let y = body.bottom().saturating_sub(2 + i as u16);
         let area = Rect { x: body.right().saturating_sub(width + 1), y, width, height: 1 };
+        used.push(area);
         f.render_widget(Clear, area);
         let style = Style::new().bg(PANEL).fg(accent);
         f.render_widget(Paragraph::new(format!("  {}  ", t.text)).style(style), area);
     }
+    used
 }
 
 fn help(f: &mut Frame, area: Rect, accent: Color) {

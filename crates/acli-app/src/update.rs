@@ -513,7 +513,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             };
         }
         Action::FullScreen => state.full = !state.full,
-        Action::ToggleCover => state.smooth_cover = !state.smooth_cover,
+        Action::ToggleCover => state.hide_cover = !state.hide_cover,
         Action::Help => state.help = !state.help,
         Action::Quit => {
             state.quit = true;

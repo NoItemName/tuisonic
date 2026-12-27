@@ -1,6 +1,7 @@
 //! Terminal UI: views, widgets, themes and key bindings.
 
 mod art;
+mod cover;
 mod keys;
 mod ui;
 mod viz;
@@ -26,7 +27,11 @@ use crossterm::{
     },
     execute,
 };
-use ratatui::{DefaultTerminal, layout::Position};
+use ratatui::{
+    DefaultTerminal,
+    layout::{Position, Size},
+};
+use ratatui_image::protocol::Protocol;
 use tokio::runtime::Handle;
 
 const FRAME: Duration = Duration::from_millis(33);
@@ -37,6 +42,7 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 enum Reply {
     Loaded(u64, Result<Items, String>),
     Cover(String, Box<art::Art>),
+    Encoded(String, Size, Option<Protocol>),
 }
 
 /// Control of the running interface from outside, such as the desktop's.
@@ -63,10 +69,13 @@ pub fn run(
         let _ = execute!(io::stdout(), DisableMouseCapture);
         previous(info);
     }));
+    // Before anything reads the terminal: the answer comes on standard input.
+    let graphics = cover::Graphics::query();
     let result = execute!(io::stdout(), EnableMouseCapture)
         .and_then(|()| {
             let mut shell = Shell::new(source, player, runtime);
             shell.remote = remote;
+            shell.graphics = graphics;
             shell.main_loop(&mut terminal, &events)
         });
     let _ = execute!(io::stdout(), DisableMouseCapture);
@@ -85,6 +94,7 @@ struct Shell {
     pending: usize,
     covers: art::Cache,
     cover_key: Option<String>,
+    graphics: cover::Graphics,
     analyser: viz::Analyser,
     hits: ui::Hits,
     last_click: Option<(Position, Instant)>,
@@ -106,6 +116,7 @@ impl Shell {
             pending: 0,
             covers: art::Cache::default(),
             cover_key: None,
+            graphics: cover::Graphics::default(),
             analyser: viz::Analyser::new(),
             hits: ui::Hits::default(),
             last_click: None,
@@ -172,7 +183,7 @@ impl Shell {
         let replies = self.replies.0.clone();
         self.pending += 1;
         self.runtime.spawn(async move {
-            let bytes = source.cover(&cover, 512).await.ok();
+            let bytes = source.cover(&cover, art::SIDE).await.ok();
             let decoded = tokio::task::spawn_blocking(move || {
                 let art = bytes.and_then(|b| art::Art::decode(&b));
                 let art = art.unwrap_or_else(|| art::Art::pattern(&key));
@@ -205,6 +216,7 @@ impl Shell {
                 match reply {
                     Reply::Loaded(g, result) => self.dispatch(Msg::Loaded(g, result)),
                     Reply::Cover(key, art) => self.covers.put(key, Some(*art)),
+                    Reply::Encoded(key, size, protocol) => self.graphics.done(&key, size, protocol),
                 }
                 dirty = true;
             }
@@ -242,14 +254,15 @@ impl Shell {
                 dirty = true;
             }
             if dirty && (elapsed >= FRAME || !animating) {
-                let mut view = ui::View {
-                    covers: &mut self.covers,
-                    cover_key: self.cover_key.as_deref(),
-                    analyser: &self.analyser,
-                };
-                let mut hits = ui::Hits::default();
-                terminal.draw(|f| hits = ui::draw(f, &mut self.state, &mut view))?;
-                self.hits = hits;
+                self.draw(terminal)?;
+                if let Some(job) = self.graphics.job() {
+                    let replies = self.replies.0.clone();
+                    self.pending += 1;
+                    self.runtime.spawn_blocking(move || {
+                        let (key, size, protocol) = job.run();
+                        let _ = replies.send(Reply::Encoded(key, size, protocol));
+                    });
+                }
                 last_frame = Instant::now();
                 dirty = false;
             }
@@ -271,7 +284,33 @@ impl Shell {
                 }
             }
         }
+        self.graphics.clear();
         Ok(())
+    }
+
+    fn draw(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+        let before = self.graphics.shown.take();
+        let mut hits = self.frame(terminal)?;
+        // Sixel and iTerm2 leave remains behind unless everything is repainted.
+        if self.graphics.needs_clear() && before.is_some() && before != self.graphics.shown {
+            terminal.clear()?;
+            hits = self.frame(terminal)?;
+        }
+        self.hits = hits;
+        Ok(())
+    }
+
+    fn frame(&mut self, terminal: &mut DefaultTerminal) -> io::Result<ui::Hits> {
+        let mut view = ui::View {
+            covers: &mut self.covers,
+            graphics: &mut self.graphics,
+            cover_key: self.cover_key.as_deref(),
+            cover_area: None,
+            analyser: &self.analyser,
+        };
+        let mut hits = ui::Hits::default();
+        terminal.draw(|f| hits = ui::draw(f, &mut self.state, &mut view))?;
+        Ok(hits)
     }
 
     /// Handles a terminal event; returns whether a redraw is needed.

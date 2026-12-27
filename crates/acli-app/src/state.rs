@@ -127,7 +127,7 @@ pub enum Action {
     CycleViz,
     /// Toggle the full screen view.
     FullScreen,
-    /// Toggle pixel art covers.
+    /// Show or hide the cover.
     ToggleCover,
     /// Toggle help.
     Help,
@@ -346,8 +346,8 @@ pub struct State {
     pub full: bool,
     /// Visualiser mode.
     pub viz: Viz,
-    /// Smooth covers instead of pixel art.
-    pub smooth_cover: bool,
+    /// The cover is switched off.
+    pub hide_cover: bool,
     /// Pending messages.
     pub toasts: Vec<Toast>,
     /// The user asked to leave.

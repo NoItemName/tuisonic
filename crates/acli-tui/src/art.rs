@@ -1,20 +1,23 @@
-//! Cover art: decoding, pixel art conversion, cache and drawing.
+//! Cover art: decoding, accent colour, cache and the half block fallback.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
 
 use image::{Rgb, RgbImage, imageops, imageops::FilterType};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 
 /// Entries kept in memory.
-const CAPACITY: usize = 50;
+const CAPACITY: usize = 16;
 const COLOURS: usize = 16;
+/// Pixels per side asked from the server and kept in memory.
+pub(crate) const SIDE: u32 = 600;
 
-/// A decoded cover in the sizes the views need.
+/// A decoded cover.
 pub(crate) struct Art {
-    full: RgbImage,
-    pix48: RgbImage,
-    pix32: RgbImage,
-    pix16: RgbImage,
+    /// The picture, shared with the encoding thread.
+    pub(crate) full: Arc<RgbImage>,
     smooth: Option<RgbImage>,
     /// Vivid colour of the cover.
     pub(crate) accent: Rgb<u8>,
@@ -22,16 +25,19 @@ pub(crate) struct Art {
 
 impl Art {
     fn new(full: RgbImage) -> Self {
-        let (pix32, palette) = pixelate(&full, 32);
-        let (pix16, _) = pixelate(&full, 16);
-        let (pix48, _) = pixelate(&full, 48);
-        Self { accent: accent(&palette), full, pix48, pix32, pix16, smooth: None }
+        let small = imageops::resize(&full, 32, 32, FilterType::Triangle);
+        Self { accent: accent(&palette(&small)), full: Arc::new(full), smooth: None }
     }
 
     /// Decodes JPEG or PNG bytes. CPU heavy: call off the UI thread.
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let img = image::load_from_memory(bytes).ok()?;
-        Some(Self::new(img.thumbnail(256, 256).to_rgb8()))
+        let img = if img.width() > SIDE || img.height() > SIDE {
+            img.thumbnail(SIDE, SIDE)
+        } else {
+            img
+        };
+        Some(Self::new(img.to_rgb8()))
     }
 
     /// A symmetric pattern derived from `seed`, for albums without cover.
@@ -53,44 +59,26 @@ impl Art {
                 row[x] = row[7 - x];
             }
         }
-        let full = RgbImage::from_fn(64, 64, |x, y| {
-            colours[cells[(y / 8) as usize][(x / 8) as usize]]
+        let full = RgbImage::from_fn(512, 512, |x, y| {
+            colours[cells[(y / 64) as usize][(x / 64) as usize]]
         });
         Self::new(full)
     }
 
     /// Draws the cover as large as fits in `area`, two square pixels per cell.
-    pub(crate) fn draw(&mut self, buf: &mut Buffer, area: Rect, smooth: bool) {
+    pub(crate) fn draw(&mut self, buf: &mut Buffer, area: Rect) {
         let side = u32::from(area.width).min(u32::from(area.height) * 2) & !1;
         if side < 4 {
             return;
         }
-        if smooth {
-            if self.smooth.as_ref().is_none_or(|i| i.width() != side) {
-                self.smooth =
-                    Some(imageops::resize(&self.full, side, side, FilterType::Triangle));
-            }
-            if let Some(img) = &self.smooth {
-                blit(buf, area, img, side);
-            }
-        } else {
-            let pixels = pixel_side(side);
-            let img = if pixels >= 48 && pixels.is_multiple_of(48) {
-                &self.pix48
-            } else if pixels >= 32 {
-                &self.pix32
-            } else {
-                &self.pix16
-            };
-            blit(buf, area, img, pixels);
+        if self.smooth.as_ref().is_none_or(|i| i.width() != side) {
+            self.smooth =
+                Some(imageops::resize(&*self.full, side, side, FilterType::Triangle));
+        }
+        if let Some(img) = &self.smooth {
+            blit(buf, area, img, side);
         }
     }
-}
-
-/// Largest pixel art side within `limit`: an integer multiple of a source size.
-pub(crate) fn pixel_side(limit: u32) -> u32 {
-    let whole = (limit / 32 * 32).max(limit / 48 * 48);
-    if whole > 0 { whole } else { limit.min(16) & !1 }
 }
 
 /// Draws `img` scaled by nearest neighbour to `side` pixels, centred.
@@ -109,10 +97,8 @@ fn blit(buf: &mut Buffer, area: Rect, img: &RgbImage, side: u32) {
     }
 }
 
-/// Downscales, reduces the palette by median cut and applies ordered dithering.
-fn pixelate(full: &RgbImage, side: u32) -> (RgbImage, Vec<(Rgb<u8>, usize)>) {
-    const BAYER: [[i16; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-    let mut img = imageops::resize(full, side, side, FilterType::Triangle);
+/// Reduces the picture to a few colours by median cut, with their weights.
+fn palette(img: &RgbImage) -> Vec<(Rgb<u8>, usize)> {
     let mut boxes: Vec<Vec<[u8; 3]>> = vec![img.pixels().map(|p| p.0).collect()];
     while boxes.len() < COLOURS {
         // Split the box with the widest channel.
@@ -135,7 +121,7 @@ fn pixelate(full: &RgbImage, side: u32) -> (RgbImage, Vec<(Rgb<u8>, usize)>) {
         let upper = boxes[i].split_off(half);
         boxes.push(upper);
     }
-    let palette: Vec<(Rgb<u8>, usize)> = boxes
+    boxes
         .iter()
         .filter(|b| !b.is_empty())
         .map(|b| {
@@ -143,18 +129,7 @@ fn pixelate(full: &RgbImage, side: u32) -> (RgbImage, Vec<(Rgb<u8>, usize)>) {
                 |c: usize| (b.iter().map(|p| usize::from(p[c])).sum::<usize>() / b.len()) as u8;
             (Rgb([mean(0), mean(1), mean(2)]), b.len())
         })
-        .collect();
-    for (x, y, p) in img.enumerate_pixels_mut() {
-        let nudge = BAYER[(y % 4) as usize][(x % 4) as usize] - 8;
-        let want = p.0.map(|v| (i16::from(v) + nudge).clamp(0, 255));
-        let nearest = palette.iter().min_by_key(|(c, _)| {
-            (0..3).map(|i| i32::from(want[i] - i16::from(c[i])).pow(2)).sum::<i32>()
-        });
-        if let Some((colour, _)) = nearest {
-            *p = *colour;
-        }
-    }
-    (img, palette)
+        .collect()
 }
 
 /// The most colourful frequent palette entry, brightened to stay readable.
