@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use acli_app::{Action, Focus, Items, Load, Repeat, Row, Section, State, Viz};
-use acli_domain::{PlayState, Song};
+use acli_domain::{PlayState, Song, Waveform};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -18,6 +18,7 @@ use crate::{
     keys,
     stage::{KINDS, Scenery},
     viz::Analyser,
+    wave,
 };
 
 const BG: Color = Color::Rgb(17, 17, 27);
@@ -59,6 +60,8 @@ pub(crate) struct View<'a> {
     pub(crate) cover_area: Option<Rect>,
     pub(crate) analyser: &'a Analyser,
     pub(crate) scenery: &'a mut Scenery,
+    /// Waveform of the track being heard.
+    pub(crate) waveform: Option<&'a Waveform>,
 }
 
 impl View<'_> {
@@ -137,7 +140,7 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
     let [search, body, bar] = Layout::vertical([
         Constraint::Length(search_rows),
         Constraint::Min(0),
-        Constraint::Length(3),
+        Constraint::Length(2 + wave_rows(area)),
     ])
     .areas(area);
     state.now_visible = area.width >= 110;
@@ -236,10 +239,10 @@ fn ambient(
     let [title, stage, progress] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(1),
+        Constraint::Length(wave_rows(area)),
     ])
     .areas(area);
-    let name = current_song(state).map_or_else(
+    let name =current_song(state).map_or_else(
         || "Nada en reproducción".to_string(),
         |s| match &s.artist {
             Some(a) => format!("{} — {a}", s.title),
@@ -249,7 +252,11 @@ fn ambient(
     text(f, title, fit(name, title.width), accent, true);
     view.scenery.render(f.buffer_mut(), stage, stage);
     hits.stage = true;
-    progress_row(f, progress, state, accent, hits);
+    progress_row(f, progress, state, view.waveform, accent, hits);
+}
+
+fn wave_rows(screen: Rect) -> u16 {
+    if screen.height >= 32 { 2 } else { 1 }
 }
 
 fn gallery(
@@ -594,7 +601,12 @@ fn bottom(
     accent: Color,
     hits: &mut Hits,
 ) {
-    let [title, progress, options] = Layout::vertical([Constraint::Length(1); 3]).areas(area);
+    let [title, progress, options] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .areas(area);
     let icon = match state.status.state {
         PlayState::Playing => "▶",
         PlayState::Paused => "⏸",
@@ -613,7 +625,7 @@ fn bottom(
         None => spans.push(Span::styled("Detenido", Style::new().fg(DIM))),
     }
     f.render_widget(Paragraph::new(Line::from(spans)), title);
-    progress_row(f, progress, state, accent, hits);
+    progress_row(f, progress, state, view.waveform, accent, hits);
 
     if state.typing {
         text(f, options, " Enter o ↓ va a los resultados · Esc borra y vuelve", accent, false);
@@ -623,7 +635,14 @@ fn bottom(
 }
 
 /// Elapsed time, the seek bar and the duration.
-fn progress_row(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut Hits) {
+fn progress_row(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    wave: Option<&Waveform>,
+    accent: Color,
+    hits: &mut Hits,
+) {
     let [elapsed, track, total] = Layout::horizontal([
         Constraint::Length(8),
         Constraint::Min(0),
@@ -636,14 +655,11 @@ fn progress_row(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &
     } else {
         (state.status.position.as_secs_f64() / duration.as_secs_f64()).min(1.0)
     };
-    let done = (ratio * f64::from(track.width)) as u16;
-    text(f, elapsed, format!(" {:>5} ", clock(state.status.position)), DIM, false);
-    text(f, total, format!(" {}", clock(duration)), DIM, false);
-    let bar = Line::from(vec![
-        Span::styled("━".repeat(done.into()), Style::new().fg(accent)),
-        Span::styled("─".repeat((track.width - done).into()), Style::new().fg(PANEL)),
-    ]);
-    f.render_widget(Paragraph::new(bar), track);
+    let last = |r: Rect| Rect { y: r.bottom().saturating_sub(1), height: 1.min(r.height), ..r };
+    text(f, last(elapsed), format!(" {:>5} ", clock(state.status.position)), DIM, false);
+    text(f, last(total), format!(" {}", clock(duration)), DIM, false);
+    let rest = if wave.is_some() { DIM } else { PANEL };
+    wave::draw(f.buffer_mut(), track, wave, ratio, accent, rest);
     hits.progress = track;
 }
 

@@ -6,6 +6,7 @@ mod keys;
 mod stage;
 mod ui;
 mod viz;
+mod wave;
 
 use std::{
     io,
@@ -31,7 +32,7 @@ use crossterm::{
 };
 use ratatui::{
     DefaultTerminal,
-    layout::{Position, Size},
+    layout::{Position, Rect, Size},
 };
 use ratatui_image::protocol::Protocol;
 use tokio::runtime::Handle;
@@ -113,6 +114,8 @@ struct Shell {
     focused: bool,
     /// Queue entry the stage last reacted to.
     on_stage: Option<u64>,
+    /// Column of the seek bar while it is being dragged.
+    dragging: Option<u16>,
 }
 
 impl Shell {
@@ -131,6 +134,7 @@ impl Shell {
             offline: false,
             focused: true,
             on_stage: None,
+            dragging: None,
             source,
             player,
             runtime,
@@ -247,7 +251,7 @@ impl Shell {
         let mut dirty = true;
         let mut last_frame = Instant::now();
         let mut last_tick = Instant::now();
-        let mut shown = (PlayState::Stopped, None, 0, 0);
+        let mut shown = (PlayState::Stopped, None, 0, 0, None);
         while !self.state.quit {
             while let Ok(e) = events.try_recv() {
                 self.dispatch(Msg::Player(e));
@@ -280,6 +284,7 @@ impl Shell {
                 status.token,
                 status.position.as_secs(),
                 (status.volume * 100.0) as u32,
+                self.player.waveform().map(|w| (w.token, w.known)),
             );
             dirty |= now != shown;
             shown = now;
@@ -371,6 +376,8 @@ impl Shell {
     }
 
     fn frame(&mut self, terminal: &mut DefaultTerminal) -> io::Result<ui::Hits> {
+        let token = self.state.status.token;
+        let waveform = self.player.waveform().filter(|w| Some(w.token) == token);
         let mut view = ui::View {
             covers: &mut self.covers,
             graphics: &mut self.graphics,
@@ -378,6 +385,7 @@ impl Shell {
             cover_area: None,
             analyser: &self.analyser,
             scenery: &mut self.scenery,
+            waveform: waveform.as_deref(),
         };
         let mut hits = ui::Hits::default();
         terminal.draw(|f| hits = ui::draw(f, &mut self.state, &mut view))?;
@@ -439,8 +447,8 @@ impl Shell {
                 if hits.search.contains(at) {
                     Some(Action::Search)
                 } else if hits.progress.contains(at) {
-                    let x = f32::from(at.x - hits.progress.x);
-                    Some(Action::SeekRatio(x / f32::from(hits.progress.width.max(1))))
+                    self.dragging = Some(at.x);
+                    Some(seek_at(hits.progress, at.x))
                 } else if hits.list.contains(at) {
                     let row = hits.scroll + usize::from(at.y - hits.list.y);
                     if double {
@@ -457,6 +465,18 @@ impl Shell {
                     None
                 }
             }
+            // Seek only when the pointer reaches another column.
+            MouseEventKind::Drag(MouseButton::Left) => match self.dragging {
+                Some(column) if column != at.x => {
+                    self.dragging = Some(at.x);
+                    Some(seek_at(hits.progress, at.x))
+                }
+                _ => None,
+            },
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.dragging = None;
+                None
+            }
             _ => None,
         };
         if let Some(a) = action {
@@ -464,6 +484,12 @@ impl Shell {
         }
         action.is_some()
     }
+}
+
+/// Seek to the column `x` of the bar.
+fn seek_at(bar: Rect, x: u16) -> Action {
+    let column = f32::from(x.saturating_sub(bar.x).min(bar.width));
+    Action::SeekRatio(column / f32::from(bar.width.max(1)))
 }
 
 /// The mouse while the gallery is open.

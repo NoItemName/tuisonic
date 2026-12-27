@@ -144,6 +144,7 @@ struct Deck {
     next: Option<Track>,
     position: Duration,
     since: Option<Instant>,
+    loaded: Option<Instant>,
     volume: f32,
 }
 
@@ -156,6 +157,7 @@ impl Deck {
         self.track = Some(track);
         self.position = Duration::ZERO;
         self.since = Some(Instant::now());
+        self.loaded = Some(Instant::now());
         self.state = PlayState::Playing;
     }
 
@@ -235,6 +237,20 @@ impl Player for FakePlayer {
             volume: d.volume,
             sample_rate: 44_100,
         }
+    }
+    fn waveform(&self) -> Option<Arc<Waveform>> {
+        let d = self.deck();
+        let token = d.track.as_ref()?.token;
+        // Analysed at 100 buckets a second, as if it were being downloaded.
+        let known = d.loaded.map_or(0, |t| t.elapsed().as_millis() as usize / 10).min(400);
+        let peaks = (0..400)
+            .map(|i| {
+                let x = i as f32;
+                let swell = 0.55 + 0.45 * (x / 23.0).sin();
+                if i < known { (swell * (0.6 + 0.4 * (x / 3.7).sin())).abs() } else { 0.0 }
+            })
+            .collect();
+        Some(Arc::new(Waveform { token, peaks, known }))
     }
     fn samples(&self, out: &mut [f32]) {
         out.fill(0.0);
