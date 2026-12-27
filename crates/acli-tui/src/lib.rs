@@ -1,1 +1,333 @@
 //! Terminal UI: views, widgets, themes and key bindings.
+
+mod art;
+mod keys;
+mod ui;
+mod viz;
+
+use std::{
+    io,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use acli_app::{ALBUM_PAGE, Action, Effect, Focus, Items, Msg, Request, State, update};
+use acli_domain::{
+    AlbumOrder, CoverId, MusicSource, PlayState, Player, PlayerEvent, SearchResults, Song,
+    SourceError, Track,
+};
+use crossterm::{
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton,
+        MouseEvent, MouseEventKind,
+    },
+    execute,
+};
+use ratatui::{DefaultTerminal, layout::Position};
+use tokio::runtime::Handle;
+
+const FRAME: Duration = Duration::from_millis(33);
+const IDLE: Duration = Duration::from_millis(200);
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// Results coming back from background tasks.
+enum Reply {
+    Loaded(u64, Result<Items, String>),
+    Cover(String, Box<art::Art>),
+}
+
+/// Runs the interface until the user quits. The terminal is restored on exit,
+/// on error and on panic.
+pub fn run(
+    source: Arc<dyn MusicSource>,
+    player: Arc<dyn Player>,
+    events: Receiver<PlayerEvent>,
+    runtime: Handle,
+) -> io::Result<()> {
+    let mut terminal = ratatui::try_init()?;
+    // ratatui restores the screen on panic; mouse capture is ours to undo.
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+        previous(info);
+    }));
+    let result = execute!(io::stdout(), EnableMouseCapture)
+        .and_then(|()| Shell::new(source, player, runtime).main_loop(&mut terminal, &events));
+    let _ = execute!(io::stdout(), DisableMouseCapture);
+    ratatui::try_restore()?;
+    result
+}
+
+/// Executes effects and owns everything with I/O.
+struct Shell {
+    source: Arc<dyn MusicSource>,
+    player: Arc<dyn Player>,
+    runtime: Handle,
+    state: State,
+    replies: (Sender<Reply>, Receiver<Reply>),
+    covers: art::Cache,
+    cover_key: Option<String>,
+    analyser: viz::Analyser,
+    hits: ui::Hits,
+    last_click: Option<(Position, Instant)>,
+}
+
+impl Shell {
+    fn new(source: Arc<dyn MusicSource>, player: Arc<dyn Player>, runtime: Handle) -> Self {
+        let mut state = State::default();
+        let seed = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64);
+        state.queue.set_seed(seed.unwrap_or(1));
+        state.status = player.status();
+        Self {
+            source,
+            player,
+            runtime,
+            state,
+            replies: mpsc::channel(),
+            covers: art::Cache::default(),
+            cover_key: None,
+            analyser: viz::Analyser::new(),
+            hits: ui::Hits::default(),
+            last_click: None,
+        }
+    }
+
+    fn dispatch(&mut self, msg: Msg) {
+        for effect in update(&mut self.state, msg) {
+            self.execute(effect);
+        }
+    }
+
+    fn track(&self, token: u64, song: &Song) -> Track {
+        Track { token, url: self.source.stream_url(song), suffix: song.suffix.clone() }
+    }
+
+    fn execute(&mut self, effect: Effect) {
+        match effect {
+            Effect::Fetch(generation, request) => {
+                let source = Arc::clone(&self.source);
+                let replies = self.replies.0.clone();
+                self.runtime.spawn(async move {
+                    let result = fetch(source.as_ref(), request).await;
+                    let result = result.map_err(|e| e.to_string());
+                    let _ = replies.send(Reply::Loaded(generation, result));
+                });
+            }
+            Effect::Play(token, song) => self.player.play(self.track(token, &song)),
+            Effect::PrepareNext(next) => {
+                let track = next.map(|(token, song)| self.track(token, &song));
+                self.player.prepare_next(track);
+            }
+            Effect::Pause => self.player.pause(),
+            Effect::Resume => self.player.resume(),
+            Effect::Stop => self.player.stop(),
+            Effect::Seek(to) => self.player.seek(to),
+            Effect::Volume(v) => self.player.set_volume(v),
+        }
+    }
+
+    /// Starts loading the cover of the current song if it is not cached.
+    fn want_cover(&mut self) -> bool {
+        let song = self.state.queue.current_entry().map(|e| &e.song);
+        let cover: Option<CoverId> = song.and_then(|s| s.cover.clone());
+        let key = song.map(|s| match (&s.cover, &s.album_id) {
+            (Some(c), _) => format!("c:{c}"),
+            (None, Some(a)) => format!("a:{a}"),
+            (None, None) => format!("s:{}", s.id),
+        });
+        let changed = key != self.cover_key;
+        self.cover_key = key.clone();
+        let Some(key) = key else { return changed };
+        if self.covers.contains(&key) {
+            return changed;
+        }
+        let Some(cover) = cover else {
+            self.covers.put(key.clone(), Some(art::Art::pattern(&key)));
+            return true;
+        };
+        self.covers.put(key.clone(), None);
+        let source = Arc::clone(&self.source);
+        let replies = self.replies.0.clone();
+        self.runtime.spawn(async move {
+            let bytes = source.cover(&cover, 512).await.ok();
+            let decoded = tokio::task::spawn_blocking(move || {
+                let art = bytes.and_then(|b| art::Art::decode(&b));
+                let art = art.unwrap_or_else(|| art::Art::pattern(&key));
+                (key, art)
+            });
+            if let Ok((key, art)) = decoded.await {
+                let _ = replies.send(Reply::Cover(key, Box::new(art)));
+            }
+        });
+        changed
+    }
+
+    fn main_loop(
+        mut self,
+        terminal: &mut DefaultTerminal,
+        events: &Receiver<PlayerEvent>,
+    ) -> io::Result<()> {
+        self.dispatch(Msg::Init);
+        let mut dirty = true;
+        let mut last_frame = Instant::now();
+        let mut last_tick = Instant::now();
+        let mut shown = (PlayState::Stopped, None, 0, 0);
+        while !self.state.quit {
+            while let Ok(e) = events.try_recv() {
+                self.dispatch(Msg::Player(e));
+                dirty = true;
+            }
+            while let Ok(reply) = self.replies.1.try_recv() {
+                match reply {
+                    Reply::Loaded(g, result) => self.dispatch(Msg::Loaded(g, result)),
+                    Reply::Cover(key, art) => self.covers.put(key, Some(*art)),
+                }
+                dirty = true;
+            }
+            let status = self.player.status();
+            self.dispatch(Msg::Status(status));
+            let now = (
+                status.state,
+                status.token,
+                status.position.as_secs(),
+                (status.volume * 100.0) as u32,
+            );
+            dirty |= now != shown;
+            shown = now;
+
+            let toasts = self.state.toasts.len();
+            self.dispatch(Msg::Tick(last_tick.elapsed()));
+            last_tick = Instant::now();
+            dirty |= toasts != self.state.toasts.len();
+            dirty |= self.want_cover();
+
+            let playing = status.state == PlayState::Playing;
+            let animating = self.state.viz != acli_app::Viz::Off
+                && (playing || self.analyser.active());
+            let elapsed = last_frame.elapsed();
+            if animating && elapsed >= FRAME {
+                let dt = elapsed.as_secs_f32().min(0.1);
+                self.analyser.update(self.player.as_ref(), status.sample_rate, dt);
+                dirty = true;
+            }
+            if dirty && (elapsed >= FRAME || !animating) {
+                let mut view = ui::View {
+                    covers: &mut self.covers,
+                    cover_key: self.cover_key.as_deref(),
+                    analyser: &self.analyser,
+                };
+                let mut hits = ui::Hits::default();
+                terminal.draw(|f| hits = ui::draw(f, &mut self.state, &mut view))?;
+                self.hits = hits;
+                last_frame = Instant::now();
+                dirty = false;
+            }
+
+            let timeout = if animating {
+                FRAME.saturating_sub(last_frame.elapsed())
+            } else if playing {
+                FRAME
+            } else {
+                IDLE
+            };
+            if event::poll(timeout)? {
+                // Drain the backlog so held keys never lag behind.
+                loop {
+                    dirty |= self.input(event::read()?);
+                    if self.state.quit || !event::poll(Duration::ZERO)? {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Handles a terminal event; returns whether a redraw is needed.
+    fn input(&mut self, event: Event) -> bool {
+        match event {
+            Event::Key(k) if k.kind != KeyEventKind::Release => {
+                let action = keys::action(k, self.state.input.is_some(), self.state.help);
+                if let Some(a) = action {
+                    self.dispatch(Msg::Action(a));
+                }
+                action.is_some()
+            }
+            Event::Mouse(m) => self.mouse(m),
+            Event::Resize(..) => true,
+            _ => false,
+        }
+    }
+
+    fn mouse(&mut self, m: MouseEvent) -> bool {
+        if self.state.help || self.state.input.is_some() {
+            return false;
+        }
+        let at = Position::new(m.column, m.row);
+        let hits = &self.hits;
+        let action = match m.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let up = m.kind == MouseEventKind::ScrollUp;
+                if hits.volume.contains(at) {
+                    Some(if up { Action::VolumeUp } else { Action::VolumeDown })
+                } else if hits.list.contains(at) {
+                    Some(Action::Scroll(Focus::List, if up { -3 } else { 3 }))
+                } else if hits.sidebar.contains(at) {
+                    Some(Action::Scroll(Focus::Sidebar, if up { -1 } else { 1 }))
+                } else {
+                    None
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                let double = self
+                    .last_click
+                    .is_some_and(|(p, t)| p == at && t.elapsed() < DOUBLE_CLICK);
+                self.last_click = (!double).then(|| (at, Instant::now()));
+                if hits.progress.contains(at) {
+                    let x = f32::from(at.x - hits.progress.x);
+                    Some(Action::SeekRatio(x / f32::from(hits.progress.width.max(1))))
+                } else if hits.list.contains(at) {
+                    let row = hits.scroll + usize::from(at.y - hits.list.y);
+                    if double {
+                        Some(Action::Enter)
+                    } else {
+                        Some(Action::Select(Focus::List, row))
+                    }
+                } else if hits.sidebar.contains(at) {
+                    let row = usize::from(at.y - hits.sidebar.y);
+                    Some(Action::Select(Focus::Sidebar, row))
+                } else if hits.now.contains(at) {
+                    Some(if double { Action::Enter } else { Action::Focus(Focus::Now) })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(a) = action {
+            self.dispatch(Msg::Action(a));
+        }
+        action.is_some()
+    }
+}
+
+async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, SourceError> {
+    Ok(match request {
+        Request::Artists => Items::Artists(source.artists().await?),
+        Request::ArtistAlbums(id) => Items::Albums(source.artist_albums(&id).await?),
+        Request::Albums { offset } => {
+            Items::Albums(source.albums(AlbumOrder::ByName, offset, ALBUM_PAGE).await?)
+        }
+        Request::AlbumSongs(id) => Items::Songs(source.album_songs(&id).await?),
+        Request::PlaylistSongs(id) => Items::Songs(source.playlist_songs(&id).await?),
+        Request::Random => Items::Songs(source.random_songs(100).await?),
+        Request::Playlists => Items::Playlists(source.playlists().await?),
+        Request::Search(q) => {
+            let found: SearchResults = source.search(&q).await?;
+            Items::Search(found)
+        }
+    })
+}

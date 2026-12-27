@@ -1,0 +1,482 @@
+//! Layout and views. Also records where things are for the mouse.
+
+use std::time::Duration;
+
+use acli_app::{Focus, Items, Load, Repeat, Row, Section, State, Viz};
+use acli_domain::{PlayState, Song};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Clear, Paragraph},
+};
+
+use crate::{art, keys, viz::Analyser};
+
+const BG: Color = Color::Rgb(17, 17, 27);
+const PANEL: Color = Color::Rgb(49, 50, 68);
+const FG: Color = Color::Rgb(205, 214, 244);
+const DIM: Color = Color::Rgb(127, 132, 156);
+const ERROR: Color = Color::Rgb(243, 139, 168);
+const ACCENT: Color = Color::Rgb(137, 180, 250);
+
+/// Clickable areas of the last frame.
+#[derive(Default)]
+pub(crate) struct Hits {
+    /// Section rows.
+    pub(crate) sidebar: Rect,
+    /// List rows.
+    pub(crate) list: Rect,
+    /// Index of the first visible list row.
+    pub(crate) scroll: usize,
+    /// Now playing panel.
+    pub(crate) now: Rect,
+    /// Progress bar.
+    pub(crate) progress: Rect,
+    /// Volume label.
+    pub(crate) volume: Rect,
+}
+
+/// What the views need besides the state.
+pub(crate) struct View<'a> {
+    pub(crate) covers: &'a mut art::Cache,
+    pub(crate) cover_key: Option<&'a str>,
+    pub(crate) analyser: &'a Analyser,
+}
+
+impl View<'_> {
+    fn accent(&mut self) -> Color {
+        match self.cover_key.and_then(|k| self.covers.get(k)) {
+            Some(a) => Color::Rgb(a.accent[0], a.accent[1], a.accent[2]),
+            None => ACCENT,
+        }
+    }
+
+    fn cover(&mut self, f: &mut Frame, area: Rect, smooth: bool) {
+        match self.cover_key.and_then(|k| self.covers.get(k)) {
+            Some(a) => a.draw(f.buffer_mut(), area, smooth),
+            None => {
+                let y = area.y + area.height / 2;
+                text(f, Rect { y, height: 1.min(area.height), ..area }, "♪", DIM, true);
+            }
+        }
+    }
+}
+
+fn text(f: &mut Frame, area: Rect, s: impl Into<String>, colour: Color, centred: bool) {
+    let p = Paragraph::new(s.into()).style(Style::new().fg(colour));
+    f.render_widget(if centred { p.centered() } else { p }, area);
+}
+
+fn panel(f: &mut Frame, area: Rect, title: String, focused: bool, accent: Color) -> Rect {
+    let border = if focused { accent } else { PANEL };
+    let mut style = Style::new().fg(if focused { accent } else { DIM });
+    if focused {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    let marker = if focused { "●" } else { "" };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(border))
+        .title(Span::styled(format!(" {marker}{}{title} ", if focused { " " } else { "" }), style));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    inner
+}
+
+fn clock(d: Duration) -> String {
+    let s = d.as_secs();
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+fn current_song(state: &State) -> Option<&Song> {
+    state.queue.current_entry().map(|e| &e.song)
+}
+
+/// Draws one frame.
+pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hits {
+    let area = f.area();
+    let mut hits = Hits::default();
+    f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), area);
+    if area.width < 60 || area.height < 15 {
+        let y = area.height / 2;
+        let line = Rect { y, height: 1.min(area.height), ..area };
+        text(f, line, "Terminal muy chica (mínimo 60×15)", FG, true);
+        return hits;
+    }
+    let accent = view.accent();
+    let [body, bar] = Layout::vertical([Constraint::Min(0), Constraint::Length(3)]).areas(area);
+    state.now_visible = area.width >= 110;
+    if !state.now_visible && state.focus == Focus::Now {
+        state.focus = Focus::List;
+    }
+    state.page_rows = usize::from(body.height.saturating_sub(2));
+
+    if state.full {
+        full_screen(f, body, state, view, accent);
+    } else if area.width >= 80 {
+        let now = if state.now_visible { 38 } else { 0 };
+        let [side, list_area, now_area] = Layout::horizontal([
+            Constraint::Length(18),
+            Constraint::Min(0),
+            Constraint::Length(now),
+        ])
+        .areas(body);
+        sidebar(f, side, state, accent, &mut hits);
+        list(f, list_area, state, accent, &mut hits);
+        if state.now_visible {
+            now_playing(f, now_area, state, view, accent, &mut hits);
+        }
+    } else if state.focus == Focus::Sidebar {
+        sidebar(f, body, state, accent, &mut hits);
+    } else {
+        list(f, body, state, accent, &mut hits);
+    }
+    toasts(f, body, state, accent);
+    bottom(f, bar, state, view, accent, &mut hits);
+    if state.help {
+        help(f, area, accent);
+    }
+    hits
+}
+
+fn selected(focused: bool, accent: Color) -> Style {
+    if focused {
+        Style::new().bg(accent).fg(BG).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().bg(PANEL).fg(FG)
+    }
+}
+
+fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut Hits) {
+    let focused = state.focus == Focus::Sidebar;
+    let inner = panel(f, area, "Biblioteca".into(), focused, accent);
+    hits.sidebar = inner;
+    for (i, s) in Section::ALL.iter().enumerate().take(usize::from(inner.height)) {
+        let row = Rect { y: inner.y + i as u16, height: 1, ..inner };
+        let on = *s == state.section;
+        let mut label = format!("{} {} {}", if on { "▸" } else { " " }, i + 1, s.title());
+        if *s == Section::Queue && !state.queue.entries.is_empty() {
+            label = format!("{label} ({})", state.queue.entries.len());
+        }
+        let style = if on { selected(focused, accent) } else { Style::new().fg(FG) };
+        f.render_widget(Paragraph::new(label).style(style), row);
+    }
+}
+
+/// Keeps the cursor inside the visible window.
+fn follow(scroll: usize, cursor: usize, rows: usize, len: usize) -> usize {
+    // Row 1 may sit under a header, which should stay visible.
+    let top = if cursor <= 1 { 0 } else { cursor };
+    let scroll = scroll.min(top).max((cursor + 1).saturating_sub(rows));
+    scroll.min(len.saturating_sub(rows))
+}
+
+fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut Hits) {
+    let focused = state.focus == Focus::List;
+    let title = if state.section == Section::Queue {
+        "Cola".to_string()
+    } else {
+        let stack = &state.stacks[state.section.index()];
+        stack.iter().map(|p| p.title.as_str()).collect::<Vec<_>>().join(" › ")
+    };
+    let inner = panel(f, area, title, focused, accent);
+    hits.list = inner;
+    let rows = usize::from(inner.height);
+    let line = |i: usize| Rect { y: inner.y + i as u16, height: 1, ..inner };
+    let playing = state.queue.current_entry().map(|e| (e.token, e.song.id.clone()));
+
+    if state.section == Section::Queue {
+        let len = state.queue.entries.len();
+        if len == 0 {
+            text(f, inner, "La cola está vacía. «a» agrega temas.", DIM, true);
+            return;
+        }
+        state.queue_scroll = follow(state.queue_scroll, state.queue_cursor, rows, len);
+        hits.scroll = state.queue_scroll;
+        let visible = state.queue.entries.iter().enumerate().skip(state.queue_scroll).take(rows);
+        for (n, (i, e)) in visible.enumerate() {
+            let now = playing.as_ref().is_some_and(|(t, _)| *t == e.token);
+            let style = (i == state.queue_cursor).then(|| selected(focused, accent));
+            row(f, line(n), Row::Song(&e.song), Some(i + 1), now, style, accent);
+        }
+        return;
+    }
+
+    let Some(page) = state.stacks[state.section.index()].last_mut() else { return };
+    let items: &Items = match &page.content {
+        Load::Ready(items) => items,
+        Load::Loading => return text(f, inner, "Cargando…", DIM, true),
+        Load::Failed(e) => {
+            let message = format!("✖ {e}\nEnter para reintentar");
+            return text(f, inner, message, ERROR, true);
+        }
+    };
+    if items.is_empty() {
+        return text(f, inner, "Sin resultados", DIM, true);
+    }
+    page.scroll = follow(page.scroll, page.cursor, rows, items.len());
+    hits.scroll = page.scroll;
+    for n in 0..rows.min(items.len() - page.scroll) {
+        let i = page.scroll + n;
+        let Some(item) = items.row(i) else { break };
+        let now = matches!(item, Row::Song(s) if playing.as_ref().is_some_and(|(_, id)| *id == s.id));
+        let style = (i == page.cursor).then(|| selected(focused, accent));
+        row(f, line(n), item, None, now, style, accent);
+    }
+}
+
+fn row(
+    f: &mut Frame,
+    area: Rect,
+    item: Row<'_>,
+    number: Option<usize>,
+    playing: bool,
+    style: Option<Style>,
+    accent: Color,
+) {
+    let dim = if style.is_some() { Style::new() } else { Style::new().fg(DIM) };
+    let main = if playing && style.is_none() {
+        Style::new().fg(accent).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+    };
+    let (mut left, right) = match item {
+        Row::Header(h) => {
+            let header = Style::new().fg(accent).add_modifier(Modifier::BOLD);
+            f.render_widget(Paragraph::new(format!("── {h}")).style(header), area);
+            return;
+        }
+        Row::Artist(a) => (
+            vec![Span::raw(a.name.clone())],
+            a.album_count.map(|n| format!("{n} álb.")),
+        ),
+        Row::Album(a) => {
+            let mut spans = vec![Span::raw(a.name.clone())];
+            if let Some(artist) = &a.artist {
+                spans.push(Span::styled(format!("  {artist}"), dim));
+            }
+            (spans, a.year.map(|y| y.to_string()))
+        }
+        Row::Playlist(p) => (
+            vec![Span::raw(p.name.clone())],
+            p.song_count.map(|n| format!("{n} temas")),
+        ),
+        Row::Song(s) => {
+            let n = number.or(s.track.map(|t| t as usize));
+            let mut spans = vec![
+                Span::styled(n.map_or("    ".into(), |n| format!("{n:>3} ")), dim),
+                Span::styled(s.title.clone(), main),
+            ];
+            if let Some(artist) = &s.artist {
+                spans.push(Span::styled(format!("  {artist}"), dim));
+            }
+            (spans, s.duration.map(clock))
+        }
+    };
+    left.insert(0, Span::raw(if playing { "▶" } else { " " }));
+    let right = right.unwrap_or_default();
+    let width = right.chars().count() as u16 + 1;
+    let [l, r] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(width)]).areas::<2>(area);
+    let base = style.unwrap_or_default();
+    f.buffer_mut().set_style(area, base);
+    f.render_widget(Paragraph::new(Line::from(left)), l);
+    f.render_widget(Paragraph::new(format!("{right} ")).style(dim), r);
+}
+
+fn details(state: &State, accent: Color) -> Vec<Line<'static>> {
+    let Some(s) = current_song(state) else {
+        return vec![Line::styled("Nada en reproducción", Style::new().fg(DIM))];
+    };
+    let year = s.year.map(|y| format!(" · {y}")).unwrap_or_default();
+    vec![
+        Line::styled(s.title.clone(), Style::new().fg(accent).add_modifier(Modifier::BOLD)),
+        Line::raw(s.artist.clone().unwrap_or_default()),
+        Line::styled(
+            format!("{}{year}", s.album.clone().unwrap_or_default()),
+            Style::new().fg(DIM),
+        ),
+    ]
+}
+
+fn now_playing(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    view: &mut View<'_>,
+    accent: Color,
+    hits: &mut Hits,
+) {
+    let inner =
+        panel(f, area, "Reproduciendo".into(), state.focus == Focus::Now, accent);
+    hits.now = inner;
+    let cover_rows = (inner.width / 2).min(inner.height.saturating_sub(7));
+    let [cover, info, spectrum] = Layout::vertical([
+        Constraint::Length(cover_rows),
+        Constraint::Length(4),
+        Constraint::Min(0),
+    ])
+    .areas(inner);
+    if current_song(state).is_some() {
+        view.cover(f, cover, state.smooth_cover);
+    }
+    let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
+    f.render_widget(Paragraph::new(details(state, accent)).centered(), info);
+    view.analyser.draw(f.buffer_mut(), spectrum, state.viz, accent);
+}
+
+fn full_screen(f: &mut Frame, area: Rect, state: &State, view: &mut View<'_>, accent: Color) {
+    let inner = panel(f, area, "Reproduciendo — Esc cierra".into(), true, accent);
+    let [top, bottom] = if state.viz == Viz::Off {
+        [inner, Rect::default()]
+    } else {
+        Layout::vertical([Constraint::Percentage(65), Constraint::Percentage(35)]).areas(inner)
+    };
+    let width = (top.height.saturating_mul(2)).min(top.width / 2);
+    let [_, cover, _, info] = Layout::horizontal([
+        Constraint::Length(2),
+        Constraint::Length(width),
+        Constraint::Length(3),
+        Constraint::Min(0),
+    ])
+    .areas(top);
+    if current_song(state).is_some() {
+        view.cover(f, cover, state.smooth_cover);
+    }
+    let [_, info] = Layout::vertical([
+        Constraint::Length(info.height.saturating_sub(3) / 2),
+        Constraint::Min(0),
+    ])
+    .areas(info);
+    f.render_widget(Paragraph::new(details(state, accent)), info);
+    view.analyser.draw(f.buffer_mut(), bottom, state.viz, accent);
+}
+
+fn bottom(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    view: &View<'_>,
+    accent: Color,
+    hits: &mut Hits,
+) {
+    let [title, progress, options] = Layout::vertical([Constraint::Length(1); 3]).areas(area);
+    let icon = match state.status.state {
+        PlayState::Playing => "▶",
+        PlayState::Paused => "⏸",
+        PlayState::Loading => "…",
+        PlayState::Stopped => "■",
+    };
+    let song = current_song(state);
+    let mut spans = vec![Span::styled(format!(" {icon} "), Style::new().fg(accent))];
+    match song {
+        Some(s) => {
+            spans.push(Span::styled(s.title.clone(), Style::new().add_modifier(Modifier::BOLD)));
+            if let Some(a) = &s.artist {
+                spans.push(Span::styled(format!(" — {a}"), Style::new().fg(DIM)));
+            }
+        }
+        None => spans.push(Span::styled("Detenido", Style::new().fg(DIM))),
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), title);
+
+    let [elapsed, track, total] = Layout::horizontal([
+        Constraint::Length(8),
+        Constraint::Min(0),
+        Constraint::Length(8),
+    ])
+    .areas(progress);
+    let duration = state.status.duration.unwrap_or_default();
+    let ratio = if duration.is_zero() {
+        0.0
+    } else {
+        (state.status.position.as_secs_f64() / duration.as_secs_f64()).min(1.0)
+    };
+    let done = (ratio * f64::from(track.width)) as u16;
+    text(f, elapsed, format!(" {:>5} ", clock(state.status.position)), DIM, false);
+    text(f, total, format!(" {}", clock(duration)), DIM, false);
+    let bar = Line::from(vec![
+        Span::styled("━".repeat(done.into()), Style::new().fg(accent)),
+        Span::styled("─".repeat((track.width - done).into()), Style::new().fg(PANEL)),
+    ]);
+    f.render_widget(Paragraph::new(bar), track);
+    hits.progress = track;
+
+    if let Some(input) = &state.input {
+        let line = format!(" / {input}█   (Enter busca · Esc cancela)");
+        text(f, options, line, accent, false);
+        return;
+    }
+    let [left, spectrum, hint] = Layout::horizontal([
+        Constraint::Min(0),
+        Constraint::Length(if area.width >= 90 { 24 } else { 12 }),
+        Constraint::Length(9),
+    ])
+    .areas(options);
+    let volume = format!(" vol {:>3} % ", (state.status.volume * 100.0).round() as u32);
+    hits.volume = Rect { width: (volume.len() as u16).min(left.width), ..left };
+    let on = |active: bool| Style::new().fg(if active { accent } else { DIM });
+    let repeat = match state.queue.repeat {
+        Repeat::Off => "↻ no",
+        Repeat::All => "↻ todo",
+        Repeat::One => "↻ uno",
+    };
+    let format = song.map_or(String::new(), |s| {
+        let kind = s.suffix.as_deref().unwrap_or("").to_uppercase();
+        s.bit_rate.map_or(kind.clone(), |b| format!("{kind} {b} kbps"))
+    });
+    let shuffle = if state.queue.shuffle { "⇄ mezcla" } else { "⇄ no" };
+    let line = Line::from(vec![
+        Span::raw(volume),
+        Span::styled(format!(" {shuffle} "), on(state.queue.shuffle)),
+        Span::styled(format!(" {repeat} "), on(state.queue.repeat != Repeat::Off)),
+        Span::styled(format!("  {format}"), Style::new().fg(DIM)),
+    ]);
+    f.render_widget(Paragraph::new(line), left);
+    let mini = if state.viz == Viz::Off { Viz::Off } else { Viz::Spectrum };
+    view.analyser.draw(f.buffer_mut(), spectrum, mini, accent);
+    text(f, hint, " ? ayuda", DIM, false);
+}
+
+fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color) {
+    for (i, t) in state.toasts.iter().enumerate() {
+        let width = (t.text.chars().count() as u16 + 4).min(body.width.saturating_sub(2));
+        let y = body.bottom().saturating_sub(2 + i as u16);
+        let area = Rect { x: body.right().saturating_sub(width + 1), y, width, height: 1 };
+        f.render_widget(Clear, area);
+        let style = Style::new().bg(PANEL).fg(accent);
+        f.render_widget(Paragraph::new(format!("  {}  ", t.text)).style(style), area);
+    }
+}
+
+fn help(f: &mut Frame, area: Rect, accent: Color) {
+    // Two columns when one would not fit.
+    let columns = if keys::BINDINGS.len() as u16 + 2 > area.height { 2 } else { 1 };
+    let per = keys::BINDINGS.len().div_ceil(columns);
+    let width = (44 * columns as u16 + 2).min(area.width);
+    let height = (per as u16 + 2).min(area.height);
+    let popup = Rect {
+        x: (area.width - width) / 2,
+        y: (area.height - height) / 2,
+        width,
+        height,
+    };
+    f.render_widget(Clear, popup);
+    f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), popup);
+    let inner = panel(f, popup, "Ayuda — Esc cierra".into(), true, accent);
+    let areas = Layout::horizontal(vec![Constraint::Fill(1); columns]).split(inner);
+    for (chunk, column) in keys::BINDINGS.chunks(per).zip(areas.iter()) {
+        let lines: Vec<Line> = chunk
+            .iter()
+            .map(|b| {
+                Line::from(vec![
+                    Span::styled(format!(" {:<11}", b.label), Style::new().fg(accent)),
+                    Span::raw(b.help),
+                ])
+            })
+            .collect();
+        f.render_widget(Paragraph::new(lines), *column);
+    }
+}
