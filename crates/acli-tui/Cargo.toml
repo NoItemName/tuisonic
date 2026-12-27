@@ -15,6 +15,12 @@ workspace = true
 acli-app.workspace = true
 acli-domain.workspace = true
 crossterm = "0.29"
-image = "0.25"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 ratatui = "0.30"
 realfft = "3"
+tokio = { version = "1", features = ["rt", "sync"] }
+
+[dev-dependencies]
+async-trait = "0.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
