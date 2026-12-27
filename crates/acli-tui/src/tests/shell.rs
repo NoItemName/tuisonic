@@ -570,6 +570,20 @@ fn remembered_art_is_pinned_and_unknown_names_stay_random() {
         scene: Some("no existe".into()),
         ..Settings::default()
     };
-    let (ui, _) = recalled(settings, false);
+    let (mut ui, saved) = recalled(settings, false);
     assert_eq!(ui.shell.scenery.pinned(), [character, None]);
+    ui.ms(2000);
+    assert!(saved.borrow().is_empty(), "missing art is not forgotten");
+    // Another change keeps the name, and so does looking at the gallery.
+    ui.keys("mj");
+    ui.key(KeyCode::Esc);
+    ui.keys("+");
+    ui.ms(1200);
+    assert_eq!(saved.borrow()[0].scene.as_deref(), Some("no existe"));
+    // Choosing "at random" for scenes does forget it.
+    ui.keys("m");
+    ui.key(KeyCode::Tab);
+    ui.enter();
+    ui.ms(1200);
+    assert_eq!(saved.borrow()[1].scene, None);
 }

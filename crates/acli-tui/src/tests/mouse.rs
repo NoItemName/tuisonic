@@ -64,6 +64,22 @@ fn a_click_selects_and_a_double_click_opens() {
 }
 
 #[test]
+fn the_gap_under_a_short_list_opens_nothing() {
+    let mut ui = Ui::new(160, 45);
+    let list = ui.shell.hits.list;
+    double_click(&mut ui, row(list, 1));
+    let depth = ui.shell.state.stacks[0].len();
+    double_click(&mut ui, row(list, list.height - 1));
+    assert_eq!(cursor(&ui), 0, "the last row is not selected either");
+    assert_eq!(ui.shell.state.stacks[0].len(), depth);
+
+    ui.keys("m");
+    let list = ui.shell.hits.list;
+    double_click(&mut ui, row(list, list.height - 1));
+    assert!(ui.shell.state.gallery.is_some(), "nothing was chosen");
+}
+
+#[test]
 fn two_quick_clicks_on_different_rows_only_select() {
     let mut ui = Ui::new(160, 45);
     let list = ui.shell.hits.list;

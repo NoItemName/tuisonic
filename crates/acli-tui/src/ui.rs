@@ -39,6 +39,8 @@ pub(crate) struct Hits {
     pub(crate) list: Rect,
     /// Index of the first visible list row.
     pub(crate) scroll: usize,
+    /// How many rows the list has, seen or not; 0 while it shows a message.
+    pub(crate) rows: usize,
     /// Now playing panel.
     pub(crate) now: Rect,
     /// Progress bar.
@@ -49,6 +51,13 @@ pub(crate) struct Hits {
     pub(crate) tabs: [Rect; 2],
     /// The stage is on screen and wants animating.
     pub(crate) stage: bool,
+}
+
+impl Hits {
+    /// Whether `row` falls in the gap under the last one of a short list.
+    pub(crate) fn below_rows(&self, row: usize) -> bool {
+        self.rows > 0 && row >= self.rows
+    }
 }
 
 /// What the views need besides the state.
@@ -341,6 +350,7 @@ fn gallery(
     let scroll = follow(0, cursor, rows, names.len());
     hits.list = list;
     hits.scroll = scroll;
+    hits.rows = names.len();
     for (n, (i, name)) in names
         .into_iter()
         .enumerate()
@@ -482,6 +492,7 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
         }
         state.queue_scroll = follow(state.queue_scroll, state.queue_cursor, rows, len);
         hits.scroll = state.queue_scroll;
+        hits.rows = len;
         let visible = state
             .queue
             .entries
@@ -521,6 +532,7 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
     }
     page.scroll = follow(page.scroll, page.cursor, rows, items.len());
     hits.scroll = page.scroll;
+    hits.rows = items.len();
     for n in 0..rows.min(items.len() - page.scroll) {
         let i = page.scroll + n;
         let Some(item) = items.row(i) else { break };

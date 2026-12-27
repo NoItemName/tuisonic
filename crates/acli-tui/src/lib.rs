@@ -175,7 +175,7 @@ impl Shell {
 
     fn remember(&mut self, leaving: bool) {
         if let Some(keeper) = &mut self.keeper {
-            let settings = self.state.settings(self.scenery.pinned());
+            let settings = self.state.settings(self.scenery.chosen());
             keeper.keep(settings, leaving, self.now);
         }
     }
@@ -555,7 +555,9 @@ impl Shell {
                     Some(seek_at(hits.progress, at.x))
                 } else if hits.list.contains(at) {
                     let row = hits.scroll + usize::from(at.y - hits.list.y);
-                    if double {
+                    if hits.below_rows(row) {
+                        Some(Action::Focus(Focus::List))
+                    } else if double {
                         Some(Action::Enter)
                     } else {
                         Some(Action::Select(Focus::List, row))
@@ -614,17 +616,15 @@ fn gallery_click(
         MouseEventKind::Down(MouseButton::Left) => {
             let double = last_click.is_some_and(|(p, t)| p == at && now - t < DOUBLE_CLICK);
             *last_click = (!double).then_some((at, now));
+            let row = hits.scroll + usize::from(at.y.saturating_sub(hits.list.y));
             if let Some(tab) = hits.tabs.iter().position(|t| t.contains(at)) {
                 Some(Action::GalleryTab(tab))
-            } else if !hits.list.contains(at) {
+            } else if !hits.list.contains(at) || hits.below_rows(row) {
                 None
             } else if double {
                 Some(Action::Enter)
             } else {
-                Some(Action::Select(
-                    Focus::List,
-                    hits.scroll + usize::from(at.y - hits.list.y),
-                ))
+                Some(Action::Select(Focus::List, row))
             }
         }
         _ => None,

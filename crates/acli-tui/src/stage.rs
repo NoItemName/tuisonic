@@ -21,6 +21,8 @@ pub(crate) struct Scenery {
     /// Pinned names from before the gallery opened; `None` means random.
     saved: Option<[Option<String>; 2]>,
     previewed: Option<(usize, usize)>,
+    /// Remembered names whose art is not there now, maybe for a while.
+    missing: [Option<String>; 2],
 }
 
 impl Scenery {
@@ -35,6 +37,7 @@ impl Scenery {
             audio: Audio::default(),
             saved: None,
             previewed: None,
+            missing: [None, None],
         };
         (scenery, warnings)
     }
@@ -102,13 +105,23 @@ impl Scenery {
         })
     }
 
-    /// Pins remembered names; unknown ones stay random.
+    /// Pins remembered names; unknown ones stay random but are not forgotten.
     pub(crate) fn pin(&mut self, names: [Option<&str>; 2]) {
-        for (kind, name) in KINDS.into_iter().zip(names) {
+        for (tab, name) in names.into_iter().enumerate() {
             if name.is_some() {
-                self.stage.select(kind, name);
+                self.stage.select(KINDS[tab], name);
+                if self.stage.is_random(KINDS[tab]) {
+                    self.missing[tab] = name.map(str::to_string);
+                }
             }
         }
+    }
+
+    /// Names to remember: the pinned ones, or those whose art is missing.
+    pub(crate) fn chosen(&self) -> [Option<String>; 2] {
+        let [character, scene] = self.pinned();
+        let [no_character, no_scene] = self.missing.clone();
+        [character.or(no_character), scene.or(no_scene)]
     }
 
     /// Follows the gallery: opening, previewing the cursor and cancelling.
@@ -144,6 +157,7 @@ impl Scenery {
     pub(crate) fn confirm(&mut self, tab: usize, index: usize) {
         self.restore(1 - tab.min(1));
         self.select(tab, index);
+        self.missing[tab.min(1)] = None;
         self.saved = None;
     }
 }
