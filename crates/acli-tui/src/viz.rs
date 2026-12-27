@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use acli_app::Viz;
+use acli_art::Audio;
 use acli_domain::Player;
 use ratatui::{
     buffer::Buffer,
@@ -31,9 +32,46 @@ pub(crate) struct Analyser {
     scratch: Vec<Complex<f32>>,
     levels: [f32; BANDS],
     peaks: [f32; BANDS],
+    /// Slowly adapting maxima of level, bass and treble.
+    maxima: [f32; 3],
+    /// Recent average of the bass.
+    average: f32,
+    since_beat: f32,
+    audio: Audio,
 }
 
+/// Smallest maxima, so that near silence is not blown up.
+const FLOORS: [f32; 3] = [0.05, 10.0, 3.0];
+
 impl Analyser {
+    /// What the music is doing, from the last update.
+    pub(crate) fn audio(&self) -> Audio {
+        self.audio
+    }
+
+    fn listen(&mut self, rate: f32, dt: f32) {
+        let squares: f32 = self.samples.iter().map(|s| s * s).sum();
+        let hz = rate / SIZE as f32;
+        let last = self.spectrum.len();
+        let energy = |from: f32, to: f32| {
+            let range = ((from / hz) as usize).clamp(1, last)..((to / hz) as usize).clamp(1, last);
+            self.spectrum[range].iter().map(|c| c.norm_sqr()).sum::<f32>().sqrt()
+        };
+        let raw = [(squares / SIZE as f32).sqrt(), energy(0.0, 150.0), energy(4000.0, rate)];
+        let mut out = [0.0; 3];
+        for i in 0..3 {
+            self.maxima[i] = (self.maxima[i] * (1.0 - dt * 0.1)).max(raw[i]).max(FLOORS[i]);
+            out[i] = (raw[i] / self.maxima[i]).clamp(0.0, 1.0);
+        }
+        self.since_beat += dt;
+        let beat = raw[1] > FLOORS[1] && raw[1] > self.average * 1.35 && self.since_beat >= 0.25;
+        if beat {
+            self.since_beat = 0.0;
+        }
+        self.average += (raw[1] - self.average) * (dt / 0.8).min(1.0);
+        self.audio = Audio { level: out[0], bass: out[1], treble: out[2], beat };
+    }
+
     /// Plans the transform and allocates the buffers.
     pub(crate) fn new() -> Self {
         let fft = RealFftPlanner::<f32>::new().plan_fft_forward(SIZE);
@@ -48,6 +86,10 @@ impl Analyser {
             scratch: fft.make_scratch_vec(),
             levels: [0.0; BANDS],
             peaks: [0.0; BANDS],
+            maxima: FLOORS,
+            average: 0.0,
+            since_beat: 0.0,
+            audio: Audio::default(),
             fft,
         }
     }
@@ -71,6 +113,7 @@ impl Analyser {
             return;
         }
         let rate = if rate == 0 { 44_100 } else { rate } as f32;
+        self.listen(rate, dt);
         let top = 16_000.0_f32.min(rate / 2.0);
         let bin = |band: usize| 40.0 * (top / 40.0).powf(band as f32 / BANDS as f32) / rate
             * SIZE as f32;

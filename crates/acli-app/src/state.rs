@@ -131,6 +131,12 @@ pub enum Action {
     ToggleStage,
     /// Enter or leave the ambient mode.
     Ambient,
+    /// Open or close the art gallery.
+    Gallery,
+    /// Show a tab of the gallery.
+    GalleryTab(usize),
+    /// Pick other random art now.
+    ShuffleArt,
     /// Cycle the visualiser.
     CycleViz,
     /// Toggle the full screen view.
@@ -329,6 +335,17 @@ pub struct Toast {
     pub left: Duration,
 }
 
+/// The open art gallery: characters in tab 0, scenes in tab 1.
+#[derive(Debug, Default)]
+pub struct Gallery {
+    /// Selected tab.
+    pub tab: usize,
+    /// Selected row of each tab.
+    pub cursor: [usize; 2],
+    /// Rows of each tab, set by the view.
+    pub len: [usize; 2],
+}
+
 /// The whole application state.
 #[derive(Debug, Default)]
 pub struct State {
@@ -360,6 +377,8 @@ pub struct State {
     pub hide_stage: bool,
     /// Ambient mode: only the stage.
     pub ambient: bool,
+    /// Art gallery, while open.
+    pub gallery: Option<Gallery>,
     /// Help overlay visible.
     pub help: bool,
     /// Full screen player visible.
@@ -410,6 +429,8 @@ pub enum Msg {
     Loaded(u64, Result<Items, String>),
     /// Time passed.
     Tick(Duration),
+    /// Something worth telling the user.
+    Notice(String),
 }
 
 /// Work for the outside world.
@@ -431,4 +452,8 @@ pub enum Effect {
     Seek(Duration),
     /// Set the volume.
     Volume(f32),
+    /// Keep the gallery row chosen in a tab.
+    SelectArt(usize, usize),
+    /// Pick other random art.
+    ShuffleArt,
 }

@@ -1,0 +1,111 @@
+//! What is on stage, and the choice made in the gallery.
+
+use std::time::Instant;
+
+use acli_app::Gallery;
+use acli_art::{Audio, Kind, Mood, Stage};
+use ratatui::{buffer::Buffer, layout::Rect};
+
+/// Gallery tabs, in order.
+pub(crate) const KINDS: [Kind; 2] = [Kind::Character, Kind::Scene];
+
+/// The stage plus what drives it.
+pub(crate) struct Scenery {
+    stage: Stage,
+    started: Instant,
+    /// What the character is doing.
+    pub(crate) mood: Mood,
+    /// What the music is doing.
+    pub(crate) audio: Audio,
+    /// Pinned names from before the gallery opened; `None` means random.
+    saved: Option<[Option<String>; 2]>,
+    previewed: Option<(usize, usize)>,
+}
+
+impl Scenery {
+    /// Loads the library; returns it with its warnings.
+    pub(crate) fn load() -> (Self, Vec<String>) {
+        let personal = directories::BaseDirs::new().map(|d| d.data_dir().join("airsonic-cli"));
+        let (stage, warnings) = Stage::load(personal.as_deref());
+        let scenery = Self {
+            stage,
+            started: Instant::now(),
+            mood: Mood::Idle,
+            audio: Audio::default(),
+            saved: None,
+            previewed: None,
+        };
+        (scenery, warnings)
+    }
+
+    /// Draws the scene over `area` and the character inside `character`.
+    pub(crate) fn render(&mut self, buf: &mut Buffer, area: Rect, character: Rect) {
+        let now = self.started.elapsed();
+        self.stage.render(buf, area, character, self.mood, &self.audio, now);
+    }
+
+    /// Picks other random art.
+    pub(crate) fn shuffle(&mut self) {
+        self.stage.shuffle();
+    }
+
+    /// Titles of one kind, marking the user's own.
+    pub(crate) fn titles(&self, kind: Kind) -> Vec<String> {
+        self.of(kind)
+            .map(|e| if e.personal { format!("{} ★", e.title) } else { e.title.clone() })
+            .collect()
+    }
+
+    fn of(&self, kind: Kind) -> impl Iterator<Item = &acli_art::Entry> {
+        self.stage.entries().iter().filter(move |e| e.kind == kind)
+    }
+
+    /// Row 0 is "at random".
+    fn select(&mut self, tab: usize, index: usize) {
+        let kind = KINDS[tab.min(1)];
+        let name = index.checked_sub(1).and_then(|i| self.of(kind).nth(i)).map(|e| e.name.clone());
+        self.stage.select(kind, name.as_deref());
+    }
+
+    fn restore(&mut self, tab: usize) {
+        if let Some(saved) = &self.saved {
+            self.stage.select(KINDS[tab], saved[tab].as_deref());
+        }
+    }
+
+    /// Follows the gallery: opening, previewing the cursor and cancelling.
+    pub(crate) fn sync(&mut self, gallery: Option<&mut Gallery>) {
+        let Some(gallery) = gallery else {
+            self.restore(0);
+            self.restore(1);
+            self.saved = None;
+            return;
+        };
+        if self.saved.is_none() {
+            let pinned = KINDS.map(|k| {
+                (!self.stage.is_random(k)).then(|| self.stage.current(k).map(str::to_string))?
+            });
+            for (tab, kind) in KINDS.into_iter().enumerate() {
+                gallery.len[tab] = self.of(kind).count() + 1;
+                let at = self.of(kind).position(|e| Some(&e.name) == pinned[tab].as_ref());
+                gallery.cursor[tab] = at.map_or(0, |i| i + 1);
+            }
+            self.saved = Some(pinned);
+            self.previewed = Some((gallery.tab, gallery.cursor[gallery.tab]));
+            return;
+        }
+        let at = (gallery.tab, gallery.cursor[gallery.tab]);
+        if self.previewed != Some(at) {
+            self.previewed = Some(at);
+            self.restore(1 - at.0.min(1));
+            self.select(at.0, at.1);
+        }
+    }
+
+    /// Keeps the chosen row and undoes the preview of the other kind.
+    pub(crate) fn confirm(&mut self, tab: usize, index: usize) {
+        self.restore(1 - tab.min(1));
+        self.select(tab, index);
+        self.saved = None;
+    }
+}

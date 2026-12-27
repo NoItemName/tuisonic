@@ -3,6 +3,7 @@
 mod art;
 mod cover;
 mod keys;
+mod stage;
 mod ui;
 mod viz;
 
@@ -16,14 +17,15 @@ use std::{
 };
 
 use acli_app::{ALBUM_PAGE, Action, Effect, Focus, Items, Msg, Request, State, update};
+use acli_art::Mood;
 use acli_domain::{
     AlbumOrder, CoverId, MusicSource, PlayState, Player, PlayerEvent, SearchResults, Song,
     SourceError, Track,
 };
 use crossterm::{
     event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton,
-        MouseEvent, MouseEventKind,
+        self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+        Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
     },
     execute,
 };
@@ -35,12 +37,15 @@ use ratatui_image::protocol::Protocol;
 use tokio::runtime::Handle;
 
 const FRAME: Duration = Duration::from_millis(33);
+/// Slower pace while the stage is on screen.
+const STAGE_FRAME: Duration = Duration::from_millis(50);
 const IDLE: Duration = Duration::from_millis(200);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// Results coming back from background tasks.
 enum Reply {
-    Loaded(u64, Result<Items, String>),
+    /// The flag says the server could not be reached.
+    Loaded(u64, Result<Items, String>, bool),
     Cover(String, Box<art::Art>),
     Encoded(String, Size, Option<Protocol>),
 }
@@ -66,19 +71,19 @@ pub fn run(
     // ratatui restores the screen on panic; mouse capture is ours to undo.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
+        let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
         previous(info);
     }));
     // Before anything reads the terminal: the answer comes on standard input.
     let graphics = cover::Graphics::query();
-    let result = execute!(io::stdout(), EnableMouseCapture)
+    let result = execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)
         .and_then(|()| {
             let mut shell = Shell::new(source, player, runtime);
             shell.remote = remote;
             shell.graphics = graphics;
             shell.main_loop(&mut terminal, &events)
         });
-    let _ = execute!(io::stdout(), DisableMouseCapture);
+    let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
     ratatui::try_restore()?;
     result
 }
@@ -99,6 +104,15 @@ struct Shell {
     hits: ui::Hits,
     last_click: Option<(Position, Instant)>,
     remote: Option<Box<dyn Remote>>,
+    scenery: stage::Scenery,
+    /// Library requests still to answer.
+    fetching: usize,
+    /// The server could not be reached the last time.
+    offline: bool,
+    /// The terminal has the keyboard; nothing animates otherwise.
+    focused: bool,
+    /// Queue entry the stage last reacted to.
+    on_stage: Option<u64>,
 }
 
 impl Shell {
@@ -107,7 +121,16 @@ impl Shell {
         let seed = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64);
         state.queue.set_seed(seed.unwrap_or(1));
         state.status = player.status();
+        let (scenery, warnings) = stage::Scenery::load();
+        if !warnings.is_empty() {
+            update(&mut state, Msg::Notice(warnings.join(" · ")));
+        }
         Self {
+            scenery,
+            fetching: 0,
+            offline: false,
+            focused: true,
+            on_stage: None,
             source,
             player,
             runtime,
@@ -128,6 +151,21 @@ impl Shell {
         for effect in update(&mut self.state, msg) {
             self.execute(effect);
         }
+        self.scenery.sync(self.state.gallery.as_mut());
+    }
+
+    fn mood(&self) -> Mood {
+        if self.fetching > 0 {
+            Mood::Search
+        } else if self.offline {
+            Mood::Offline
+        } else {
+            match self.state.status.state {
+                PlayState::Paused => Mood::Sleep,
+                PlayState::Playing => Mood::Dance,
+                PlayState::Loading | PlayState::Stopped => Mood::Idle,
+            }
+        }
     }
 
     fn track(&self, token: u64, song: &Song) -> Track {
@@ -140,10 +178,12 @@ impl Shell {
                 let source = Arc::clone(&self.source);
                 let replies = self.replies.0.clone();
                 self.pending += 1;
+                self.fetching += 1;
                 self.runtime.spawn(async move {
                     let result = fetch(source.as_ref(), request).await;
+                    let lost = matches!(result, Err(SourceError::Network(_)));
                     let result = result.map_err(|e| e.to_string());
-                    let _ = replies.send(Reply::Loaded(generation, result));
+                    let _ = replies.send(Reply::Loaded(generation, result, lost));
                 });
             }
             Effect::Play(token, song) => self.player.play(self.track(token, &song)),
@@ -156,6 +196,8 @@ impl Shell {
             Effect::Stop => self.player.stop(),
             Effect::Seek(to) => self.player.seek(to),
             Effect::Volume(v) => self.player.set_volume(v),
+            Effect::SelectArt(tab, index) => self.scenery.confirm(tab, index),
+            Effect::ShuffleArt => self.scenery.shuffle(),
         }
     }
 
@@ -214,7 +256,11 @@ impl Shell {
             while let Ok(reply) = self.replies.1.try_recv() {
                 self.pending = self.pending.saturating_sub(1);
                 match reply {
-                    Reply::Loaded(g, result) => self.dispatch(Msg::Loaded(g, result)),
+                    Reply::Loaded(g, result, lost) => {
+                        self.fetching = self.fetching.saturating_sub(1);
+                        self.offline = lost;
+                        self.dispatch(Msg::Loaded(g, result));
+                    }
                     Reply::Cover(key, art) => self.covers.put(key, Some(*art)),
                     Reply::Encoded(key, size, protocol) => self.graphics.done(&key, size, protocol),
                 }
@@ -248,15 +294,31 @@ impl Shell {
             dirty |= self.want_cover();
 
             let playing = status.state == PlayState::Playing;
-            let animating = self.state.viz != acli_app::Viz::Off
-                && (playing || self.analyser.active());
-            let elapsed = last_frame.elapsed();
-            if animating && elapsed >= FRAME {
-                let dt = elapsed.as_secs_f32().min(0.1);
-                self.analyser.update(self.player.as_ref(), status.sample_rate, dt);
+            let token = self.state.queue.current_entry().map(|e| e.token);
+            if token.is_some() && token != self.on_stage {
+                self.on_stage = token;
+                self.scenery.shuffle();
                 dirty = true;
             }
-            if dirty && (elapsed >= FRAME || !animating) {
+            let mood = self.mood();
+            dirty |= mood != self.scenery.mood;
+            self.scenery.mood = mood;
+
+            let sound = playing || self.analyser.active();
+            let stage = self.hits.stage;
+            let animating =
+                self.focused && (stage || self.state.viz != acli_app::Viz::Off && sound);
+            let frame = if stage { STAGE_FRAME } else { FRAME };
+            let elapsed = last_frame.elapsed();
+            if animating && elapsed >= frame {
+                if sound {
+                    let dt = elapsed.as_secs_f32().min(0.1);
+                    self.analyser.update(self.player.as_ref(), status.sample_rate, dt);
+                    self.scenery.audio = self.analyser.audio();
+                }
+                dirty = true;
+            }
+            if dirty && (elapsed >= frame || !animating) {
                 self.draw(terminal)?;
                 if let Some(job) = self.graphics.job() {
                     let replies = self.replies.0.clone();
@@ -271,7 +333,7 @@ impl Shell {
             }
 
             let timeout = if animating {
-                FRAME.saturating_sub(last_frame.elapsed())
+                frame.saturating_sub(last_frame.elapsed())
             } else if playing || self.pending > 0 || self.state.search_due.is_some() {
                 FRAME
             } else {
@@ -315,6 +377,7 @@ impl Shell {
             cover_key: self.cover_key.as_deref(),
             cover_area: None,
             analyser: &self.analyser,
+            scenery: &mut self.scenery,
         };
         let mut hits = ui::Hits::default();
         terminal.draw(|f| hits = ui::draw(f, &mut self.state, &mut view))?;
@@ -333,6 +396,10 @@ impl Shell {
             }
             Event::Mouse(m) => self.mouse(m),
             Event::Resize(..) => true,
+            Event::FocusGained | Event::FocusLost => {
+                self.focused = event == Event::FocusGained;
+                self.focused
+            }
             _ => false,
         }
     }
@@ -351,6 +418,7 @@ impl Shell {
         }
         let hits = &self.hits;
         let action = match m.kind {
+            _ if self.state.gallery.is_some() => gallery_click(m, at, hits, &mut self.last_click),
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = m.kind == MouseEventKind::ScrollUp;
                 if hits.volume.contains(at) {
@@ -395,6 +463,33 @@ impl Shell {
             self.dispatch(Msg::Action(a));
         }
         action.is_some()
+    }
+}
+
+/// The mouse while the gallery is open.
+fn gallery_click(
+    m: MouseEvent,
+    at: Position,
+    hits: &ui::Hits,
+    last_click: &mut Option<(Position, Instant)>,
+) -> Option<Action> {
+    match m.kind {
+        MouseEventKind::ScrollUp => Some(Action::Scroll(Focus::List, -1)),
+        MouseEventKind::ScrollDown => Some(Action::Scroll(Focus::List, 1)),
+        MouseEventKind::Down(MouseButton::Left) => {
+            let double = last_click.is_some_and(|(p, t)| p == at && t.elapsed() < DOUBLE_CLICK);
+            *last_click = (!double).then(|| (at, Instant::now()));
+            if let Some(tab) = hits.tabs.iter().position(|t| t.contains(at)) {
+                Some(Action::GalleryTab(tab))
+            } else if !hits.list.contains(at) {
+                None
+            } else if double {
+                Some(Action::Enter)
+            } else {
+                Some(Action::Select(Focus::List, hits.scroll + usize::from(at.y - hits.list.y)))
+            }
+        }
+        _ => None,
     }
 }
 

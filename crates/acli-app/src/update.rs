@@ -3,7 +3,7 @@ use std::time::Duration;
 use acli_domain::{PlayState, PlayerEvent};
 
 use crate::{
-    ALBUM_PAGE, Action, Effect, Focus, Items, Load, Msg, Page, Repeat, Request, Row, Section,
+    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Msg, Page, Repeat, Request, Row, Section,
     State, Toast, Viz,
 };
 
@@ -22,6 +22,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
             state.status = s;
         }
         Msg::Loaded(generation, result) => loaded(state, generation, result, &mut fx),
+        Msg::Notice(text) => toast(state, text),
         Msg::Tick(dt) => {
             for t in &mut state.toasts {
                 t.left = t.left.saturating_sub(dt);
@@ -417,8 +418,45 @@ fn ambient_allows(action: Action) -> bool {
     )
 }
 
+/// Handles what belongs to the open gallery; returns whether it did.
+fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
+    let Some(g) = &mut state.gallery else { return false };
+    let tab = g.tab;
+    let at = g.cursor[tab] as isize;
+    let to = |i: isize| i.clamp(0, g.len[tab].saturating_sub(1) as isize) as usize;
+    match action {
+        Action::Up => g.cursor[tab] = to(at - 1),
+        Action::Down => g.cursor[tab] = to(at + 1),
+        Action::PageUp => g.cursor[tab] = to(at - 10),
+        Action::PageDown => g.cursor[tab] = to(at + 10),
+        Action::Top => g.cursor[tab] = 0,
+        Action::Bottom => g.cursor[tab] = to(isize::MAX),
+        Action::Scroll(_, delta) => g.cursor[tab] = to(at.saturating_add(delta)),
+        Action::Select(_, i) => g.cursor[tab] = to(i as isize),
+        Action::FocusNext | Action::FocusPrev => g.tab = 1 - tab,
+        Action::GalleryTab(i) => g.tab = i.min(1),
+        Action::Enter => {
+            fx.push(Effect::SelectArt(tab, g.cursor[tab]));
+            state.gallery = None;
+        }
+        Action::Back | Action::Gallery => state.gallery = None,
+        Action::Append | Action::PlayNext | Action::Remove | Action::Focus(_) => {}
+        // Anything that changes the view closes the gallery first.
+        Action::Search
+        | Action::Help
+        | Action::FullScreen
+        | Action::Ambient
+        | Action::Go(_) => {
+            state.gallery = None;
+            return false;
+        }
+        _ => return false,
+    }
+    true
+}
+
 fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
-    if state.ambient && !ambient_allows(action) {
+    if in_gallery(state, action, fx) || state.ambient && !ambient_allows(action) {
         return;
     }
     match action {
@@ -601,6 +639,13 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             }
         }
         Action::ToggleStage => state.hide_stage = !state.hide_stage,
+        Action::Gallery => {
+            state.help = false;
+            state.gallery = Some(Gallery::default());
+        }
+        // Only meaningful while the gallery is open.
+        Action::GalleryTab(_) => {}
+        Action::ShuffleArt => fx.push(Effect::ShuffleArt),
         Action::Ambient => {
             state.ambient = !state.ambient;
             state.help = false;

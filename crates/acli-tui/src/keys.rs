@@ -59,6 +59,8 @@ pub(crate) const BINDINGS: &[Binding] = &[
     bind(&[C('t')], "t Ctrl+B", Action::ToggleSidebar, "Biblioteca"),
     bind(&[C('e')], "e", Action::ToggleStage, "Mostrar / ocultar escenario"),
     bind(&[C('b')], "b", Action::Ambient, "Modo ambiente"),
+    bind(&[C('m')], "m", Action::Gallery, "Galería de arte (Tab cambia)"),
+    bind(&[C('M')], "M", Action::ShuffleArt, "Otro arte al azar"),
     bind(&[C('v')], "v", Action::CycleViz, "Cambiar visualizador"),
     bind(&[C('V'), C('F'), C('f')], "V F", Action::FullScreen, "Pantalla completa"),
     bind(&[C('c')], "c", Action::ToggleCover, "Mostrar / ocultar carátula"),

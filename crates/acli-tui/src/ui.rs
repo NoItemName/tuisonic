@@ -12,7 +12,13 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Paragraph},
 };
 
-use crate::{art, cover::Graphics, keys, viz::Analyser};
+use crate::{
+    art,
+    cover::Graphics,
+    keys,
+    stage::{KINDS, Scenery},
+    viz::Analyser,
+};
 
 const BG: Color = Color::Rgb(17, 17, 27);
 const PANEL: Color = Color::Rgb(49, 50, 68);
@@ -38,6 +44,10 @@ pub(crate) struct Hits {
     pub(crate) progress: Rect,
     /// Volume label.
     pub(crate) volume: Rect,
+    /// Gallery tab labels.
+    pub(crate) tabs: [Rect; 2],
+    /// The stage is on screen and wants animating.
+    pub(crate) stage: bool,
 }
 
 /// What the views need besides the state.
@@ -48,6 +58,7 @@ pub(crate) struct View<'a> {
     /// Where this frame wants the cover; drawn last, if nothing covers it.
     pub(crate) cover_area: Option<Rect>,
     pub(crate) analyser: &'a Analyser,
+    pub(crate) scenery: &'a mut Scenery,
 }
 
 impl View<'_> {
@@ -113,6 +124,11 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
         return hits;
     }
     let accent = view.accent();
+    if state.ambient {
+        ambient(f, area, state, view, accent, &mut hits);
+        overlays(f, area, area, state, view, accent, &mut hits);
+        return hits;
+    }
     let search_rows = match (state.full, area.height < 24) {
         (true, _) => 0,
         (false, true) => 1,
@@ -130,7 +146,7 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
     }
 
     if state.full {
-        full_screen(f, body, state, view, accent);
+        full_screen(f, body, state, view, accent, &mut hits);
     } else {
         search_box(f, search, state, accent, &mut hits);
         if area.width >= 80 {
@@ -145,24 +161,147 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
             if !side.is_empty() {
                 sidebar(f, side, state, accent, &mut hits);
             }
-            list(f, list_area, state, accent, &mut hits);
+            centre(f, list_area, area.height, state, view, accent, &mut hits);
             if state.now_visible {
                 now_playing(f, now_area, state, view, accent, &mut hits);
             }
-        } else if state.focus == Focus::Sidebar {
+        } else if state.focus == Focus::Sidebar && !state.hide_sidebar {
             sidebar(f, body, state, accent, &mut hits);
         } else {
-            list(f, body, state, accent, &mut hits);
+            centre(f, body, area.height, state, view, accent, &mut hits);
         }
     }
-    let toasted = toasts(f, body, state, accent);
     bottom(f, bar, state, view, accent, &mut hits);
+    overlays(f, area, body, state, view, accent, &mut hits);
+    hits
+}
+
+/// Messages, gallery, help and, when nothing covers it, the cover.
+fn overlays(
+    f: &mut Frame,
+    area: Rect,
+    body: Rect,
+    state: &State,
+    view: &mut View<'_>,
+    accent: Color,
+    hits: &mut Hits,
+) {
+    let toasted = toasts(f, body, state, accent);
+    if state.gallery.is_some() {
+        gallery(f, area, state, view, accent, hits);
+    }
     if state.help {
         help(f, area, state, accent);
-    } else if view.cover_area.is_some_and(|c| toasted.iter().all(|t| !t.intersects(c))) {
+    } else if state.gallery.is_none()
+        && view.cover_area.is_some_and(|c| toasted.iter().all(|t| !t.intersects(c)))
+    {
         view.cover(f);
     }
-    hits
+}
+
+/// The list and, on a tall terminal, the stage under it.
+fn centre(
+    f: &mut Frame,
+    area: Rect,
+    screen: u16,
+    state: &mut State,
+    view: &mut View<'_>,
+    accent: Color,
+    hits: &mut Hits,
+) {
+    let rows = if screen >= 32 && !state.hide_stage {
+        (u32::from(area.height) * 40 / 100).min(20) as u16
+    } else {
+        0
+    };
+    let [top, bottom] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(rows)]).areas(area);
+    list(f, top, state, accent, hits);
+    if rows > 0 {
+        let inner = panel(f, bottom, "Escenario".into(), false, accent);
+        view.scenery.render(f.buffer_mut(), inner, inner);
+        hits.stage = true;
+    }
+}
+
+/// Only the stage, with a title and the progress.
+fn ambient(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    view: &mut View<'_>,
+    accent: Color,
+    hits: &mut Hits,
+) {
+    let [title, stage, progress] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let name = current_song(state).map_or_else(
+        || "Nada en reproducción".to_string(),
+        |s| match &s.artist {
+            Some(a) => format!("{} — {a}", s.title),
+            None => s.title.clone(),
+        },
+    );
+    text(f, title, fit(name, title.width), accent, true);
+    view.scenery.render(f.buffer_mut(), stage, stage);
+    hits.stage = true;
+    progress_row(f, progress, state, accent, hits);
+}
+
+fn gallery(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    view: &mut View<'_>,
+    accent: Color,
+    hits: &mut Hits,
+) {
+    let Some(gallery) = &state.gallery else { return };
+    let width = area.width.saturating_sub(4).min(110);
+    let height = area.height.saturating_sub(2).min(30);
+    let popup = Rect {
+        x: (area.width - width) / 2,
+        y: (area.height - height) / 2,
+        width,
+        height,
+    };
+    f.render_widget(Clear, popup);
+    f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), popup);
+    let title = "Galería — Enter elige · Tab cambia · Esc cierra".into();
+    let inner = panel(f, popup, title, true, accent);
+    let [tabs, body] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+    for (i, label) in [" Personajes ", " Escenas "].into_iter().enumerate() {
+        let x = tabs.x + 1 + if i == 0 { 0 } else { 13 };
+        let tab = Rect { x, width: label.len() as u16, ..tabs }.intersection(tabs);
+        let style = if i == gallery.tab {
+            selected(true, accent)
+        } else {
+            Style::new().fg(DIM)
+        };
+        f.render_widget(Paragraph::new(label).style(style), tab);
+        hits.tabs[i] = tab;
+    }
+    let [list, preview] =
+        Layout::horizontal([Constraint::Length(28), Constraint::Min(0)]).areas(body);
+    let mut names = view.scenery.titles(KINDS[gallery.tab.min(1)]);
+    names.insert(0, "Al azar".into());
+    let rows = usize::from(list.height);
+    let cursor = gallery.cursor[gallery.tab.min(1)];
+    let scroll = follow(0, cursor, rows, names.len());
+    hits.list = list;
+    hits.scroll = scroll;
+    for (n, (i, name)) in names.into_iter().enumerate().skip(scroll).take(rows).enumerate() {
+        let row = Rect { y: list.y + n as u16, height: 1, ..list };
+        let style = if i == cursor { selected(true, accent) } else { Style::new() };
+        f.render_widget(Paragraph::new(format!(" {}", fit(name, list.width - 2))).style(style), row);
+    }
+    view.scenery.render(f.buffer_mut(), preview, preview);
+    hits.stage = true;
 }
 
 fn selected(focused: bool, accent: Color) -> Style {
@@ -401,34 +540,50 @@ fn now_playing(
     view.analyser.draw(f.buffer_mut(), spectrum, state.viz, accent);
 }
 
-fn full_screen(f: &mut Frame, area: Rect, state: &State, view: &mut View<'_>, accent: Color) {
-    let inner = panel(f, area, "Reproduciendo — Esc cierra".into(), true, accent);
-    let height = if state.viz == Viz::Off { inner.height } else { inner.height * 65 / 100 };
-    let mut width = (inner.width * 6 / 10).min(inner.width.saturating_sub(20));
-    while width > 0 && view.graphics.rows(width) > height {
-        width -= 1;
+/// The stage as a backdrop, the cover framed at the left, the character in the
+/// free space to its right and the visualiser along the bottom.
+fn full_screen(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    view: &mut View<'_>,
+    accent: Color,
+    hits: &mut Hits,
+) {
+    let band = if state.viz == Viz::Off { 0 } else { (area.height / 5).max(3) };
+    let [upper, spectrum] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(band)]).areas(area);
+    // Borders plus a blank row and three of text.
+    let chrome = 6;
+    let mut cols = if state.hide_cover { 0 } else { upper.width * 2 / 5 };
+    while cols > 0 && view.graphics.rows(cols) + chrome > upper.height {
+        cols -= 1;
     }
-    let width = if state.hide_cover { 0 } else { width };
-    let [top, bottom] =
-        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(inner);
-    let [_, cover, _, info] = Layout::horizontal([
-        Constraint::Length(2),
-        Constraint::Length(width),
-        Constraint::Length(3),
-        Constraint::Min(0),
-    ])
-    .areas(top);
+    let rows = if cols == 0 { 0 } else { view.graphics.rows(cols) };
+    let width = (cols.max(24) + 2).min(upper.width);
+    let height = (rows + chrome).min(upper.height);
+    let framed = Rect {
+        x: upper.x + 1.min(upper.width - width),
+        y: upper.y + (upper.height - height) / 2,
+        width,
+        height,
+    };
+    let free = Rect { x: framed.right(), width: upper.right() - framed.right(), ..upper };
+    view.scenery.render(f.buffer_mut(), area, free);
+    hits.stage = true;
+
+    f.render_widget(Clear, framed);
+    f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), framed);
+    let inner = panel(f, framed, "Reproduciendo — Esc cierra".into(), true, accent);
+    let [cover, info] =
+        Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).areas(inner);
     if current_song(state).is_some() && !cover.is_empty() {
-        let height = view.graphics.rows(cover.width).min(cover.height);
-        view.cover_area = Some(Rect { height, ..cover });
+        let x = cover.x + (cover.width - cols.min(cover.width)) / 2;
+        view.cover_area = Some(Rect { x, width: cols.min(cover.width), ..cover });
     }
-    let [_, info] = Layout::vertical([
-        Constraint::Length(info.height.saturating_sub(3) / 2),
-        Constraint::Min(0),
-    ])
-    .areas(info);
-    f.render_widget(Paragraph::new(details(state, accent, info.width)), info);
-    view.analyser.draw(f.buffer_mut(), bottom, state.viz, accent);
+    let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
+    f.render_widget(Paragraph::new(details(state, accent, info.width)).centered(), info);
+    view.analyser.draw(f.buffer_mut(), spectrum, state.viz, accent);
 }
 
 fn bottom(
@@ -458,13 +613,23 @@ fn bottom(
         None => spans.push(Span::styled("Detenido", Style::new().fg(DIM))),
     }
     f.render_widget(Paragraph::new(Line::from(spans)), title);
+    progress_row(f, progress, state, accent, hits);
 
+    if state.typing {
+        text(f, options, " Enter o ↓ va a los resultados · Esc borra y vuelve", accent, false);
+        return;
+    }
+    options_row(f, options, area.width, state, view, accent, hits);
+}
+
+/// Elapsed time, the seek bar and the duration.
+fn progress_row(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut Hits) {
     let [elapsed, track, total] = Layout::horizontal([
         Constraint::Length(8),
         Constraint::Min(0),
         Constraint::Length(8),
     ])
-    .areas(progress);
+    .areas(area);
     let duration = state.status.duration.unwrap_or_default();
     let ratio = if duration.is_zero() {
         0.0
@@ -480,14 +645,22 @@ fn bottom(
     ]);
     f.render_widget(Paragraph::new(bar), track);
     hits.progress = track;
+}
 
-    if state.typing {
-        text(f, options, " Enter o ↓ va a los resultados · Esc borra y vuelve", accent, false);
-        return;
-    }
+/// Volume, modes, format and the small spectrum.
+fn options_row(
+    f: &mut Frame,
+    options: Rect,
+    screen: u16,
+    state: &State,
+    view: &View<'_>,
+    accent: Color,
+    hits: &mut Hits,
+) {
+    let song = current_song(state);
     let [left, spectrum, hint] = Layout::horizontal([
         Constraint::Min(0),
-        Constraint::Length(if area.width >= 90 { 24 } else { 12 }),
+        Constraint::Length(if screen >= 90 { 24 } else { 12 }),
         Constraint::Length(9),
     ])
     .areas(options);
