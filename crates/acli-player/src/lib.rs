@@ -3,9 +3,12 @@
 mod convert;
 mod dec;
 mod deck;
+mod device;
 mod engine;
 mod http;
 mod output;
+#[cfg(test)]
+mod tests;
 mod wave;
 
 use std::sync::atomic::Ordering;
@@ -17,7 +20,45 @@ use std::time::Duration;
 use acli_domain::{PlayState, Player, PlayerEvent, PlayerStatus, Track, Waveform};
 
 use crate::engine::Command;
-use crate::output::Controls;
+use crate::output::{Backend, Controls};
+
+/// Every time limit of the player, so that tests can shrink them.
+#[derive(Clone, Copy)]
+struct Tuning {
+    /// Longest a connection attempt may take.
+    connect: Duration,
+    /// Longest a single request or read may stall.
+    stall: Duration,
+    /// How long without download progress before giving up.
+    patience: Duration,
+    /// First pause between two attempts; it doubles up to `backoff_max`.
+    backoff: Duration,
+    backoff_max: Duration,
+    /// How long the device may skip callbacks while playing before it is reopened.
+    silence: Duration,
+    /// A device lost again within this time is given up on.
+    reopen_window: Duration,
+    /// How long before the end the prepared track starts loading.
+    preload: Duration,
+    /// Shortest time between two publications of a growing waveform.
+    wave_every: Duration,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(5),
+            stall: Duration::from_secs(10),
+            patience: Duration::from_secs(30),
+            backoff: Duration::from_millis(500),
+            backoff_max: Duration::from_secs(5),
+            silence: Duration::from_secs(2),
+            reopen_window: Duration::from_secs(5),
+            preload: Duration::from_secs(8),
+            wave_every: Duration::from_millis(100),
+        }
+    }
+}
 
 /// Why the player could not be created.
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +86,13 @@ pub struct NativePlayer {
 impl NativePlayer {
     /// Opens the output device and starts the player threads.
     pub fn new() -> Result<(Self, Receiver<PlayerEvent>), PlayerError> {
+        Self::start(Box::new(device::Cpal), Tuning::default())
+    }
+
+    fn start(
+        backend: Box<dyn Backend>,
+        tuning: Tuning,
+    ) -> Result<(Self, Receiver<PlayerEvent>), PlayerError> {
         const VOLUME: f32 = 0.8;
         let (commands, command_rx) = channel();
         let (events, event_rx) = channel();
@@ -52,10 +100,17 @@ impl NativePlayer {
         let controls = Arc::new(Controls::new(VOLUME));
         let status = Arc::new(Mutex::new(PlayerStatus::default()));
         let wave = wave::Shown::default();
-        let (c, s, w) = (controls.clone(), status.clone(), wave.clone());
+        let setup = engine::Setup {
+            controls: controls.clone(),
+            status: status.clone(),
+            wave: wave.clone(),
+            events,
+            backend,
+            tuning,
+        };
         let thread = thread::Builder::new()
             .name("acli-player".into())
-            .spawn(move || engine::run(&command_rx, c, s, w, events, &ready))
+            .spawn(move || engine::run(&command_rx, setup, &ready))
             .map_err(|e| PlayerError::Thread(e.to_string()))?;
         opened
             .recv()

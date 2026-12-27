@@ -13,8 +13,6 @@ use crate::http::Tap;
 const BUCKETS: usize = 1024;
 /// Finished waveforms kept by token.
 const KEPT: usize = 8;
-/// Shortest time between two publications.
-const EVERY: Duration = Duration::from_millis(100);
 /// The thread rests for `REST` after each `WORK` of decoding.
 const WORK: Duration = Duration::from_millis(20);
 const REST: Duration = Duration::from_millis(5);
@@ -36,6 +34,8 @@ struct Running {
 pub(crate) struct Waves {
     shown: Shown,
     cache: Cache,
+    /// Shortest time between two publications.
+    every: Duration,
     token: Option<u64>,
     /// The current token was served from the cache.
     cached: bool,
@@ -43,10 +43,11 @@ pub(crate) struct Waves {
 }
 
 impl Waves {
-    pub(crate) fn new(shown: Shown) -> Self {
+    pub(crate) fn new(shown: Shown, every: Duration) -> Self {
         Self {
             shown,
             cache: Cache::default(),
+            every,
             token: None,
             cached: false,
             running: None,
@@ -86,6 +87,7 @@ impl Waves {
             token: track.token,
             shown: self.shown.clone(),
             cache: self.cache.clone(),
+            every: self.every,
             stop,
         };
         let (tap, suffix) = (tap.clone(), track.suffix.clone());
@@ -138,6 +140,7 @@ struct Job {
     token: u64,
     shown: Shown,
     cache: Cache,
+    every: Duration,
     stop: Arc<AtomicBool>,
 }
 
@@ -205,7 +208,7 @@ impl Job {
                 frame_at += 1;
             }
             if let Some(total) = total
-                && published.elapsed() >= EVERY
+                && published.elapsed() >= self.every
             {
                 let known = ((frame_at as f64 / total * BUCKETS as f64) as usize).min(BUCKETS - 1);
                 if known > 0 {

@@ -11,21 +11,32 @@ use reqwest::blocking::{Client, Response};
 use reqwest::{StatusCode, header};
 use symphonia::core::io::MediaSource;
 
+use crate::Tuning;
+
 /// Data this close ahead of the download is waited for instead of requested.
 const SKIP: u64 = 256 * 1024;
-/// How long without progress before giving up.
-const PATIENCE: Duration = Duration::from_secs(30);
-/// Longest a single connect, request or read may stall.
-const STALL: Duration = Duration::from_secs(10);
 const REFUSED: &str = "the server refused the stream";
 
-/// Builds the client. Must be called outside any async runtime.
-pub(crate) fn client() -> Result<Client, reqwest::Error> {
-    // In the blocking client the timeout applies to each operation, not to the whole body.
-    Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(STALL)
-        .build()
+/// The HTTP client and how patient downloads are with it.
+#[derive(Clone)]
+pub(crate) struct Http {
+    client: Client,
+    tuning: Tuning,
+}
+
+impl Http {
+    /// Builds the client. Must be called outside any async runtime.
+    pub(crate) fn new(tuning: &Tuning) -> Result<Self, reqwest::Error> {
+        // In the blocking client the timeout applies to each operation, not to the whole body.
+        let client = Client::builder()
+            .connect_timeout(tuning.connect)
+            .timeout(tuning.stall)
+            .build()?;
+        Ok(Self {
+            client,
+            tuning: *tuning,
+        })
+    }
 }
 
 struct State {
@@ -147,7 +158,7 @@ impl Progress {
 impl Source {
     /// Starts downloading and waits for the response headers.
     pub(crate) fn open(
-        client: Client,
+        http: Http,
         url: SecretUrl,
         cancel: Arc<AtomicBool>,
     ) -> io::Result<(Self, String)> {
@@ -170,7 +181,7 @@ impl Source {
         let worker = shared.clone();
         thread::Builder::new()
             .name("acli-download".into())
-            .spawn(move || download(&worker, &client, &url))?;
+            .spawn(move || download(&worker, &http, &url))?;
         let mut s = shared.lock();
         let mime = loop {
             if shared.cancelled() {
@@ -284,9 +295,10 @@ enum Stop {
     Moved,
 }
 
-fn download(shared: &Shared, client: &Client, url: &SecretUrl) {
+fn download(shared: &Shared, http: &Http, url: &SecretUrl) {
+    let tuning = &http.tuning;
     let mut last_progress = Instant::now();
-    let mut backoff = Duration::from_millis(500);
+    let mut backoff = tuning.backoff;
     let mut at = 0;
     while !shared.cancelled() {
         {
@@ -306,10 +318,10 @@ fn download(shared: &Shared, client: &Client, url: &SecretUrl) {
             s.at = at;
         }
         let before = at;
-        let result = fetch(shared, client, url, &mut at);
+        let result = fetch(shared, &http.client, url, &mut at);
         if at > before {
             last_progress = Instant::now();
-            backoff = Duration::from_millis(500);
+            backoff = tuning.backoff;
         }
         match result {
             Ok(()) => break,
@@ -319,15 +331,19 @@ fn download(shared: &Shared, client: &Client, url: &SecretUrl) {
                 break;
             }
             Err(Stop::Retry(e)) => {
-                if last_progress.elapsed() >= PATIENCE {
+                if last_progress.elapsed() >= tuning.patience {
                     shared.lock().error = Some(e);
                     break;
                 }
                 let until = Instant::now() + backoff;
-                while Instant::now() < until && !shared.cancelled() {
-                    thread::sleep(Duration::from_millis(50));
+                while !shared.cancelled() {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    thread::sleep(left.min(Duration::from_millis(50)));
                 }
-                backoff = (backoff * 2).min(Duration::from_secs(5));
+                backoff = (backoff * 2).min(tuning.backoff_max);
             }
         }
         shared.changed.notify_all();

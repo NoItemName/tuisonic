@@ -5,18 +5,22 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use acli_domain::{PlayState, PlayerEvent, PlayerStatus, Track};
-use reqwest::blocking::Client;
 
+use crate::Tuning;
 use crate::deck::{Deck, Msg};
-use crate::http::Tap;
-use crate::output::{self, Controls, Output};
+use crate::http::{Http, Tap};
+use crate::output::{Backend, Controls, Output};
 use crate::wave::{Shown, Waves};
 
-/// How long before the end the prepared track starts loading.
-const PRELOAD: Duration = Duration::from_secs(8);
-/// How long the device may skip callbacks while playing before it is reopened.
-const SILENCE: Duration = Duration::from_secs(2);
-
+/// What the engine thread is started with.
+pub(crate) struct Setup {
+    pub(crate) controls: Arc<Controls>,
+    pub(crate) status: Arc<Mutex<PlayerStatus>>,
+    pub(crate) wave: Shown,
+    pub(crate) events: Sender<PlayerEvent>,
+    pub(crate) backend: Box<dyn Backend>,
+    pub(crate) tuning: Tuning,
+}
 pub(crate) enum Command {
     Play(Track),
     Prepare(Option<Track>),
@@ -47,7 +51,9 @@ struct Slot {
 }
 
 struct Engine {
-    client: Client,
+    http: Http,
+    backend: Box<dyn Backend>,
+    tuning: Tuning,
     controls: Arc<Controls>,
     status: Arc<Mutex<PlayerStatus>>,
     events: Sender<PlayerEvent>,
@@ -69,20 +75,25 @@ struct Engine {
 /// Opens the device and runs until shutdown. `ready` receives the outcome of opening.
 pub(crate) fn run(
     commands: &Receiver<Command>,
-    controls: Arc<Controls>,
-    status: Arc<Mutex<PlayerStatus>>,
-    wave: Shown,
-    events: Sender<PlayerEvent>,
+    setup: Setup,
     ready: &Sender<Result<(), crate::PlayerError>>,
 ) {
-    let client = match crate::http::client() {
+    let Setup {
+        controls,
+        status,
+        wave,
+        events,
+        backend,
+        tuning,
+    } = setup;
+    let http = match Http::new(&tuning) {
         Ok(c) => c,
         Err(e) => {
             let _ = ready.send(Err(crate::PlayerError::Http(e.without_url().to_string())));
             return;
         }
     };
-    let out = match output::open(&controls) {
+    let out = match backend.open(&controls) {
         Ok(o) => o,
         Err(e) => {
             let _ = ready.send(Err(crate::PlayerError::Output(e)));
@@ -95,7 +106,9 @@ pub(crate) fn run(
         .sample_rate = out.rate;
     let _ = ready.send(Ok(()));
     let mut engine = Engine {
-        client,
+        http,
+        backend,
+        tuning,
         controls,
         status,
         events,
@@ -106,7 +119,7 @@ pub(crate) fn run(
         prepared: None,
         reopened: None,
         beat: (0, Instant::now()),
-        waves: Waves::new(wave),
+        waves: Waves::new(wave, tuning.wave_every),
     };
     loop {
         match commands.recv_timeout(Duration::from_millis(10)) {
@@ -138,7 +151,7 @@ impl Engine {
     }
 
     fn spawn(&self, track: &Track, at: Duration) -> Deck {
-        Deck::spawn(&self.client, track, self.out.rate, self.out.channels, at)
+        Deck::spawn(&self.http, track, self.out.rate, self.out.channels, at)
     }
 
     fn handle(&mut self, command: Command) {
@@ -273,7 +286,7 @@ impl Engine {
         if beats != self.beat.0 {
             self.beat = (beats, Instant::now());
         }
-        let silent = self.current.is_some() && self.beat.1.elapsed() >= SILENCE;
+        let silent = self.current.is_some() && self.beat.1.elapsed() >= self.tuning.silence;
         if silent || self.out.dead.load(Ordering::SeqCst) {
             self.reopen();
             self.beat.1 = Instant::now();
@@ -322,7 +335,7 @@ impl Engine {
         let soon = current.ended
             || current
                 .duration
-                .is_none_or(|d| d.saturating_sub(position) < PRELOAD);
+                .is_none_or(|d| d.saturating_sub(position) < self.tuning.preload);
         if soon
             && self.next.is_none()
             && let Some((track, None)) = &self.prepared
@@ -363,12 +376,12 @@ impl Engine {
         }
         let recent = self
             .reopened
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+            .is_some_and(|t| t.elapsed() < self.tuning.reopen_window);
         self.reopened = Some(Instant::now());
         let opened = if recent {
             Err("the device keeps failing".to_owned())
         } else {
-            output::open(&self.controls)
+            self.backend.open(&self.controls)
         };
         match opened {
             Ok(out) => {

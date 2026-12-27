@@ -8,12 +8,11 @@ use std::thread;
 use std::time::Duration;
 
 use acli_domain::Track;
-use reqwest::blocking::Client;
 use symphonia::core::formats::SeekMode;
 
 use crate::convert::Convert;
 use crate::dec::Dec;
-use crate::http::{Source, Tap};
+use crate::http::{Http, Source, Tap};
 
 /// Chunks decoded ahead of the output ring.
 const AHEAD: usize = 4;
@@ -39,7 +38,7 @@ pub(crate) struct Deck {
 impl Deck {
     /// Starts loading `track` at `start`, converting to the given device format.
     pub(crate) fn spawn(
-        client: &Client,
+        http: &Http,
         track: &Track,
         rate: u32,
         channels: usize,
@@ -55,7 +54,7 @@ impl Deck {
             rate,
             channels,
         };
-        let (client, track) = (client.clone(), track.clone());
+        let (http, track) = (http.clone(), track.clone());
         if !start.is_zero() {
             let _ = seeks.send((0, start));
         }
@@ -63,7 +62,7 @@ impl Deck {
         let _ = thread::Builder::new()
             .name("acli-decode".into())
             .spawn(move || {
-                if let Err(e) = worker.run(client, &track) {
+                if let Err(e) = worker.run(http, &track) {
                     worker.send_last(Msg::Failed(e));
                 }
             });
@@ -105,8 +104,8 @@ impl Worker {
         }
     }
 
-    fn run(&self, client: Client, track: &Track) -> Result<(), String> {
-        let (source, mime) = Source::open(client, track.url.clone(), self.cancel.clone())
+    fn run(&self, http: Http, track: &Track) -> Result<(), String> {
+        let (source, mime) = Source::open(http, track.url.clone(), self.cancel.clone())
             .map_err(|e| e.to_string())?;
         let progress = source.progress();
         self.send_last(Msg::Tap(source.tap()));
