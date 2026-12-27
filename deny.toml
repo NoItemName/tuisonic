@@ -2,6 +2,12 @@
 
 [advisories]
 yanked = "deny"
+ignore = [
+    # Any program in the session can cut us off from D-Bus: media keys and maybe
+    # the keyring stop working, playback goes on. Fixed in zbus 6, which souvlaki
+    # and secret-service do not accept yet. Remove once they do.
+    { id = "RUSTSEC-2026-0724", reason = "no compatible fixed version; only media keys and keyring are affected" },
+]
 
 [licenses]
 allow = [
