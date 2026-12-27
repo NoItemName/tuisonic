@@ -1,6 +1,121 @@
-//! Audio decoding, output and analysis.
+//! Audio decoding, output and analysis for playback.
 
 mod convert;
 mod dec;
+mod deck;
+mod engine;
 mod http;
 mod output;
+
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use acli_domain::{PlayState, Player, PlayerEvent, PlayerStatus, Track};
+
+use crate::engine::Command;
+use crate::output::Controls;
+
+/// Why the player could not be created.
+#[derive(Debug, thiserror::Error)]
+pub enum PlayerError {
+    /// No usable audio output.
+    #[error("audio output: {0}")]
+    Output(String),
+    /// The HTTP client could not be built.
+    #[error("http client: {0}")]
+    Http(String),
+    /// The player thread could not be started.
+    #[error("cannot start the player thread: {0}")]
+    Thread(String),
+}
+
+/// A [`Player`] that decodes in-process and plays on the default output device.
+pub struct NativePlayer {
+    commands: Sender<Command>,
+    controls: Arc<Controls>,
+    status: Arc<Mutex<PlayerStatus>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl NativePlayer {
+    /// Opens the output device and starts the player threads.
+    pub fn new() -> Result<(Self, Receiver<PlayerEvent>), PlayerError> {
+        const VOLUME: f32 = 0.8;
+        let (commands, command_rx) = channel();
+        let (events, event_rx) = channel();
+        let (ready, opened) = channel();
+        let controls = Arc::new(Controls::new(VOLUME));
+        let status = Arc::new(Mutex::new(PlayerStatus::default()));
+        let (c, s) = (controls.clone(), status.clone());
+        let thread = thread::Builder::new()
+            .name("acli-player".into())
+            .spawn(move || engine::run(&command_rx, c, s, events, &ready))
+            .map_err(|e| PlayerError::Thread(e.to_string()))?;
+        opened.recv().map_err(|e| PlayerError::Thread(e.to_string()))??;
+        Ok((Self { commands, controls, status, thread: Some(thread) }, event_rx))
+    }
+
+    fn send(&self, command: Command) {
+        // The engine only disappears on drop.
+        let _ = self.commands.send(command);
+    }
+}
+
+impl Drop for NativePlayer {
+    fn drop(&mut self) {
+        self.send(Command::Shutdown);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Player for NativePlayer {
+    fn play(&self, track: Track) {
+        self.controls.paused.store(false, Ordering::Relaxed);
+        self.send(Command::Play(track));
+    }
+
+    fn prepare_next(&self, track: Option<Track>) {
+        self.send(Command::Prepare(track));
+    }
+
+    fn pause(&self) {
+        self.controls.paused.store(true, Ordering::Relaxed);
+    }
+
+    fn resume(&self) {
+        self.controls.paused.store(false, Ordering::Relaxed);
+    }
+
+    fn stop(&self) {
+        self.send(Command::Stop);
+    }
+
+    fn seek(&self, position: Duration) {
+        self.send(Command::Seek(position));
+    }
+
+    fn set_volume(&self, volume: f32) {
+        let v = if volume.is_nan() { 0.0 } else { volume.clamp(0.0, 1.0) };
+        self.controls.volume.store(v.to_bits(), Ordering::Relaxed);
+    }
+
+    fn status(&self) -> PlayerStatus {
+        let mut status = *self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        status.volume = self.controls.volume();
+        status
+    }
+
+    fn samples(&self, out: &mut [f32]) {
+        match self.status().state {
+            PlayState::Playing | PlayState::Loading if !self.controls.paused.load(Ordering::Relaxed) => {
+                self.controls.read_tap(out);
+            }
+            _ => out.fill(0.0),
+        }
+    }
+}
