@@ -12,7 +12,8 @@ struct Resample {
     delay: usize,
     frames_in: u64,
     frames_out: u64,
-    ratio: f64,
+    /// Output sample rate.
+    rate: u32,
 }
 
 /// Turns decoded audio into the device's rate and channel count.
@@ -43,7 +44,7 @@ impl Convert {
                 input: Vec::new(),
                 frames_in: 0,
                 frames_out: 0,
-                ratio: f64::from(rate) / f64::from(source.0),
+                rate,
                 fft,
             })
         };
@@ -91,7 +92,9 @@ impl Convert {
         let Some(r) = &mut self.resample else {
             return Ok(());
         };
-        let expected = (r.frames_in as f64 * r.ratio).ceil() as u64;
+        // In integers: a float ratio can round a whole result up by one frame.
+        let (from, rate) = (u64::from(self.source.0), u64::from(r.rate));
+        let expected = (r.frames_in * rate).div_ceil(from);
         let mut valid = r.input.len() / to;
         while r.frames_out < expected {
             r.input.resize(r.fft.input_frames_next() * to, 0.0);
