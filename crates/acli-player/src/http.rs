@@ -1,7 +1,7 @@
 //! Progressive download into an anonymous temp file, readable while it fills.
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -88,6 +88,23 @@ struct Shared {
     closed: AtomicBool,
 }
 
+/// Lets a seek interrupt a read that is waiting for the network.
+#[derive(Default)]
+pub(crate) struct Seeking {
+    /// Off while the stream is being probed, which must not be interrupted.
+    pub(crate) armed: AtomicBool,
+    /// Epoch of the last seek asked for, and of the one being carried out.
+    pub(crate) asked: AtomicU32,
+    pub(crate) taken: AtomicU32,
+}
+
+impl Seeking {
+    /// Whether a seek is waiting for the reader to give up what it is doing.
+    pub(crate) fn pending(&self) -> bool {
+        self.armed.load(SeqCst) && self.asked.load(SeqCst) != self.taken.load(SeqCst)
+    }
+}
+
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -115,6 +132,8 @@ pub(crate) struct Source {
     pos: u64,
     /// Set on a secondary reader: it never steers or cancels the download.
     passive: Option<Arc<AtomicBool>>,
+    /// Set on the playback reader by its deck.
+    seeking: Option<Arc<Seeking>>,
 }
 
 /// A handle from which secondary readers of a download are made.
@@ -122,6 +141,12 @@ pub(crate) struct Source {
 pub(crate) struct Tap(Arc<Shared>);
 
 impl Tap {
+    /// How many readers and threads still hold the download.
+    #[cfg(test)]
+    pub(crate) fn holders(&self) -> usize {
+        Arc::strong_count(&self.0)
+    }
+
     /// Whether both come from the same download.
     pub(crate) fn same(&self, other: &Tap) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -135,6 +160,7 @@ impl Tap {
                 shared: self.0.clone(),
                 pos: 0,
                 passive: Some(stop),
+                seeking: None,
             },
             mime,
         )
@@ -201,6 +227,7 @@ impl Source {
                 shared,
                 pos: 0,
                 passive: None,
+                seeking: None,
             },
             mime,
         ))
@@ -209,6 +236,11 @@ impl Source {
     /// A handle for secondary readers.
     pub(crate) fn tap(&self) -> Tap {
         Tap(self.shared.clone())
+    }
+
+    /// Reads that would wait for data fail once a seek is pending.
+    pub(crate) fn interrupt_on(&mut self, seeking: Arc<Seeking>) {
+        self.seeking = Some(seeking);
     }
 
     /// A handle to query download progress after the source is given away.
@@ -252,6 +284,9 @@ impl Read for Source {
             // A secondary reader can use what is left on disk, but nothing more will come.
             if self.shared.cancelled() {
                 return Err(cancelled_error());
+            }
+            if self.seeking.as_ref().is_some_and(|k| k.pending()) {
+                return Err(io::Error::other("interrupted by a seek"));
             }
             if self.passive.is_none()
                 && s.ranges_ok

@@ -1,6 +1,6 @@
 //! One thread per loaded track: download, decode and convert.
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::mpsc::{
     Receiver, Sender, SyncSender, TryRecvError, TrySendError, channel, sync_channel,
 };
@@ -12,7 +12,7 @@ use symphonia::core::formats::SeekMode;
 
 use crate::convert::Convert;
 use crate::dec::Dec;
-use crate::http::{Http, Source, Tap};
+use crate::http::{Http, Seeking, Source, Tap};
 
 /// Chunks decoded ahead of the output ring.
 const AHEAD: usize = 4;
@@ -32,6 +32,7 @@ pub(crate) enum Msg {
 pub(crate) struct Deck {
     pub(crate) msgs: Receiver<Msg>,
     seeks: Sender<(u32, Duration)>,
+    seeking: Arc<Seeking>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -47,9 +48,11 @@ impl Deck {
         let (msg_tx, msgs) = sync_channel(AHEAD);
         let (seeks, seek_rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
+        let seeking = Arc::new(Seeking::default());
         let worker = Worker {
             msgs: msg_tx,
             seeks: seek_rx,
+            seeking: seeking.clone(),
             cancel: cancel.clone(),
             rate,
             channels,
@@ -69,12 +72,15 @@ impl Deck {
         Self {
             msgs,
             seeks,
+            seeking,
             cancel,
         }
     }
 
     /// Jumps within the track; audio that follows carries `epoch`.
     pub(crate) fn seek(&self, epoch: u32, to: Duration) {
+        // Before sending, so the worker never takes a seek nobody asked for.
+        self.seeking.asked.store(epoch, SeqCst);
         let _ = self.seeks.send((epoch, to));
     }
 }
@@ -88,6 +94,7 @@ impl Drop for Deck {
 struct Worker {
     msgs: SyncSender<Msg>,
     seeks: Receiver<(u32, Duration)>,
+    seeking: Arc<Seeking>,
     cancel: Arc<AtomicBool>,
     rate: u32,
     channels: usize,
@@ -105,12 +112,14 @@ impl Worker {
     }
 
     fn run(&self, http: Http, track: &Track) -> Result<(), String> {
-        let (source, mime) = Source::open(http, track.url.clone(), self.cancel.clone())
+        let (mut source, mime) = Source::open(http, track.url.clone(), self.cancel.clone())
             .map_err(|e| e.to_string())?;
+        source.interrupt_on(self.seeking.clone());
         let progress = source.progress();
         self.send_last(Msg::Tap(source.tap()));
         let fail = |e: symphonia::core::errors::Error| format!("cannot decode: {e}");
         let mut dec = Dec::open(Box::new(source), &mime, track.suffix.as_deref()).map_err(fail)?;
+        self.seeking.armed.store(true, SeqCst);
         let duration = dec.duration_secs();
         if let Some(d) = duration {
             self.send_last(Msg::Duration(Duration::from_secs_f64(d)));
@@ -124,6 +133,7 @@ impl Worker {
             match self.seeks.try_recv() {
                 Ok((new_epoch, to)) => {
                     epoch = new_epoch;
+                    self.seeking.taken.store(epoch, SeqCst);
                     pending = None;
                     convert = None;
                     ended = false;
@@ -139,7 +149,8 @@ impl Worker {
                     } else {
                         SeekMode::Accurate
                     };
-                    if dec.seek(secs, mode).is_err() {
+                    // A newer seek cuts this one short; that is not a failure.
+                    if dec.seek(secs, mode).is_err() && !self.seeking.pending() {
                         // Past the last packet: treat it as the end of the track.
                         if duration.is_some_and(|d| secs >= d - 0.5) {
                             ended = true;
@@ -164,7 +175,12 @@ impl Worker {
             } else if ended {
                 thread::sleep(Duration::from_millis(20));
             } else {
-                let more = dec.next(&mut pcm, &mut tmp).map_err(fail)?;
+                let more = dec.next(&mut pcm, &mut tmp);
+                // Whatever came out belongs before the seek, even an error.
+                if self.seeking.pending() {
+                    continue;
+                }
+                let more = more.map_err(fail)?;
                 let mut out = Vec::new();
                 if more {
                     let source = (dec.rate, dec.channels);
