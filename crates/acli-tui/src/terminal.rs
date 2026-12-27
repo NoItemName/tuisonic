@@ -3,7 +3,6 @@
 
 use std::{
     io,
-    path::PathBuf,
     sync::{Arc, Mutex, mpsc::Receiver},
     thread::{self, ThreadId},
     time::{Duration, Instant},
@@ -51,11 +50,6 @@ fn graphics() -> cover::Graphics {
         .ok()
         .filter(|p| p.protocol_type() != ProtocolType::Halfblocks);
     cover::Graphics::new(picker)
-}
-
-/// Where the user's own art lives.
-fn personal_art() -> Option<PathBuf> {
-    directories::BaseDirs::new().map(|d| d.data_dir().join("airsonic-cli"))
 }
 
 /// Panics of threads other than the one that draws. Those do not end the
@@ -121,7 +115,7 @@ pub fn run(
     // Before anything reads the terminal: the answer comes on standard input.
     let graphics = graphics();
     let result = execute!(io::stdout(), EnableMouseCapture, EnableFocusChange).and_then(|()| {
-        let scenery = stage::Scenery::load(personal_art().as_deref());
+        let scenery = stage::Scenery::load(memory.art.as_deref());
         let mut shell = Shell::new(source, player, runtime, scenery, Instant::now());
         shell.remote = remote;
         shell.recall(memory);

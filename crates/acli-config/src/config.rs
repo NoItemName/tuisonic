@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::dirs;
 use crate::error::ConfigError;
 
-pub(crate) const APP_DIR: &str = "airsonic-cli";
 const FILE_NAME: &str = "config.toml";
 const ENV_URL: &str = "AIRSONIC_URL";
 const ENV_USER: &str = "AIRSONIC_USER";
@@ -42,8 +42,8 @@ pub struct Config {
 impl Config {
     /// Path of the file: `<config dir>/airsonic-cli/config.toml` (`~/.config/...` on Linux).
     pub fn path() -> Result<PathBuf, ConfigError> {
-        let dirs = directories::BaseDirs::new().ok_or(ConfigError::NoConfigDir)?;
-        Ok(dirs.config_dir().join(APP_DIR).join(FILE_NAME))
+        let dir = dirs::config_dir().ok_or(ConfigError::NoConfigDir)?;
+        Ok(dir.join(FILE_NAME))
     }
 
     /// Loads the file; a missing file yields an empty configuration.

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{APP_DIR, write_atomic};
+use crate::config::write_atomic;
+use crate::dirs;
 use crate::error::ConfigError;
 
 const FILE_NAME: &str = "preferences.toml";
@@ -37,12 +38,10 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    /// `<state dir>/airsonic-cli/preferences.toml`, or the local data dir where
-    /// there is no state dir.
+    /// `<state dir>/airsonic-cli/preferences.toml`.
     fn path() -> Result<PathBuf, ConfigError> {
-        let dirs = directories::BaseDirs::new().ok_or(ConfigError::NoConfigDir)?;
-        let base = dirs.state_dir().unwrap_or_else(|| dirs.data_local_dir());
-        Ok(base.join(APP_DIR).join(FILE_NAME))
+        let dir = dirs::state_dir().ok_or(ConfigError::NoConfigDir)?;
+        Ok(dir.join(FILE_NAME))
     }
 
     /// Loads the file. Anything wrong with it means defaults.

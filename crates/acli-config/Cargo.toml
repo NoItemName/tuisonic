@@ -12,7 +12,6 @@ description = "Configuration: TOML files, paths and credentials."
 workspace = true
 
 [dependencies]
-directories = "6"
 keyring = "4"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }

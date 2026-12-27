@@ -388,6 +388,7 @@ fn memory(settings: Settings, still: bool) -> (Memory, Saved) {
     let memory = Memory {
         settings,
         still,
+        art: None,
         save: Box::new(move |s| sink.borrow_mut().push(s.clone())),
     };
     (memory, saved)

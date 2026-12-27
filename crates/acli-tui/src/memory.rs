@@ -1,6 +1,9 @@
 //! Keeps the remembered choices up to date.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use acli_app::Settings;
 
@@ -13,6 +16,8 @@ pub struct Memory {
     pub settings: Settings,
     /// Start without animations, this run only.
     pub still: bool,
+    /// Directory with the user's own art, which may not exist.
+    pub art: Option<PathBuf>,
     /// Stores the choices; called only when they change.
     pub save: Box<dyn FnMut(&Settings)>,
 }

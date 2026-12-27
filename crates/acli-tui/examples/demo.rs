@@ -312,6 +312,7 @@ fn main() -> std::io::Result<()> {
     let memory = acli_tui::Memory {
         settings: Default::default(),
         still: false,
+        art: None,
         save: Box::new(|_| {}),
     };
     acli_tui::run(

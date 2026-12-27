@@ -16,7 +16,6 @@ acli-app.workspace = true
 acli-art.workspace = true
 acli-domain.workspace = true
 crossterm = "0.29"
-directories = "6"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 ratatui = "0.30"
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }

@@ -77,10 +77,12 @@ fn the_interface_starts_from_what_was_saved_and_stores_changes() {
     };
     let stored = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&stored);
-    let mut memory = memory(saved, 0.8, Some("1".into()), move |p| {
+    let art = Some(PathBuf::from("/art"));
+    let mut memory = memory(saved, 0.8, Some("1".into()), art.clone(), move |p| {
         sink.borrow_mut().push(p)
     });
     assert_eq!(memory.settings.volume, 0.4);
+    assert_eq!(memory.art, art);
     assert!(memory.still);
 
     let mut changed = memory.settings.clone();

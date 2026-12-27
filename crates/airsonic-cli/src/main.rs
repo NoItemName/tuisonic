@@ -69,6 +69,7 @@ fn interface(source: Arc<dyn MusicSource>, runtime: &tokio::runtime::Runtime) ->
         Preferences::load(),
         player.status().volume,
         std::env::var_os("NO_MOTION"),
+        acli_config::data_dir(),
         // Failing to remember is not worth interrupting the music.
         |preferences| drop(preferences.save()),
     );

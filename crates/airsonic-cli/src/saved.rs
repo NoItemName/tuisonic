@@ -1,6 +1,7 @@
 //! What is remembered between sessions, and its form on disk.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use acli_app::{Motion, Repeat, Settings, Viz};
 use acli_config::Preferences;
@@ -80,11 +81,13 @@ pub(crate) fn memory(
     saved: Preferences,
     volume: f32,
     still: Option<OsString>,
+    art: Option<PathBuf>,
     mut store: impl FnMut(Preferences) + 'static,
 ) -> Memory {
     Memory {
         settings: settings(saved, volume),
         still: no_motion(still),
+        art,
         save: Box::new(move |settings| store(preferences(settings))),
     }
 }
