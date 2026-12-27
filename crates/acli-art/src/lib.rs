@@ -6,10 +6,18 @@ use std::time::Duration;
 
 use ratatui::{buffer::Buffer, layout::Rect};
 
+mod canvas;
+mod draw;
+mod effects;
 mod library;
+mod motion;
 mod random;
 
+use canvas::Canvas;
+use draw::{Bounds, Placement};
+use effects::Sky;
 use library::Library;
+use motion::Motion;
 use random::{Picker, Rng};
 
 /// What the character should be doing.
@@ -75,6 +83,8 @@ pub struct Stage {
     rng: Rng,
     character: Picker,
     scene: Picker,
+    motion: Motion,
+    canvas: Canvas,
 }
 
 impl Stage {
@@ -148,7 +158,55 @@ impl Stage {
         audio: &Audio,
         now: Duration,
     ) {
-        let _ = (buf, area, character_area, mood, audio, now);
+        self.motion.update(audio, now);
+        let visible = area.intersection(buf.area);
+        if visible.is_empty() {
+            return;
+        }
+        let canvas = &mut self.canvas;
+        canvas.reset(i32::from(area.width), i32::from(area.height) * 2);
+
+        let scene = self
+            .scene
+            .current
+            .as_ref()
+            .and_then(|name| self.library.scenes.get(name));
+        let art = self
+            .character
+            .current
+            .as_ref()
+            .and_then(|name| self.library.characters.get(name));
+        let stage = scene.map(|scene| Sky {
+            scene,
+            place: Placement::new(scene, canvas),
+            motion: &self.motion,
+        });
+        if let Some(sky) = &stage {
+            sky.place.backdrop(canvas, sky.scene, &self.motion);
+            sky.behind(canvas);
+        }
+
+        // A scene without ground has no room for a character nobody asked for.
+        let welcome = scene.is_none_or(|s| s.ground.is_some()) || self.character.pinned;
+        if let Some(art) = art.filter(|_| welcome) {
+            let inner = character_area.intersection(area);
+            let left = i32::from(inner.x.saturating_sub(area.x));
+            let top = i32::from(inner.y.saturating_sub(area.y)) * 2;
+            let bounds = Bounds {
+                left,
+                top,
+                right: left + i32::from(inner.width),
+                bottom: top + i32::from(inner.height) * 2,
+            };
+            let ground = stage.as_ref().and_then(|s| s.place.ground(s.scene));
+            draw::character(canvas, art, bounds, ground, mood, &self.motion);
+        }
+
+        if let Some(sky) = &stage {
+            sky.in_front(canvas);
+            sky.place.foreground(canvas, sky.scene, self.motion.now);
+        }
+        canvas.flush(buf, area);
     }
 
     fn picker(&self, kind: Kind) -> &Picker {
