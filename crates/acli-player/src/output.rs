@@ -19,8 +19,6 @@ pub(crate) struct Controls {
     pub(crate) flushed: AtomicU64,
     /// Frames taken from the ring since the stream was opened.
     pub(crate) consumed: AtomicU64,
-    /// The device stopped working.
-    pub(crate) dead: AtomicBool,
     /// Callbacks so far; standing still means the device went away silently.
     pub(crate) beats: AtomicU64,
     tap: Box<[AtomicU32]>,
@@ -35,7 +33,6 @@ impl Controls {
             flush: AtomicU64::new(0),
             flushed: AtomicU64::new(0),
             consumed: AtomicU64::new(0),
-            dead: AtomicBool::new(false),
             beats: AtomicU64::new(0),
             tap: (0..TAP).map(|_| AtomicU32::new(0)).collect(),
             tap_at: AtomicUsize::new(0),
@@ -65,6 +62,9 @@ pub(crate) struct Output {
     pub(crate) ring: rtrb::Producer<f32>,
     pub(crate) rate: u32,
     pub(crate) channels: usize,
+    /// This stream stopped working. Per stream, so a late error from a
+    /// replaced one cannot condemn its successor.
+    pub(crate) dead: Arc<AtomicBool>,
     _stream: Stream,
 }
 
@@ -76,31 +76,31 @@ pub(crate) fn open(controls: &Arc<Controls>) -> Result<Output, String> {
     let (rate, channels) = (config.sample_rate, usize::from(config.channels));
     let (ring, consumer) = rtrb::RingBuffer::new(rate as usize * channels);
     controls.consumed.store(0, Ordering::SeqCst);
-    controls.dead.store(false, Ordering::SeqCst);
-    let c = controls.clone();
+    let dead = Arc::new(AtomicBool::new(false));
+    let (c, d) = (controls.clone(), dead.clone());
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, config, c, consumer),
-        SampleFormat::F64 => build::<f64>(&device, config, c, consumer),
-        SampleFormat::I16 => build::<i16>(&device, config, c, consumer),
-        SampleFormat::U16 => build::<u16>(&device, config, c, consumer),
-        SampleFormat::I32 => build::<i32>(&device, config, c, consumer),
+        SampleFormat::F32 => build::<f32>(&device, config, c, d, consumer),
+        SampleFormat::F64 => build::<f64>(&device, config, c, d, consumer),
+        SampleFormat::I16 => build::<i16>(&device, config, c, d, consumer),
+        SampleFormat::U16 => build::<u16>(&device, config, c, d, consumer),
+        SampleFormat::I32 => build::<i32>(&device, config, c, d, consumer),
         other => Err(format!("unsupported sample format {other}")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
-    Ok(Output { ring, rate, channels, _stream: stream })
+    Ok(Output { ring, rate, channels, dead, _stream: stream })
 }
 
 fn build<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: StreamConfig,
     controls: Arc<Controls>,
+    dead: Arc<AtomicBool>,
     mut ring: rtrb::Consumer<f32>,
 ) -> Result<Stream, String> {
     let channels = usize::from(config.channels).max(1);
     // A full volume swing takes 10 ms.
     let step = 100.0 / config.sample_rate.max(1) as f32;
     let mut gain = controls.volume().powi(3);
-    let errors = controls.clone();
     device
         .build_output_stream(
             config,
@@ -139,7 +139,7 @@ fn build<T: SizedSample + FromSample<f32>>(
             },
             move |e| {
                 if !matches!(e.kind(), ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied) {
-                    errors.dead.store(true, Ordering::SeqCst);
+                    dead.store(true, Ordering::SeqCst);
                 }
             },
             None,

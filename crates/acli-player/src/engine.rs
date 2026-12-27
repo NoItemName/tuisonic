@@ -261,7 +261,7 @@ impl Engine {
             self.beat = (beats, Instant::now());
         }
         let silent = self.current.is_some() && self.beat.1.elapsed() >= SILENCE;
-        if silent || self.controls.dead.load(Ordering::SeqCst) {
+        if silent || self.out.dead.load(Ordering::SeqCst) {
             self.reopen();
             self.beat.1 = Instant::now();
         }
@@ -355,7 +355,7 @@ impl Engine {
                 });
             }
             Err(e) => {
-                self.controls.dead.store(false, Ordering::SeqCst);
+                self.out.dead.store(false, Ordering::SeqCst);
                 self.prepared = None;
                 if let Some(c) = current {
                     let message = format!("audio output lost: {e}");
