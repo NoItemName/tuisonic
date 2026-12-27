@@ -139,6 +139,23 @@ cargo deny check   # requiere cargo-deny
   no con una red mala ni con auriculares reales.
 - Los comandos `doctor`, `servers`, `completions` y `art` todavía no existen.
 
+## Créditos
+
+airsonic-cli se apoya en el trabajo de otras personas. Entre las bibliotecas
+que usa están:
+
+| Biblioteca | Para qué | Licencia |
+|---|---|---|
+| [ratatui](https://github.com/ratatui/ratatui) | Interfaz en la terminal | MIT |
+| [ratatui-image](https://github.com/ratatui/ratatui-image) | Tapas de los álbumes | MIT |
+| [symphonia](https://github.com/pdeljanov/Symphonia) | Decodificar el audio | MPL-2.0 |
+| [cpal](https://github.com/RustAudio/cpal) | Salida de audio | Apache-2.0 |
+| [rubato](https://github.com/HEnquist/rubato) | Cambiar la frecuencia de muestreo | MIT o Apache-2.0 |
+| [zbus](https://github.com/z-galaxy/zbus) | D-Bus | MIT |
+
+La lista completa está en `Cargo.lock`. El arte incluido indica su autor y su
+licencia en el `sprite.toml` o `scene.toml` de cada dibujo.
+
 ## Licencia
 
 Copyright (C) 2026 NoItemName
