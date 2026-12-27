@@ -164,6 +164,7 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
     match event {
         PlayerEvent::Started(token) => {
             state.failures = 0;
+            state.queue.clear_broken();
             if current != Some(token)
                 && let Some(i) = state.queue.index_of(token)
             {
@@ -173,14 +174,28 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
         }
         PlayerEvent::Finished(token) if current == Some(token) => {
             match state.queue.step(1, false) {
-                Some(i) => play_index(state, i, fx),
-                None => stop(state, fx),
+                Some(i) if state.failures < 3 => play_index(state, i, fx),
+                _ => {
+                    state.failures = 0;
+                    state.queue.clear_broken();
+                    stop(state, fx);
+                }
             }
         }
         PlayerEvent::Finished(_) => {}
         PlayerEvent::Failed(token, message) => {
             toast(state, format!("No se pudo reproducir: {message}"));
             if current != Some(token) {
+                // The prepared track failed: skip it and let the current one finish.
+                if state.queue.following().is_some_and(|e| e.token == token) {
+                    state.failures += 1;
+                    state.queue.mark_broken(token);
+                    if state.failures < 3 {
+                        prepare(state, fx);
+                    } else {
+                        fx.push(Effect::PrepareNext(None));
+                    }
+                }
                 return;
             }
             state.failures += 1;

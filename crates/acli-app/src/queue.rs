@@ -34,6 +34,8 @@ pub struct Queue {
     pub repeat: Repeat,
     /// Tokens in playback order.
     order: Vec<u64>,
+    /// Tokens that failed to load; automatic advance passes over them.
+    broken: Vec<u64>,
     last_token: u64,
     seed: u64,
 }
@@ -128,6 +130,16 @@ impl Queue {
         was_current
     }
 
+    /// Makes automatic advance pass over the entry with `token`.
+    pub fn mark_broken(&mut self, token: u64) {
+        self.broken.push(token);
+    }
+
+    /// Forgets the failed entries.
+    pub fn clear_broken(&mut self) {
+        self.broken.clear();
+    }
+
     /// Index `delta` steps away in playback order. `manual` ignores repeat-one.
     pub fn step(&self, delta: isize, manual: bool) -> Option<usize> {
         let current = self.current_entry()?;
@@ -142,6 +154,14 @@ impl Queue {
                 return None;
             }
             to = to.rem_euclid(len);
+        }
+        if !manual {
+            while self.order.get(to as usize).is_some_and(|t| self.broken.contains(t)) {
+                to += delta.signum();
+                if to >= len && self.repeat != Repeat::Off && self.broken.len() < self.order.len() {
+                    to = 0;
+                }
+            }
         }
         self.index_of(*self.order.get(to as usize)?)
     }

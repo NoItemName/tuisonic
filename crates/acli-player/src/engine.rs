@@ -260,9 +260,12 @@ impl Engine {
             self.current = Some(current);
         }
 
+        // A next track that failed before queuing audio is dropped, so the current
+        // one still ends with `Finished`.
+        self.next.take_if(|n| n.failed && n.start.is_none());
+
         let consumed = self.controls.consumed.load(Ordering::Acquire);
-        // A next track that failed without audio takes over once the queue drains.
-        let audible = |n: &Slot| n.start.map_or(n.failed && consumed >= self.pushed, |s| consumed > s);
+        let audible = |n: &Slot| n.start.is_some_and(|s| consumed > s);
         if self.next.as_ref().is_some_and(audible) {
             self.current = self.next.take();
         }
