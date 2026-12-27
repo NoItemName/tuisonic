@@ -5,6 +5,7 @@ mod cover;
 mod keys;
 mod memory;
 mod stage;
+mod terminal;
 mod ui;
 mod viz;
 mod wave;
@@ -24,15 +25,10 @@ use acli_domain::{
     AlbumOrder, CoverId, MusicSource, PlayState, Player, PlayerEvent, SearchResults, Song,
     SourceError, Track,
 };
-use crossterm::{
-    event::{
-        self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
-        Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
-    },
-    execute,
-};
+use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
-    DefaultTerminal,
+    Terminal,
+    backend::Backend,
     layout::{Position, Rect, Size},
 };
 use ratatui_image::protocol::Protocol;
@@ -57,6 +53,7 @@ enum Reply {
 }
 
 pub use memory::Memory;
+pub use terminal::run;
 
 /// Control of the running interface from outside, such as the desktop's.
 pub trait Remote {
@@ -66,36 +63,24 @@ pub trait Remote {
     fn publish(&mut self, state: &State);
 }
 
-/// Runs the interface until the user quits. The terminal is restored on exit,
-/// on error and on panic.
-pub fn run(
-    source: Arc<dyn MusicSource>,
-    player: Arc<dyn Player>,
-    events: Receiver<PlayerEvent>,
-    runtime: Handle,
-    remote: Option<Box<dyn Remote>>,
-    memory: Memory,
-) -> io::Result<()> {
-    let mut terminal = ratatui::try_init()?;
-    // ratatui restores the screen on panic; mouse capture is ours to undo.
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
-        previous(info);
-    }));
-    // Before anything reads the terminal: the answer comes on standard input.
-    let graphics = cover::Graphics::query();
-    let result = execute!(io::stdout(), EnableMouseCapture, EnableFocusChange).and_then(|()| {
-        let mut shell = Shell::new(source, player, runtime);
-        shell.remote = remote;
-        shell.recall(memory);
-        shell.graphics = graphics;
-        shell.main_loop(&mut terminal, &events)
-    });
-    let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
-    ratatui::try_restore()?;
-    result
+/// Terminal events and the clock that goes with them.
+trait Input {
+    fn now(&self) -> Instant;
+    /// Waits up to `timeout` for an event.
+    fn poll(&mut self, timeout: Duration) -> io::Result<bool>;
+    fn read(&mut self) -> io::Result<Event>;
 }
+
+/// What the loop remembers from one turn to the next.
+struct Pace {
+    dirty: bool,
+    last_frame: Instant,
+    last_tick: Instant,
+    shown: Shown,
+}
+
+/// The parts of the player that are on screen.
+type Shown = (PlayState, Option<u64>, u64, u32, Option<(u64, usize)>);
 
 /// Executes effects and owns everything with I/O.
 struct Shell {
@@ -125,17 +110,25 @@ struct Shell {
     /// Column of the seek bar while it is being dragged.
     dragging: Option<u16>,
     keeper: Option<memory::Keeper>,
+    /// The time of the current turn, as told by the input.
+    now: Instant,
+    started: Instant,
 }
 
 impl Shell {
-    fn new(source: Arc<dyn MusicSource>, player: Arc<dyn Player>, runtime: Handle) -> Self {
+    fn new(
+        source: Arc<dyn MusicSource>,
+        player: Arc<dyn Player>,
+        runtime: Handle,
+        (scenery, warnings): (stage::Scenery, Vec<String>),
+        now: Instant,
+    ) -> Self {
         let mut state = State::default();
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64);
         state.queue.set_seed(seed.unwrap_or(1));
         state.status = player.status();
-        let (scenery, warnings) = stage::Scenery::load();
         if !warnings.is_empty() {
             update(&mut state, Msg::Notice(warnings.join(" · ")));
         }
@@ -160,6 +153,8 @@ impl Shell {
             last_click: None,
             remote: None,
             keeper: None,
+            now,
+            started: now,
         }
     }
 
@@ -178,7 +173,8 @@ impl Shell {
 
     fn remember(&mut self, leaving: bool) {
         if let Some(keeper) = &mut self.keeper {
-            keeper.keep(self.state.settings(self.scenery.pinned()), leaving);
+            let settings = self.state.settings(self.scenery.pinned());
+            keeper.keep(settings, leaving, self.now);
         }
     }
 
@@ -284,153 +280,196 @@ impl Shell {
         changed
     }
 
-    fn main_loop(
+    fn main_loop<B: Backend>(
         mut self,
-        terminal: &mut DefaultTerminal,
+        terminal: &mut Terminal<B>,
         events: &Receiver<PlayerEvent>,
-    ) -> io::Result<()> {
+        input: &mut impl Input,
+    ) -> io::Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        let mut pace = self.start(input.now());
+        let mut result = Ok(());
+        while !self.state.quit && result.is_ok() {
+            result = self.turn(terminal, events, input, &mut pace);
+        }
+        // Also when the terminal failed: the choices are worth keeping.
+        self.graphics.clear();
+        self.remember(true);
+        result
+    }
+
+    fn start(&mut self, now: Instant) -> Pace {
+        self.tick_clock(now);
         self.dispatch(Msg::Init);
-        let mut dirty = true;
-        let mut last_frame = Instant::now();
-        let mut last_tick = Instant::now();
-        let mut shown = (PlayState::Stopped, None, 0, 0, None);
-        while !self.state.quit {
-            while let Ok(e) = events.try_recv() {
-                self.dispatch(Msg::Player(e));
-                dirty = true;
-            }
-            while let Ok(reply) = self.replies.1.try_recv() {
-                self.pending = self.pending.saturating_sub(1);
-                match reply {
-                    Reply::Loaded(g, result, lost) => {
-                        self.fetching = self.fetching.saturating_sub(1);
-                        self.offline = lost;
-                        self.dispatch(Msg::Loaded(g, result));
-                    }
-                    Reply::Cover(key, art) => self.covers.put(key, Some(*art)),
-                    Reply::Encoded(key, size, protocol) => self.graphics.done(&key, size, protocol),
+        Pace {
+            dirty: true,
+            last_frame: now,
+            last_tick: now,
+            shown: (PlayState::Stopped, None, 0, 0, None),
+        }
+    }
+
+    fn tick_clock(&mut self, now: Instant) {
+        self.now = now;
+        self.scenery.time = now.saturating_duration_since(self.started);
+    }
+
+    /// Lets the time since the last tick pass for toasts and the search.
+    fn tick(&mut self, pace: &mut Pace) {
+        let elapsed = self.now.saturating_duration_since(pace.last_tick);
+        let toasts = self.state.toasts.len();
+        let due = self.state.search_due.is_some();
+        self.dispatch(Msg::Tick(elapsed));
+        pace.last_tick = self.now;
+        // The search may just have started.
+        pace.dirty |= toasts != self.state.toasts.len() || due != self.state.search_due.is_some();
+    }
+
+    /// One turn of the loop: take in what happened, draw, wait for input.
+    fn turn<B: Backend>(
+        &mut self,
+        terminal: &mut Terminal<B>,
+        events: &Receiver<PlayerEvent>,
+        input: &mut impl Input,
+        pace: &mut Pace,
+    ) -> io::Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        self.tick_clock(input.now());
+        while let Ok(e) = events.try_recv() {
+            self.dispatch(Msg::Player(e));
+            pace.dirty = true;
+        }
+        while let Ok(reply) = self.replies.1.try_recv() {
+            self.pending = self.pending.saturating_sub(1);
+            match reply {
+                Reply::Loaded(g, result, lost) => {
+                    self.fetching = self.fetching.saturating_sub(1);
+                    self.offline = lost;
+                    self.dispatch(Msg::Loaded(g, result));
                 }
-                dirty = true;
+                Reply::Cover(key, art) => self.covers.put(key, Some(*art)),
+                Reply::Encoded(key, size, protocol) => self.graphics.done(&key, size, protocol),
             }
-            for action in self.remote.as_mut().map_or_else(Vec::new, |r| r.actions()) {
-                self.dispatch(Msg::Action(action));
-                dirty = true;
-            }
-            let status = self.player.status();
-            self.dispatch(Msg::Status(status));
-            if let Some(remote) = &mut self.remote {
-                remote.publish(&self.state);
-            }
-            self.remember(false);
-            let now = (
-                status.state,
-                status.token,
-                status.position.as_secs(),
-                (status.volume * 100.0) as u32,
-                self.player.waveform().map(|w| (w.token, w.known)),
-            );
-            dirty |= now != shown;
-            shown = now;
+            pace.dirty = true;
+        }
+        for action in self.remote.as_mut().map_or_else(Vec::new, |r| r.actions()) {
+            self.dispatch(Msg::Action(action));
+            pace.dirty = true;
+        }
+        let status = self.player.status();
+        self.dispatch(Msg::Status(status));
+        if let Some(remote) = &mut self.remote {
+            remote.publish(&self.state);
+        }
+        self.remember(false);
+        let now = (
+            status.state,
+            status.token,
+            status.position.as_secs(),
+            (status.volume * 100.0) as u32,
+            self.player.waveform().map(|w| (w.token, w.known)),
+        );
+        pace.dirty |= now != pace.shown;
+        pace.shown = now;
 
-            let toasts = self.state.toasts.len();
-            let due = self.state.search_due.is_some();
-            self.dispatch(Msg::Tick(last_tick.elapsed()));
-            last_tick = Instant::now();
-            dirty |= toasts != self.state.toasts.len();
-            // The search may just have started.
-            dirty |= due != self.state.search_due.is_some();
-            dirty |= self.want_cover();
+        self.tick(pace);
+        pace.dirty |= self.want_cover();
 
-            let playing = status.state == PlayState::Playing;
-            let token = self.state.queue.current_entry().map(|e| e.token);
-            if token.is_some() && token != self.on_stage {
-                self.on_stage = token;
-                self.scenery.shuffle();
-                dirty = true;
-            }
-            let mood = self.mood();
-            dirty |= mood != self.scenery.mood;
-            self.scenery.mood = mood;
+        let playing = status.state == PlayState::Playing;
+        let token = self.state.queue.current_entry().map(|e| e.token);
+        if token.is_some() && token != self.on_stage {
+            self.on_stage = token;
+            self.scenery.shuffle();
+            pace.dirty = true;
+        }
+        let mood = self.mood();
+        pace.dirty |= mood != self.scenery.mood;
+        self.scenery.mood = mood;
 
-            let sound = playing || self.analyser.active();
-            let stage = self.hits.stage;
-            let motion = self.state.motion;
-            let visualising = self.state.viz != acli_app::Viz::Off && sound;
-            let animating = self.focused && motion != Motion::Off && (stage || visualising);
-            let frame = match (stage, motion) {
-                (false, _) => FRAME,
-                (true, Motion::Reduced) if !visualising => CALM_FRAME,
-                (true, _) => STAGE_FRAME,
-            };
-            // Changes that are not animation do not wait for a slow frame.
-            let soonest = frame.min(STAGE_FRAME);
-            let elapsed = last_frame.elapsed();
-            if animating && elapsed >= frame {
-                if sound {
-                    let dt = elapsed.as_secs_f32().min(0.1);
-                    self.analyser
-                        .update(self.player.as_ref(), status.sample_rate, dt);
-                    self.scenery.audio = self.analyser.audio();
-                }
-                dirty = true;
+        let sound = playing || self.analyser.active();
+        let stage = self.hits.stage;
+        let motion = self.state.motion;
+        let visualising = self.state.viz != acli_app::Viz::Off && sound;
+        let animating = self.focused && motion != Motion::Off && (stage || visualising);
+        let frame = match (stage, motion) {
+            (false, _) => FRAME,
+            (true, Motion::Reduced) if !visualising => CALM_FRAME,
+            (true, _) => STAGE_FRAME,
+        };
+        // Changes that are not animation do not wait for a slow frame.
+        let soonest = frame.min(STAGE_FRAME);
+        let elapsed = self.now.saturating_duration_since(pace.last_frame);
+        if animating && elapsed >= frame {
+            if sound {
+                let dt = elapsed.as_secs_f32().min(0.1);
+                self.analyser
+                    .update(self.player.as_ref(), status.sample_rate, dt);
+                self.scenery.audio = self.analyser.audio();
             }
-            if dirty && (elapsed >= soonest || !animating) {
-                self.draw(terminal)?;
-                if let Some(job) = self.graphics.job() {
-                    let replies = self.replies.0.clone();
-                    self.pending += 1;
-                    self.runtime.spawn_blocking(move || {
-                        let (key, size, protocol) = job.run();
-                        let _ = replies.send(Reply::Encoded(key, size, protocol));
-                    });
-                }
-                last_frame = Instant::now();
-                dirty = false;
+            pace.dirty = true;
+        }
+        if pace.dirty && (elapsed >= soonest || !animating) {
+            self.draw(terminal)?;
+            if let Some(job) = self.graphics.job() {
+                let replies = self.replies.0.clone();
+                self.pending += 1;
+                self.runtime.spawn_blocking(move || {
+                    let (key, size, protocol) = job.run();
+                    let _ = replies.send(Reply::Encoded(key, size, protocol));
+                });
             }
+            pace.last_frame = input.now();
+            pace.dirty = false;
+        }
 
-            let timeout = if animating {
-                let next = if dirty { soonest } else { frame };
-                next.saturating_sub(last_frame.elapsed())
-            } else if motion == Motion::Off && playing && self.pending == 0 {
-                STILL_POLL
-            } else if playing || self.pending > 0 || self.state.search_due.is_some() {
-                FRAME
-            } else {
-                IDLE
-            };
-            if event::poll(timeout)? {
-                // Count the wait before a key, or typing would look idle for too long.
-                let toasts = self.state.toasts.len();
-                self.dispatch(Msg::Tick(last_tick.elapsed()));
-                last_tick = Instant::now();
-                dirty |= toasts != self.state.toasts.len();
-                // Drain the backlog so held keys never lag behind.
-                loop {
-                    dirty |= self.input(event::read()?);
-                    if self.state.quit || !event::poll(Duration::ZERO)? {
-                        break;
-                    }
+        let timeout = if animating {
+            let next = if pace.dirty { soonest } else { frame };
+            next.saturating_sub(input.now().saturating_duration_since(pace.last_frame))
+        } else if motion == Motion::Off && playing && self.pending == 0 {
+            STILL_POLL
+        } else if playing || self.pending > 0 || self.state.search_due.is_some() {
+            FRAME
+        } else {
+            IDLE
+        };
+        if input.poll(timeout)? {
+            // Count the wait before a key, or typing would look idle for too long.
+            self.tick_clock(input.now());
+            self.tick(pace);
+            // Drain the backlog so held keys never lag behind.
+            loop {
+                pace.dirty |= self.input(input.read()?);
+                if self.state.quit || !input.poll(Duration::ZERO)? {
+                    break;
                 }
             }
         }
-        self.graphics.clear();
-        self.remember(true);
         Ok(())
     }
 
-    fn draw(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+    fn draw<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> io::Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
         let before = self.graphics.shown.take();
         let mut hits = self.frame(terminal)?;
         // Sixel and iTerm2 leave remains behind unless everything is repainted.
         if self.graphics.needs_clear() && before.is_some() && before != self.graphics.shown {
-            terminal.clear()?;
+            terminal.clear().map_err(io::Error::other)?;
             hits = self.frame(terminal)?;
         }
         self.hits = hits;
         Ok(())
     }
 
-    fn frame(&mut self, terminal: &mut DefaultTerminal) -> io::Result<ui::Hits> {
+    fn frame<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> io::Result<ui::Hits>
+    where
+        B::Error: Send + Sync + 'static,
+    {
         let token = self.state.status.token;
         let waveform = self.player.waveform().filter(|w| Some(w.token) == token);
         let mut view = ui::View {
@@ -443,7 +482,9 @@ impl Shell {
             waveform: waveform.as_deref(),
         };
         let mut hits = ui::Hits::default();
-        terminal.draw(|f| hits = ui::draw(f, &mut self.state, &mut view))?;
+        terminal
+            .draw(|f| hits = ui::draw(f, &mut self.state, &mut view))
+            .map_err(io::Error::other)?;
         Ok(hits)
     }
 
@@ -481,7 +522,9 @@ impl Shell {
         }
         let hits = &self.hits;
         let action = match m.kind {
-            _ if self.state.gallery.is_some() => gallery_click(m, at, hits, &mut self.last_click),
+            _ if self.state.gallery.is_some() => {
+                gallery_click(m, at, hits, &mut self.last_click, self.now)
+            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = m.kind == MouseEventKind::ScrollUp;
                 if hits.volume.contains(at) {
@@ -501,8 +544,8 @@ impl Shell {
             MouseEventKind::Down(MouseButton::Left) => {
                 let double = self
                     .last_click
-                    .is_some_and(|(p, t)| p == at && t.elapsed() < DOUBLE_CLICK);
-                self.last_click = (!double).then(|| (at, Instant::now()));
+                    .is_some_and(|(p, t)| p == at && self.now - t < DOUBLE_CLICK);
+                self.last_click = (!double).then_some((at, self.now));
                 if hits.search.contains(at) {
                     Some(Action::Search)
                 } else if hits.progress.contains(at) {
@@ -561,13 +604,14 @@ fn gallery_click(
     at: Position,
     hits: &ui::Hits,
     last_click: &mut Option<(Position, Instant)>,
+    now: Instant,
 ) -> Option<Action> {
     match m.kind {
         MouseEventKind::ScrollUp => Some(Action::Scroll(Focus::List, -1)),
         MouseEventKind::ScrollDown => Some(Action::Scroll(Focus::List, 1)),
         MouseEventKind::Down(MouseButton::Left) => {
-            let double = last_click.is_some_and(|(p, t)| p == at && t.elapsed() < DOUBLE_CLICK);
-            *last_click = (!double).then(|| (at, Instant::now()));
+            let double = last_click.is_some_and(|(p, t)| p == at && now - t < DOUBLE_CLICK);
+            *last_click = (!double).then_some((at, now));
             if let Some(tab) = hits.tabs.iter().position(|t| t.contains(at)) {
                 Some(Action::GalleryTab(tab))
             } else if !hits.list.contains(at) {

@@ -11,7 +11,7 @@ use ratatui::{
 };
 use ratatui_image::{
     FilterType, Image, Resize,
-    picker::{Picker, ProtocolType, cap_parser::QueryStdioOptions},
+    picker::{Picker, ProtocolType},
     protocol::Protocol,
 };
 
@@ -19,8 +19,6 @@ use crate::art::Art;
 
 /// Encoded covers kept, so switching views does not send them again.
 const KEPT: usize = 4;
-/// How long the terminal has to answer the capability query.
-const QUERY_MS: i32 = 800;
 
 struct Entry {
     key: String,
@@ -51,9 +49,19 @@ impl Job {
     }
 }
 
+/// Where the commands that free images go: the terminal.
+pub(crate) struct Sink(pub(crate) Box<dyn Write>);
+
+impl Default for Sink {
+    fn default() -> Self {
+        Self(Box::new(std::io::stdout()))
+    }
+}
+
 /// Graphics support of the terminal and the covers already encoded.
 #[derive(Default)]
 pub(crate) struct Graphics {
+    pub(crate) sink: Sink,
     picker: Option<Picker>,
     entries: Vec<Entry>,
     job: Option<Job>,
@@ -62,16 +70,8 @@ pub(crate) struct Graphics {
 }
 
 impl Graphics {
-    /// Asks the terminal what it supports. Call in the alternate screen, before
-    /// reading events.
-    pub(crate) fn query() -> Self {
-        let options = QueryStdioOptions {
-            timeout_ms: QUERY_MS,
-            ..QueryStdioOptions::default()
-        };
-        let picker = Picker::from_query_stdio_with_options(options)
-            .ok()
-            .filter(|p| p.protocol_type() != ProtocolType::Halfblocks);
+    /// Draws through `picker`, or in half blocks without one.
+    pub(crate) fn new(picker: Option<Picker>) -> Self {
         Self {
             picker,
             ..Self::default()
@@ -152,7 +152,8 @@ impl Graphics {
             id: None,
         });
         if self.entries.len() > KEPT {
-            forget(&[self.entries.remove(0)]);
+            let old = self.entries.remove(0);
+            self.sink.forget(&[old]);
         }
         Some(job)
     }
@@ -170,7 +171,7 @@ impl Graphics {
 
     /// Frees every image in the terminal.
     pub(crate) fn clear(&mut self) {
-        forget(&self.entries);
+        self.sink.forget(&self.entries);
         self.entries.clear();
     }
 }
@@ -181,10 +182,11 @@ fn sent_id(symbol: &str) -> Option<u32> {
     rest.split(',').next()?.parse().ok()
 }
 
-fn forget(entries: &[Entry]) {
-    let mut out = std::io::stdout();
-    for id in entries.iter().filter_map(|e| e.id) {
-        let _ = write!(out, "\x1b_Gq=2,a=d,d=I,i={id}\x1b\\");
+impl Sink {
+    fn forget(&mut self, entries: &[Entry]) {
+        for id in entries.iter().filter_map(|e| e.id) {
+            let _ = write!(self.0, "\x1b_Gq=2,a=d,d=I,i={id}\x1b\\");
+        }
+        let _ = self.0.flush();
     }
-    let _ = out.flush();
 }

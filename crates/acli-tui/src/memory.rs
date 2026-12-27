@@ -37,7 +37,7 @@ impl Keeper {
     }
 
     /// Takes the current choices; `leaving` saves without waiting.
-    pub(crate) fn keep(&mut self, mut now: Settings, leaving: bool) {
+    pub(crate) fn keep(&mut self, mut now: Settings, leaving: bool, at: Instant) {
         if self.forced {
             now.motion = self.saved.motion;
         }
@@ -45,8 +45,8 @@ impl Keeper {
             self.changed = None;
             return;
         }
-        let changed = *self.changed.get_or_insert_with(Instant::now);
-        if leaving || changed.elapsed() >= DEBOUNCE {
+        let changed = *self.changed.get_or_insert(at);
+        if leaving || at.saturating_duration_since(changed) >= DEBOUNCE {
             (self.save)(&now);
             self.saved = now;
             self.changed = None;

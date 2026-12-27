@@ -1,6 +1,6 @@
 //! What is on stage, and the choice made in the gallery.
 
-use std::time::Instant;
+use std::{path::Path, time::Duration};
 
 use acli_app::{Gallery, Motion};
 use acli_art::{Animation, Audio, Kind, Mood, Stage};
@@ -12,7 +12,8 @@ pub(crate) const KINDS: [Kind; 2] = [Kind::Character, Kind::Scene];
 /// The stage plus what drives it.
 pub(crate) struct Scenery {
     stage: Stage,
-    started: Instant,
+    /// Time since the interface started; drives the animations.
+    pub(crate) time: Duration,
     /// What the character is doing.
     pub(crate) mood: Mood,
     /// What the music is doing.
@@ -23,13 +24,13 @@ pub(crate) struct Scenery {
 }
 
 impl Scenery {
-    /// Loads the library; returns it with its warnings.
-    pub(crate) fn load() -> (Self, Vec<String>) {
-        let personal = directories::BaseDirs::new().map(|d| d.data_dir().join("airsonic-cli"));
-        let (stage, warnings) = Stage::load(personal.as_deref());
+    /// Loads the library, with the art in `personal` added to it; returns it
+    /// with its warnings.
+    pub(crate) fn load(personal: Option<&Path>) -> (Self, Vec<String>) {
+        let (stage, warnings) = Stage::load(personal);
         let scenery = Self {
             stage,
-            started: Instant::now(),
+            time: Duration::ZERO,
             mood: Mood::Idle,
             audio: Audio::default(),
             saved: None,
@@ -40,9 +41,8 @@ impl Scenery {
 
     /// Draws the scene over `area` and the character inside `character`.
     pub(crate) fn render(&mut self, buf: &mut Buffer, area: Rect, character: Rect) {
-        let now = self.started.elapsed();
         self.stage
-            .render(buf, area, character, self.mood, &self.audio, now);
+            .render(buf, area, character, self.mood, &self.audio, self.time);
     }
 
     /// Sets how much the stage moves.
