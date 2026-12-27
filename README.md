@@ -1,36 +1,124 @@
 # airsonic-cli
 
-Cliente de música para la terminal, en Rust, para `airsonic-rs` y servidores
-compatibles con la API Subsonic.
+Cliente de música para la terminal, escrito en Rust. Se conecta a
+`airsonic-rs` y a servidores compatibles con la API Subsonic. Reproduce el
+audio por sí mismo.
 
 ## Estado
 
-En desarrollo temprano: todavía no hay nada utilizable. El binario solo
-responde a `--version` y avisa que la interfaz no está implementada. El diseño
-está en el [plan](docs/PLAN.md) y el de los sprites en
-[docs/SPRITES.md](docs/SPRITES.md).
+Usable, pero temprano. Se probó contra `airsonic-rs` y Airsonic (API 1.15.0).
+Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Las pruebas
+unitarias, el formato y los lints quedaron para más adelante. Ver el
+[plan](docs/PLAN.md).
+
+## Qué hace
+
+- Reproduce FLAC, MP3, Ogg Vorbis, Opus, AAC/M4A, ALAC y WAV, con reproducción
+  continua entre temas.
+- Sobrevive a cortes de red de hasta unos 30 segundos y a cambios del
+  dispositivo de salida.
+- Muestra la carátula real del álbum, con gráficos de la terminal (Kitty,
+  Sixel, iTerm2) o medios bloques. El color de acento sale de la carátula.
+- Escenario aparte de la carátula, con personajes y escenas dibujados a mano y
+  efectos (lluvia, tormenta, nieve, estrellas, luciérnagas, niebla, brasas)
+  que siguen a la música.
+- La forma de onda del tema es la barra de progreso. Clic o arrastre para
+  buscar una posición.
+- Visualizadores: espectro, barras espejadas y osciloscopio.
+- Búsqueda siempre visible arriba, que busca mientras se escribe.
+- Control por D-Bus (MPRIS): reproducir, pausar, siguiente, anterior, buscar y
+  volumen.
+- Mouse: clic, doble clic, rueda y forma de onda.
+- Guarda entre sesiones el volumen, la mezcla, los paneles y las preferencias.
 
 ## Compilar desde el código fuente
 
-Requisitos: Rust 1.88 o superior.
+Requisitos: Rust 1.88 o superior, cabeceras de alsa-lib (`libasound2-dev` en
+Debian o Ubuntu, `alsa-lib` en Arch), `pkg-config` y un compilador de C.
 
 ```sh
 cargo build --release
 ```
 
-El binario queda en `target/release/airsonic-cli`. Cuando llegue el audio, en
-Linux hará falta tener instaladas las cabeceras de alsa-lib (`libasound2-dev`
-en Debian o Ubuntu, `alsa-lib` en Arch).
+El binario queda en `target/release/airsonic-cli`.
+
+## Primer uso
+
+```sh
+airsonic-cli
+```
+
+La primera vez pide servidor, usuario y contraseña. Con `airsonic-cli login` y
+`airsonic-cli logout` se cambian o borran esos datos.
+
+La configuración vive en `~/.config/airsonic-cli/config.toml`:
+
+```toml
+[server]
+url = "https://musica.example.com"
+username = "usuario"
+password_command = ["pass", "show", "airsonic"]
+```
+
+La contraseña se busca en este orden: variable `AIRSONIC_PASSWORD`,
+`password_command`, llavero del sistema y, por último, un pedido interactivo.
+Las variables `AIRSONIC_URL` y `AIRSONIC_USER` reemplazan los valores del
+archivo.
+
+## Teclas principales
+
+| Tecla | Acción |
+|---|---|
+| `j` `k` / flechas | Moverse |
+| `h` `l` / `Enter` | Volver / entrar o reproducir |
+| `Tab` | Cambiar de panel |
+| `1` a `5` | Artistas, álbumes, aleatorio, playlists, cola |
+| `Espacio` | Pausar o seguir |
+| `n` `p` | Siguiente / anterior |
+| `,` `.` | Retroceder / avanzar 10 s |
+| `-` `+` | Bajar / subir volumen |
+| `z` `r` | Mezcla / repetición |
+| `a` `A` | Encolar al final / reproducir a continuación |
+| `/` | Buscar |
+| `t` `e` `c` | Mostrar u ocultar biblioteca / escenario / carátula |
+| `v` | Cambiar visualizador |
+| `m` `M` | Galería de arte / otro arte al azar |
+| `b` | Modo ambiente |
+| `x` | Animaciones: completas, reducidas o apagadas |
+| `F` `V` | Pantalla completa |
+| `?` `q` | Ayuda / salir |
+
+`NO_MOTION=1` arranca con las animaciones apagadas. En modo «reducidas» no
+aparecen los relámpagos. La ayuda (`?`) muestra la lista completa.
+
+## Arte personal
+
+Los personajes y escenas propios van en `~/.local/share/airsonic-cli/`
+(`sprites/` y `scenes/`). Formato en [docs/SPRITES.md](docs/SPRITES.md).
+
+## Control por D-Bus
+
+En Linux el programa se publica como `org.mpris.MediaPlayer2.airsonic_cli`:
+
+```sh
+playerctl --player=airsonic_cli play-pause
+playerctl --player=airsonic_cli volume 0.05+
+playerctl --player=airsonic_cli volume 0.05-
+```
+
+El volumen es el del programa, no el del sistema. Por D-Bus todavía no hay
+carátula, mezcla ni repetición.
 
 ## Desarrollo
 
-Cada clon activa una vez el hook que bloquea archivos de entorno y credenciales:
+Cada clon activa una vez el hook que bloquea archivos de entorno y
+credenciales:
 
 ```sh
 git config core.hooksPath .githooks
 ```
 
-Comprobaciones, las mismas que corre la CI:
+Comprobaciones que corre la CI:
 
 ```sh
 cargo fmt --all --check
@@ -38,6 +126,17 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo deny check   # requiere cargo-deny
 ```
+
+## Limitaciones conocidas
+
+- macOS no se compiló nunca. Necesita la versión 14.2 o posterior y todavía no
+  tiene controles multimedia.
+- Navidrome no se probó todavía.
+- Todavía no hay ReplayGain ni transcodificación pedida al servidor.
+- El decodificador de Opus es un proyecto joven. Si falla, el plan B es usar
+  libopus.
+- No se probaron redes lentas ni cambiar de auriculares en pleno tema.
+- Los comandos `doctor`, `servers`, `completions` y `art` todavía no existen.
 
 ## Licencia
 
