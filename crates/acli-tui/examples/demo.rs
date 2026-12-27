@@ -282,5 +282,10 @@ fn main() -> std::io::Result<()> {
         events,
         started: Instant::now(),
     };
-    acli_tui::run(Arc::new(Library), Arc::new(player), receiver, runtime.handle().clone(), None)
+    let memory = acli_tui::Memory {
+        settings: Default::default(),
+        still: false,
+        save: Box::new(|_| {}),
+    };
+    acli_tui::run(Arc::new(Library), Arc::new(player), receiver, runtime.handle().clone(), None, memory)
 }
