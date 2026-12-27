@@ -96,6 +96,7 @@ dependencies = [
  "ratatui",
  "ratatui-image",
  "realfft",
+ "tempfile",
  "tokio",
 ]
 
@@ -149,7 +150,9 @@ dependencies = [
  "color-eyre",
  "rpassword",
  "secrecy",
+ "tempfile",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]

@@ -1,0 +1,307 @@
+use std::cell::RefCell;
+use std::io::Cursor;
+
+use secrecy::ExposeSecret;
+use wiremock::matchers::path;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::*;
+
+const SECRET: &str = "sesame-open";
+
+#[derive(Default)]
+struct Fake {
+    config: Config,
+    saved: RefCell<Option<Config>>,
+    password: Option<&'static str>,
+    no_keyring: bool,
+    stored: RefCell<Vec<(Server, String)>>,
+    forgotten: RefCell<Vec<Server>>,
+}
+
+fn keyring_error() -> ConfigError {
+    ConfigError::UnknownKey("keyring".to_owned())
+}
+
+impl Profile for Fake {
+    fn load(&self) -> Result<Config, ConfigError> {
+        Ok(self.config.clone())
+    }
+
+    fn save(&self, config: &Config) -> Result<(), ConfigError> {
+        *self.saved.borrow_mut() = Some(config.clone());
+        Ok(())
+    }
+
+    fn path(&self) -> Result<PathBuf, ConfigError> {
+        Ok(PathBuf::from("/fake/config.toml"))
+    }
+
+    fn server(&self, config: &Config) -> Option<Server> {
+        config.server.clone()
+    }
+
+    fn find_password(&self, _: &Server) -> Result<Option<SecretString>, ConfigError> {
+        Ok(self.password.map(SecretString::from))
+    }
+
+    fn store_password(&self, server: &Server, password: &SecretString) -> Result<(), ConfigError> {
+        if self.no_keyring {
+            return Err(keyring_error());
+        }
+        let password = password.expose_secret().to_owned();
+        self.stored.borrow_mut().push((server.clone(), password));
+        Ok(())
+    }
+
+    fn forget_password(&self, server: &Server) -> Result<(), ConfigError> {
+        if self.no_keyring {
+            return Err(keyring_error());
+        }
+        self.forgotten.borrow_mut().push(server.clone());
+        Ok(())
+    }
+}
+
+struct Run {
+    result: Result<()>,
+    output: String,
+    prompts: Vec<String>,
+}
+
+/// Runs `action` with `typed` on the keyboard and `SECRET` as typed password.
+fn run(typed: &str, action: impl FnOnce(&mut Console<'_>) -> Result<()>) -> Run {
+    let mut input = Cursor::new(typed.as_bytes().to_vec());
+    let mut output = Vec::new();
+    let mut prompts = Vec::new();
+    let result = action(&mut Console {
+        input: &mut input,
+        output: &mut output,
+        password: &mut |prompt| {
+            prompts.push(prompt.to_owned());
+            Ok(SecretString::from(SECRET))
+        },
+    });
+    Run {
+        result,
+        output: String::from_utf8(output).unwrap(),
+        prompts,
+    }
+}
+
+fn message(run: &Run) -> String {
+    format!("{:?}", run.result.as_ref().unwrap_err())
+}
+
+fn server_answering(runtime: &Runtime, body: &str) -> MockServer {
+    runtime.block_on(async {
+        let server = MockServer::start().await;
+        let response = ResponseTemplate::new(200).set_body_raw(body, "application/json");
+        Mock::given(path("/rest/ping"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        server
+    })
+}
+
+fn accepting(runtime: &Runtime) -> MockServer {
+    server_answering(runtime, r#"{"subsonic-response":{"status":"ok"}}"#)
+}
+
+fn configured(url: &str) -> Fake {
+    Fake {
+        config: Config {
+            server: Some(Server {
+                url: url.to_owned(),
+                username: "ana".to_owned(),
+                password_command: Some(vec!["pass".to_owned()]),
+            }),
+        },
+        ..Fake::default()
+    }
+}
+
+fn do_login(profile: &Fake, runtime: &Runtime, typed: &str) -> Run {
+    run(typed, |console| login(profile, console, runtime).map(drop))
+}
+
+#[test]
+fn a_successful_login_stores_the_password_only_in_the_keyring() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let profile = Fake::default();
+
+    let run = do_login(&profile, &runtime, &format!("  {}  \nana\n", server.uri()));
+
+    run.result.unwrap();
+    assert!(run.output.contains("Servidor (https://…): "));
+    assert!(run.output.ends_with("Conectado.\n"), "{}", run.output);
+    assert_eq!(run.prompts, ["Contraseña de ana: "]);
+    let saved = profile.saved.borrow().clone().unwrap();
+    let expected = Server {
+        url: server.uri(),
+        username: "ana".to_owned(),
+        password_command: None,
+    };
+    assert_eq!(saved.server, Some(expected.clone()));
+    assert_eq!(*profile.stored.borrow(), [(expected, SECRET.to_owned())]);
+    assert!(!format!("{saved:?}{}", run.output).contains(SECRET));
+}
+
+#[test]
+fn empty_answers_keep_the_current_server_and_its_password_command() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let profile = configured(&server.uri());
+
+    let run = do_login(&profile, &runtime, "\n\n");
+
+    run.result.unwrap();
+    assert!(run.output.contains(&format!("[{}]: ", server.uri())));
+    assert!(run.output.contains("Usuario [ana]: "));
+    assert_eq!(*profile.saved.borrow(), Some(profile.config.clone()));
+}
+
+#[test]
+fn another_account_drops_the_password_command() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let profile = configured(&server.uri());
+
+    do_login(&profile, &runtime, "\nbea\n").result.unwrap();
+
+    let saved = profile.saved.borrow().clone().unwrap().server.unwrap();
+    assert_eq!(saved.username, "bea");
+    assert_eq!(saved.password_command, None);
+}
+
+#[test]
+fn without_a_keyring_login_still_saves_and_explains() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let profile = Fake {
+        no_keyring: true,
+        ..Fake::default()
+    };
+
+    let run = do_login(&profile, &runtime, &format!("{}\nana\n", server.uri()));
+
+    run.result.unwrap();
+    assert!(run.output.contains("No hay un llavero disponible"));
+    assert!(run.output.contains("password_command en /fake/config.toml"));
+    assert!(!run.output.contains(SECRET));
+    assert!(profile.saved.borrow().is_some());
+}
+
+#[test]
+fn a_failed_login_saves_nothing() {
+    let runtime = Runtime::new().unwrap();
+    let wrong = server_answering(
+        &runtime,
+        r#"{"subsonic-response":{"status":"failed","error":{"code":40}}}"#,
+    );
+    let broken = server_answering(&runtime, "not json");
+    for (url, expected) in [
+        (wrong.uri(), "usuario o contraseña incorrectos"),
+        (broken.uri(), "no se pudo conectar: "),
+        (
+            "http://127.0.0.1:1".to_owned(),
+            "no se pudo conectar: network error: could not connect",
+        ),
+        ("nonsense".to_owned(), "invalid server address"),
+    ] {
+        let profile = Fake::default();
+        let run = do_login(&profile, &runtime, &format!("{url}\nana\n"));
+        let message = message(&run);
+        assert!(message.contains(expected), "{url}: {message}");
+        assert!(!message.contains(SECRET));
+        assert!(!run.output.contains("Conectado"));
+        assert!(profile.saved.borrow().is_none());
+        assert!(profile.stored.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_missing_answer_stops_before_the_password() {
+    let runtime = Runtime::new().unwrap();
+    for (typed, expected) in [
+        ("\n", "Servidor (https://…): falta el dato"),
+        ("http://127.0.0.1:1\n", "Usuario: falta el dato"),
+    ] {
+        let run = do_login(&Fake::default(), &runtime, typed);
+        assert!(message(&run).contains(expected));
+        assert!(run.prompts.is_empty());
+    }
+}
+
+fn do_open(profile: &Fake, runtime: &Runtime, typed: &str) -> Run {
+    run(typed, |console| open(profile, console, runtime).map(drop))
+}
+
+#[test]
+fn a_known_server_and_password_open_without_asking() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let profile = Fake {
+        password: Some("sesame"),
+        ..configured(&server.uri())
+    };
+
+    let run = do_open(&profile, &runtime, "");
+
+    run.result.unwrap();
+    assert!(run.prompts.is_empty());
+    assert!(run.output.is_empty());
+    assert!(profile.saved.borrow().is_none());
+}
+
+#[test]
+fn a_known_server_without_password_asks_for_it_and_stores_nothing() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let profile = configured(&server.uri());
+
+    let run = do_open(&profile, &runtime, "");
+
+    run.result.unwrap();
+    assert_eq!(run.prompts, ["Contraseña de ana: "]);
+    assert!(profile.stored.borrow().is_empty());
+}
+
+#[test]
+fn opening_without_a_server_is_a_login() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let profile = Fake::default();
+
+    do_open(&profile, &runtime, &format!("{}\nana\n", server.uri()))
+        .result
+        .unwrap();
+
+    assert!(profile.saved.borrow().is_some());
+}
+
+#[test]
+fn logout_forgets_the_password_of_the_configured_server() {
+    let profile = configured("https://music.example.com");
+    let done = run("", |console| logout(&profile, console));
+    done.result.unwrap();
+    assert_eq!(done.output, "Contraseña olvidada.\n");
+    assert_eq!(
+        profile.forgotten.borrow().first(),
+        profile.config.server.as_ref()
+    );
+
+    let empty = Fake::default();
+    let failed = run("", |console| logout(&empty, console));
+    assert!(message(&failed).contains("no hay ningún servidor configurado"));
+
+    let broken = Fake {
+        no_keyring: true,
+        ..configured("https://music.example.com")
+    };
+    let failed = run("", |console| logout(&broken, console));
+    assert!(failed.result.is_err());
+    assert!(!failed.output.contains("olvidada"));
+}

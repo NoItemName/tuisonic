@@ -1,19 +1,344 @@
-//! Integration tests for the `airsonic-cli` binary.
+//! Integration tests for the `airsonic-cli` binary. Every run gets its own empty
+//! home and a session bus that does not exist, so neither the user's files nor
+//! the keyring are reached, and none gets as far as opening the sound card.
+#![allow(clippy::unwrap_used)]
 
-use std::error::Error;
-use std::process::Command;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+use tokio::runtime::Runtime;
+use wiremock::matchers::path;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn command(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_airsonic-cli"));
+    command.env_clear();
+    // Lets the coverage run collect what the child executed.
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    for name in [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+    ] {
+        command.env(name, home);
+    }
+    command.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus");
+    command
+}
+
+fn run(mut command: Command, typed: &str) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The program may exit without reading: a broken pipe is fine.
+    let _ = child.stdin.take().unwrap().write_all(typed.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn with_config(url: &str) -> TempDir {
+    let home = TempDir::new().unwrap();
+    let dir = home.path().join("airsonic-cli");
+    fs::create_dir(&dir).unwrap();
+    let config = format!("[server]\nurl = \"{url}\"\nusername = \"ana\"\n");
+    fs::write(dir.join("config.toml"), config).unwrap();
+    home
+}
 
 #[test]
-fn version_flag_prints_package_version() -> Result<(), Box<dyn Error>> {
-    let output = Command::new(env!("CARGO_BIN_EXE_airsonic-cli"))
-        .arg("--version")
-        .output()?;
+fn version_flag_prints_package_version() {
+    let home = TempDir::new().unwrap();
+    let mut version = command(home.path());
+    version.arg("--version");
+    let output = run(version, "");
 
     assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout)?;
     assert_eq!(
-        stdout.trim(),
+        text(&output.stdout).trim(),
         format!("airsonic-cli {}", env!("CARGO_PKG_VERSION"))
     );
-    Ok(())
+}
+
+#[test]
+fn login_without_a_terminal_refuses_to_read_the_password() {
+    let home = TempDir::new().unwrap();
+    let mut login = command(home.path());
+    login.arg("login");
+    let output = run(login, "http://127.0.0.1:1\nana\nsesame\n");
+
+    assert!(!output.status.success());
+    assert!(text(&output.stdout).contains("Usuario: "));
+    assert!(text(&output.stderr).contains("AIRSONIC_PASSWORD"));
+    assert!(!text(&output.stdout).contains("sesame"));
+    assert!(!home.path().join("airsonic-cli").exists());
+}
+
+#[test]
+fn a_configured_server_that_is_down_is_reported_before_playing() {
+    let home = with_config("http://127.0.0.1:1");
+    let mut play = command(home.path());
+    play.env("AIRSONIC_PASSWORD", "sesame");
+    let output = run(play, "");
+
+    assert!(!output.status.success());
+    let errors = text(&output.stderr);
+    assert!(errors.contains("no se pudo conectar"), "{errors}");
+    assert!(!errors.contains("sesame"));
+}
+
+#[test]
+fn a_password_in_the_config_file_is_rejected_without_printing_it() {
+    let home = with_config("http://127.0.0.1:1");
+    let path = home.path().join("airsonic-cli/config.toml");
+    let mut config = fs::read_to_string(&path).unwrap();
+    config.push_str("password = \"sesame\"\n"); // secret-scan:allow
+    fs::write(&path, config).unwrap();
+    let output = run(command(home.path()), "");
+
+    assert!(!output.status.success());
+    let errors = text(&output.stderr);
+    assert!(errors.contains("passwords must not be stored"), "{errors}");
+    assert!(!errors.contains("sesame"));
+}
+
+#[test]
+fn logout_needs_a_configured_server() {
+    let home = TempDir::new().unwrap();
+    let mut logout = command(home.path());
+    logout.arg("logout");
+    let output = run(logout, "");
+
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("no hay ningún servidor configurado"));
+}
+
+#[test]
+fn logout_without_a_keyring_says_so() {
+    let home = with_config("http://127.0.0.1:1");
+    let mut logout = command(home.path());
+    logout.arg("logout");
+    let output = run(logout, "");
+
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("keyring"));
+    assert!(!text(&output.stdout).contains("olvidada"));
+}
+
+/// A server that accepts anybody, alive as long as the runtime is.
+fn server() -> (Runtime, MockServer) {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        let body = r#"{"subsonic-response":{"status":"ok"}}"#;
+        let ok = ResponseTemplate::new(200).set_body_raw(body, "application/json");
+        Mock::given(path("/rest/ping"))
+            .respond_with(ok)
+            .mount(&server)
+            .await;
+        server
+    });
+    (runtime, server)
+}
+
+/// Runs the shell `line` on a pseudo terminal of its own, with the environment
+/// of `like`, answering each prompt when it shows up. `wrapper` is a program to
+/// run it all under. Returns everything the terminal showed.
+#[cfg(target_os = "linux")]
+fn on_a_terminal(
+    like: &Command,
+    wrapper: Option<&str>,
+    line: &str,
+    answers: &[(&str, &str)],
+) -> (bool, String) {
+    // `timeout` takes the whole group down, so a stuck run leaves nothing behind.
+    let mut script = Command::new("timeout");
+    script.args(["--signal=KILL", "25"]);
+    if let Some(wrapper) = wrapper {
+        script.args([wrapper, "--"]);
+    }
+    script
+        .arg("script")
+        .env_clear()
+        .envs(like.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    let mut child = script
+        .args(["-qec", line, "/dev/null"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut keyboard = child.stdin.take().unwrap();
+    let mut screen = child.stdout.take().unwrap();
+    let (sender, shown) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut chunk = [0; 512];
+        while let Ok(read @ 1..) = screen.read(&mut chunk) {
+            if sender.send(chunk[..read].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut seen = Vec::new();
+    let more = |seen: &mut Vec<u8>| match shown
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        Ok(chunk) => {
+            seen.extend(chunk);
+            true
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => false,
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!("stuck at: {}", text(seen)),
+    };
+    for (prompt, answer) in answers {
+        while !text(&seen).contains(prompt) {
+            assert!(more(&mut seen), "ended before {prompt}: {}", text(&seen));
+        }
+        writeln!(keyboard, "{answer}").unwrap();
+    }
+    while more(&mut seen) {}
+    (child.wait().unwrap().success(), text(&seen))
+}
+
+/// Whether `program` can be run; says which `test` is skipped when it cannot.
+#[cfg(target_os = "linux")]
+fn available(program: &str, test: &str) -> bool {
+    let found = Command::new(program).arg("--version").output().is_ok();
+    if !found {
+        // Written directly, so the test harness cannot swallow it.
+        let _ = writeln!(std::io::stderr(), "\nSKIPPED {test}: {program} is missing");
+    }
+    found
+}
+
+#[cfg(target_os = "linux")]
+fn login_on_a_terminal(home: &Path, answers: &[(&str, &str)]) -> (bool, String) {
+    let line = format!("'{}' login", env!("CARGO_BIN_EXE_airsonic-cli"));
+    on_a_terminal(&command(home), None, &line, answers)
+}
+
+/// The whole program, playing into ALSA's `null` device (no hardware, no sound)
+/// and on a private D-Bus where there is one.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_interface_opens_remembers_a_choice_and_quits() {
+    if !available("script", "the interface test") {
+        return;
+    }
+    let (_runtime, server) = server();
+    let home = with_config(&server.uri());
+    let alsa = home.path().join("alsa.conf");
+    fs::write(&alsa, "pcm.!default { type null }\n").unwrap();
+    let mut like = command(home.path());
+    like.env("AIRSONIC_PASSWORD", "sesame")
+        .env("ALSA_CONFIG_PATH", alsa)
+        .env("TERM", "xterm");
+    let bus = available("dbus-run-session", "media controls in the interface test")
+        .then_some("dbus-run-session");
+    let line = format!(
+        "stty cols 120 rows 40 && exec '{}'",
+        env!("CARGO_BIN_EXE_airsonic-cli")
+    );
+
+    // First answer the questions about what the terminal can do, as a plain one
+    // would; once the frame is drawn, turn shuffle on and quit.
+    let answers = [
+        ("\u{1b}[5n", "\u{1b}[?62c\u{1b}[6;20;10t\u{1b}[0n"),
+        ("╭", "zq"),
+    ];
+    let (success, screen) = on_a_terminal(&like, bus, &line, &answers);
+
+    assert!(success, "{screen}");
+    assert!(!screen.contains("sesame"));
+    let saved = fs::read_to_string(home.path().join("airsonic-cli/preferences.toml")).unwrap();
+    assert!(saved.contains("shuffle = true"), "{saved}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_real_login_writes_the_server_but_never_the_password() {
+    if !available("script", "the real login test") {
+        return;
+    }
+    let (_runtime, server) = server();
+    let home = TempDir::new().unwrap();
+
+    let (success, screen) = login_on_a_terminal(
+        home.path(),
+        &[
+            ("Servidor", &server.uri()),
+            ("Usuario", "ana"),
+            ("Contraseña de ana", "sesame"),
+        ],
+    );
+
+    assert!(success, "{screen}");
+    assert!(screen.contains("Conectado."), "{screen}");
+    assert!(screen.contains("No hay un llavero disponible"), "{screen}");
+    assert!(!screen.contains("sesame"), "echoed: {screen}");
+    let config = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
+    assert!(config.contains(&server.uri()) && config.contains("\"ana\""));
+    assert!(!config.contains("sesame") && !config.contains("password"));
+
+    // The next login offers what was saved.
+    let (success, screen) = login_on_a_terminal(
+        home.path(),
+        &[
+            ("Servidor", ""),
+            ("Usuario", ""),
+            ("Contraseña de ana", "sesame"),
+        ],
+    );
+    assert!(success, "{screen}");
+    assert!(screen.contains(&format!("[{}]", server.uri())), "{screen}");
+    assert_eq!(
+        fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap(),
+        config
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn without_a_sound_device_playing_fails_cleanly() {
+    let (_runtime, server) = server();
+    let home = with_config(&server.uri());
+    // An empty ALSA configuration defines no device at all, so none is opened.
+    let alsa = home.path().join("alsa.conf");
+    fs::write(&alsa, "").unwrap();
+    let mut play = command(home.path());
+    play.env("AIRSONIC_PASSWORD", "sesame")
+        .env("ALSA_CONFIG_PATH", alsa);
+    // And no terminal either, should a device appear after all.
+    let mut detached = Command::new("setsid");
+    detached
+        .arg("--wait")
+        .arg(play.get_program())
+        .env_clear()
+        .envs(play.get_envs().filter_map(|(k, v)| Some((k, v?))));
+
+    let output = run(detached, "");
+
+    assert!(!output.status.success());
+    let errors = text(&output.stderr);
+    assert!(!errors.contains("no se pudo conectar"), "{errors}");
+    assert!(
+        errors.contains("audio") || errors.contains("device"),
+        "{errors}"
+    );
+    assert!(!errors.contains("sesame"));
 }
