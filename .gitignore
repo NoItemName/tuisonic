@@ -1,0 +1,218 @@
+# Cargo.lock is committed on purpose: this workspace ships a binary.
+
+# --- Rust ---------------------------------------------------------------
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+*.profraw
+*.profdata
+/.cargo/config.local.toml
+/.cargo/credentials
+/.cargo/credentials.toml
+cargo-timing*.html
+rustc-ice-*.txt
+mutants.out*/
+
+# --- Coverage, profiling, benchmarks ------------------------------------
+/coverage/
+lcov.info
+tarpaulin-report.*
+cobertura.xml
+perf.data
+perf.data.old
+flamegraph*.svg
+heaptrack.*
+dhat-heap.json
+callgrind.out.*
+massif.out.*
+
+# --- Snapshot and fuzz tests --------------------------------------------
+# Accepted *.snap files are committed; pending ones are not.
+*.snap.new
+*.pending-snap
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/target/
+
+# --- Environment files --------------------------------------------------
+.env
+.env.*
+*.env
+.envrc
+.direnv/
+!.env.example
+
+# --- Secrets and credentials --------------------------------------------
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+*.asc
+*.gpg
+*.age
+*.crt
+*.cer
+*.csr
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+*.ppk
+.netrc
+_netrc
+.pgpass
+.npmrc
+.htpasswd
+.git-credentials
+/credentials
+credentials.*
+/secret/
+/secrets/
+secret.*
+secrets.*
+*.secret
+*.secrets
+*.token
+.vault-pass*
+!/crates/**/src/**/credentials.rs
+!/crates/**/src/**/secret.rs
+!/crates/**/src/**/secrets.rs
+
+# --- Real airsonic-cli configuration ------------------------------------
+# Holds server addresses and user names. Only examples are committed.
+/config.toml
+/config.local.toml
+/servers.toml
+*.local.toml
+!/config.example.toml
+
+# --- Runtime data -------------------------------------------------------
+*.log
+*.log.*
+/logs/
+/cache/
+/.cache/
+/data/
+/tmp/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sock
+*.pid
+/core
+/core.[0-9]*
+
+# --- HTTP captures ------------------------------------------------------
+# Subsonic puts credentials in the query string, so any capture can leak them.
+*.har
+*.pcap
+*.pcapng
+*.mitm
+*.trace
+
+# --- Music and covers ---------------------------------------------------
+# Never publish copyrighted media. Synthetic fixtures are the exception.
+*.mp3
+*.flac
+*.ogg
+*.opus
+*.m4a
+*.aac
+*.wav
+*.wma
+*.aiff
+*.ape
+*.wv
+!/crates/*/tests/fixtures/**/*.mp3
+!/crates/*/tests/fixtures/**/*.flac
+!/crates/*/tests/fixtures/**/*.ogg
+!/crates/*/tests/fixtures/**/*.opus
+!/crates/*/tests/fixtures/**/*.wav
+
+# --- Packaging ----------------------------------------------------------
+/dist/
+/release/
+/pkg/
+*.tar.gz
+*.tar.xz
+*.tar.zst
+*.zip
+*.deb
+*.rpm
+*.AppImage
+*.dmg
+*.msi
+*.exe
+/result
+/result-*
+
+# --- Terminal recordings ------------------------------------------------
+*.cast
+*.ttyrec
+typescript
+
+# --- Containers ---------------------------------------------------------
+docker-compose.override.yml
+compose.override.yml
+
+# --- Editors and IDEs ---------------------------------------------------
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.zed/
+.fleet/
+.helix/
+.nvimrc
+.exrc
+.nvim.lua
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+\#*\#
+.\#*
+.dir-locals.el
+rust-project.json
+/tags
+/TAGS
+
+# --- AI assistants (personal settings) ----------------------------------
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+.aider*
+.cursor/
+
+# --- Operating systems --------------------------------------------------
+.DS_Store
+._*
+.AppleDouble
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.directory
+.Trash-*
+.nfs*
+.fuse_hidden*
+
+# --- Leftovers ----------------------------------------------------------
+*.bak
+*.backup
+*.orig
+*.rej
+*.old
+*.tmp
+*.temp
