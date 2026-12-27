@@ -95,19 +95,6 @@ impl Http {
         self.signed(endpoint, params, self.password_mode.load(Ordering::Relaxed))
     }
 
-    /// Whether sending the password itself is acceptable on this connection.
-    fn password_allowed(&self) -> bool {
-        if self.base.scheme() == "https" {
-            return true;
-        }
-        match self.base.host() {
-            Some(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
-            Some(Host::Ipv4(ip)) => is_local(IpAddr::V4(ip)),
-            Some(Host::Ipv6(ip)) => is_local(IpAddr::V6(ip)),
-            None => false,
-        }
-    }
-
     async fn send(
         &self,
         endpoint: &str,
@@ -185,7 +172,7 @@ impl Http {
                 code: TOKEN_UNSUPPORTED,
                 ..
             }) if !password_mode => {
-                if !self.password_allowed() {
+                if !password_allowed(&self.base) {
                     return Err(SourceError::Server {
                         code: TOKEN_UNSUPPORTED,
                         message: "this server needs a password login, which requires https"
@@ -209,6 +196,19 @@ impl Http {
             Body::Data(value) => Ok(value),
             Body::Image(_) => Err(SourceError::Decode("unexpected image".to_owned())),
         }
+    }
+}
+
+/// Whether sending the password itself is acceptable to this address.
+fn password_allowed(base: &Url) -> bool {
+    if base.scheme() == "https" {
+        return true;
+    }
+    match base.host() {
+        Some(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
+        Some(Host::Ipv4(ip)) => is_local(IpAddr::V4(ip)),
+        Some(Host::Ipv6(ip)) => is_local(IpAddr::V6(ip)),
+        None => false,
     }
 }
 
@@ -250,3 +250,6 @@ fn network(error: reqwest::Error) -> SourceError {
     };
     SourceError::Network(message)
 }
+
+#[cfg(test)]
+mod tests;
