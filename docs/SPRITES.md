@@ -1,9 +1,13 @@
-# Guía de sprites
+# Guía de pixel art
 
-Cómo dibujar personajes para la biblioteca de airsonic-cli. El programa todavía
-no existe; este es el formato que va a leer.
+Cómo dibujar para la biblioteca de airsonic-cli. El programa todavía no existe;
+este es el formato que va a leer. Hay dos tipos de arte:
 
-## Lo mínimo
+- **Personajes:** figuras chicas que reaccionan a la música.
+- **Escenas:** fondos con ambiente, como una casa bajo la lluvia o un castillo de
+  noche. Ver [Escenas](#escenas).
+
+## Personajes: lo mínimo
 
 Un solo PNG alcanza: `sprites/gato.png` ya es un personaje. El programa lo
 anima solo: salta con el ritmo, muestra «zzz» en pausa y se pone gris sin
@@ -65,20 +69,71 @@ beats = 2              # la animación completa dura 2 golpes
 fps = 4                # los estados sin ritmo usan cuadros por segundo
 ```
 
+## Escenas
+
+También alcanza un solo PNG: `scenes/castillo.png`. La lluvia, la nieve o las
+estrellas no hace falta dibujarlas: las genera el programa y se piden en
+`scene.toml`.
+
+```
+scenes/
+└── castillo/
+    ├── background.png      obligatorio: cielo, montañas, castillo
+    ├── lights.png          opcional: ventanas y antorchas encendidas
+    ├── foreground.png      opcional: lo que tapa al personaje y a la lluvia
+    └── scene.toml          opcional
+```
+
+```toml
+name = "Castillo de noche"
+tags = ["noche", "fantasia"]
+effects = ["stars", "rain"]
+sky = "#0b1026"        # color que completa el cielo si sobra pantalla
+ground = 78            # fila donde se apoya el personaje; sin esto, no aparece
+
+[lights]
+react = "beat"         # beat | bass | flicker | steady
+
+[background]
+frame_width = 160      # solo si está animado
+fps = 4
+```
+
+| Efecto | Qué hace | Cómo sigue a la música |
+|---|---|---|
+| `rain` | Lluvia con salpicaduras | Más intensa con el volumen |
+| `storm` | Lluvia y relámpagos | Relámpago en los golpes fuertes |
+| `snow` | Nieve suave | El viento cambia con los graves |
+| `stars` | Estrellas que titilan | Brillan con los agudos |
+| `fireflies` | Luciérnagas | Se encienden con el ritmo |
+| `fog` | Niebla que se desplaza | No reacciona |
+| `embers` | Brasas que suben | Más brasas con los graves |
+
+- **Tamaño:** 160×90 recomendado, máximo 320×180, siempre con alto par. En la
+  terminal, 160×90 ocupa 160 columnas por 45 filas.
+- **Recorte:** si la terminal es más chica se recorta desde los costados y desde
+  arriba. Lo importante va abajo y al centro.
+- **Capas:** todas del mismo tamaño que el fondo, con transparencia.
+- **Orden:** fondo, luces, estrellas y niebla, personaje, lluvia, nieve y demás
+  efectos, primer plano.
+- **Relámpagos:** son suaves y espaciados, y se apagan con `animations = "reduced"`.
+
 ## Dónde se guardan
 
-| Biblioteca | Carpeta |
-|---|---|
-| Incluida en el programa | `assets/sprites/` de este repo |
-| Personal | `~/.local/share/airsonic-cli/sprites/` |
+| Biblioteca | Personajes | Escenas |
+|---|---|---|
+| Incluida, en este repo | `assets/sprites/` | `assets/scenes/` |
+| Personal, en `~/.local/share/airsonic-cli/` | `sprites/` | `scenes/` |
 
-Si hay dos con el mismo nombre de carpeta, gana la personal. Los archivos
+Si hay dos del mismo tipo con el mismo nombre, gana la personal. Los archivos
 editables del programa de dibujo (por ejemplo `.aseprite`) pueden ir en
-`assets/sprites-src/`.
+`assets/art-src/`.
 
 ## Probarlos
 
 ```
-airsonic-cli sprites check <carpeta>      explica qué está mal y en qué archivo
-airsonic-cli sprites preview <carpeta>    lo muestra y se actualiza al guardar
+airsonic-cli art check <carpeta>      explica qué está mal y en qué archivo
+airsonic-cli art preview <carpeta>    lo muestra y se actualiza al guardar
 ```
+
+Sirven para personajes y para escenas.
