@@ -1,0 +1,599 @@
+//! Loading and validation of built-in and personal art.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+
+use image::{ImageFormat, ImageReader};
+use serde::Deserialize;
+
+use crate::{Entry, Kind, Mood};
+
+mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
+}
+
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_FRAMES: u32 = 32;
+const STATES: [(&str, Mood); 6] = [
+    ("idle", Mood::Idle),
+    ("dance", Mood::Dance),
+    ("sleep", Mood::Sleep),
+    ("offline", Mood::Offline),
+    ("search", Mood::Search),
+    ("happy", Mood::Happy),
+];
+
+/// An animation strip held in memory.
+#[derive(Debug)]
+pub(crate) struct Anim {
+    /// Frame width.
+    pub(crate) width: u32,
+    /// Frame height.
+    pub(crate) height: u32,
+    pub(crate) frames: u32,
+    pub(crate) fps: f32,
+    pub(crate) beats: u32,
+    /// The whole strip, row by row.
+    pixels: Vec<[u8; 4]>,
+}
+
+impl Anim {
+    /// Pixel of one frame; coordinates must be inside the frame.
+    pub(crate) fn pixel(&self, frame: u32, x: u32, y: u32) -> [u8; 4] {
+        let stride = (self.width * self.frames) as usize;
+        let index = y as usize * stride + (frame % self.frames * self.width + x) as usize;
+        self.pixels.get(index).copied().unwrap_or_default()
+    }
+
+    /// Pixel of the frame shrunk `k` times by box average, with on/off alpha.
+    pub(crate) fn shrunk(&self, frame: u32, x: u32, y: u32, k: u32) -> [u8; 4] {
+        if k <= 1 {
+            return self.pixel(frame, x, y);
+        }
+        let (mut sum, mut opaque, mut total) = ([0u32; 3], 0u32, 0u32);
+        for sy in y * k..((y + 1) * k).min(self.height) {
+            for sx in x * k..((x + 1) * k).min(self.width) {
+                let p = self.pixel(frame, sx, sy);
+                total += 1;
+                if p[3] > 0 {
+                    opaque += 1;
+                    for (s, v) in sum.iter_mut().zip(p) {
+                        *s += u32::from(v);
+                    }
+                }
+            }
+        }
+        if opaque == 0 || opaque * 2 < total {
+            return [0; 4];
+        }
+        let [r, g, b] = sum.map(|s| (s / opaque) as u8);
+        [r, g, b, 255]
+    }
+
+    /// Frame shown at `seconds` when running on its own clock.
+    pub(crate) fn frame_at(&self, seconds: f64) -> u32 {
+        (seconds * f64::from(self.fps)) as u64 as u32 % self.frames
+    }
+}
+
+/// Procedural effect asked by a scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Effect {
+    Rain,
+    Storm,
+    Snow,
+    Stars,
+    Fireflies,
+    Fog,
+    Embers,
+}
+
+/// How the lights layer follows the music.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum React {
+    Beat,
+    Bass,
+    Flicker,
+    #[default]
+    Steady,
+}
+
+#[derive(Debug)]
+pub(crate) struct Character {
+    states: BTreeMap<&'static str, Anim>,
+}
+
+impl Character {
+    pub(crate) fn state(&self, mood: Mood) -> Option<&Anim> {
+        let (name, _) = STATES.iter().find(|(_, m)| *m == mood)?;
+        self.states.get(name)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Scene {
+    pub(crate) background: Anim,
+    pub(crate) lights: Option<Anim>,
+    pub(crate) foreground: Option<Anim>,
+    pub(crate) react: React,
+    pub(crate) effects: Vec<Effect>,
+    pub(crate) sky: [u8; 3],
+    pub(crate) ground: Option<u32>,
+    /// Background pixels that belong to the sky, where stars may show.
+    pub(crate) open_sky: Vec<bool>,
+}
+
+/// Everything that could be loaded.
+#[derive(Debug, Default)]
+pub(crate) struct Library {
+    pub(crate) characters: BTreeMap<String, Character>,
+    pub(crate) scenes: BTreeMap<String, Scene>,
+    entries: BTreeMap<(bool, String), Entry>,
+    pub(crate) warnings: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Timing {
+    fps: Option<f32>,
+    beats: Option<u32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SpriteToml {
+    name: Option<String>,
+    #[serde(rename = "author")]
+    _author: Option<String>,
+    #[serde(rename = "license")]
+    _license: Option<String>,
+    tags: Vec<String>,
+    frame_width: Option<u32>,
+    idle: Timing,
+    dance: Timing,
+    sleep: Timing,
+    offline: Timing,
+    search: Timing,
+    happy: Timing,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Background {
+    frame_width: Option<u32>,
+    fps: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Lights {
+    react: React,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SceneToml {
+    name: Option<String>,
+    #[serde(rename = "author")]
+    _author: Option<String>,
+    #[serde(rename = "license")]
+    _license: Option<String>,
+    tags: Vec<String>,
+    effects: Vec<Effect>,
+    sky: Option<String>,
+    ground: Option<u32>,
+    lights: Lights,
+    background: Background,
+}
+
+enum Data {
+    Embedded(&'static [u8]),
+    Disk(PathBuf),
+}
+
+impl Data {
+    fn read(&self) -> Result<Vec<u8>, String> {
+        let path = match self {
+            Self::Embedded(bytes) => return Ok(bytes.to_vec()),
+            Self::Disk(path) => path,
+        };
+        let failed = |_| "no se puede leer".to_owned();
+        // Checked before opening so that a pipe cannot block the program.
+        if !fs::metadata(path).map_err(failed)?.is_file() {
+            return Err("no es un archivo".to_owned());
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .map_err(failed)?
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(failed)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err("pesa más de 8 MB".to_owned());
+        }
+        Ok(bytes)
+    }
+}
+
+/// The files of one item, by file name.
+struct Source {
+    files: BTreeMap<String, Data>,
+    /// A lone PNG rather than a folder.
+    single: bool,
+    /// Where it is, for warnings.
+    path: String,
+}
+
+/// A problem with one file of an item; empty means the item itself.
+struct Problem(String, String);
+
+type Loaded<T> = Result<T, Problem>;
+
+impl Source {
+    fn png(&self, file: &str, max: (u32, u32)) -> Loaded<Option<(u32, u32, Vec<[u8; 4]>)>> {
+        let Some(data) = self.files.get(file) else {
+            return Ok(None);
+        };
+        decode(data, max)
+            .map(Some)
+            .map_err(|why| Problem(file.to_owned(), why))
+    }
+
+    fn toml<T: Default + for<'de> Deserialize<'de>>(&self, file: &str) -> Loaded<T> {
+        let Some(data) = self.files.get(file) else {
+            return Ok(T::default());
+        };
+        let problem = |why: String| Problem(file.to_owned(), why);
+        let text = String::from_utf8(data.read().map_err(problem)?)
+            .map_err(|_| problem("no es texto UTF-8".to_owned()))?;
+        toml::from_str(&text).map_err(|e| {
+            let line = e.span().map_or(1, |s| {
+                text.get(..s.start)
+                    .map_or(1, |t| t.matches('\n').count() + 1)
+            });
+            problem(format!("TOML inválido en la línea {line}: {}", e.message()))
+        })
+    }
+
+    fn describe(&self, Problem(file, why): Problem) -> String {
+        if self.single || file.is_empty() {
+            format!("{}: {why}", self.path)
+        } else {
+            format!("{}/{file}: {why}", self.path)
+        }
+    }
+}
+
+fn decode(data: &Data, (max_w, max_h): (u32, u32)) -> Result<(u32, u32, Vec<[u8; 4]>), String> {
+    let bytes = data.read()?;
+    let reader = || ImageReader::with_format(Cursor::new(&bytes), ImageFormat::Png);
+    let broken = |_| "no es un PNG válido".to_owned();
+    // Dimensions come from the header, before any large allocation.
+    let (w, h) = reader().into_dimensions().map_err(broken)?;
+    if w == 0 || h == 0 || w > max_w * MAX_FRAMES || h > max_h {
+        return Err(format!("tamaño {w}×{h} fuera de rango"));
+    }
+    if h % 2 != 0 {
+        return Err(format!("el alto ({h}) tiene que ser par"));
+    }
+    let image = reader().decode().map_err(broken)?.into_rgba8();
+    let pixels = image
+        .pixels()
+        .map(|p| {
+            let [r, g, b, a] = p.0;
+            if a < 128 { [0; 4] } else { [r, g, b, 255] }
+        })
+        .collect();
+    Ok((w, h, pixels))
+}
+
+fn anim(
+    file: &str,
+    (w, h, pixels): (u32, u32, Vec<[u8; 4]>),
+    frame_width: u32,
+    max_width: u32,
+    timing: &Timing,
+) -> Loaded<Anim> {
+    let problem = |why: String| Problem(file.to_owned(), why);
+    if frame_width == 0 || w % frame_width != 0 {
+        return Err(problem(format!(
+            "el ancho ({w}) no es múltiplo del ancho de cuadro ({frame_width})"
+        )));
+    }
+    if frame_width > max_width {
+        return Err(problem(format!(
+            "cuadro de {frame_width}×{h}: el ancho máximo es {max_width}"
+        )));
+    }
+    let frames = w / frame_width;
+    if frames > MAX_FRAMES {
+        return Err(problem(format!("{frames} cuadros: el máximo es 32")));
+    }
+    let fps = timing.fps.unwrap_or(4.0);
+    Ok(Anim {
+        width: frame_width,
+        height: h,
+        frames,
+        fps: if fps.is_finite() { fps.clamp(0.0, 60.0) } else { 4.0 },
+        beats: timing.beats.unwrap_or(1).clamp(1, 64),
+        pixels,
+    })
+}
+
+fn character(source: &Source) -> Loaded<(Character, Option<String>, Vec<String>)> {
+    let meta: SpriteToml = source.toml("sprite.toml")?;
+    let timings = [
+        &meta.idle,
+        &meta.dance,
+        &meta.sleep,
+        &meta.offline,
+        &meta.search,
+        &meta.happy,
+    ];
+    let mut states: BTreeMap<&'static str, Anim> = BTreeMap::new();
+    let mut size = None;
+    for ((state, _), timing) in STATES.iter().zip(timings) {
+        let file = format!("{state}.png");
+        let Some(png) = source.png(&file, (64, 64))? else {
+            continue;
+        };
+        let (w, h) = (png.0, png.1);
+        let guess = if w % h == 0 { h } else { w };
+        let anim = anim(&file, png, meta.frame_width.unwrap_or(guess), 64, timing)?;
+        if *size.get_or_insert((anim.width, anim.height)) != (anim.width, anim.height) {
+            return Err(Problem(file, "el cuadro no mide lo mismo que en idle".into()));
+        }
+        states.insert(state, anim);
+    }
+    if !states.contains_key("idle") {
+        return Err(Problem(String::new(), "falta idle.png".into()));
+    }
+    Ok((Character { states }, meta.name, meta.tags))
+}
+
+fn scene(source: &Source) -> Loaded<(Scene, Option<String>, Vec<String>)> {
+    let meta: SceneToml = source.toml("scene.toml")?;
+    let timing = Timing {
+        fps: meta.background.fps,
+        beats: None,
+    };
+    let file = "background.png";
+    let png = source
+        .png(file, (320, 180))?
+        .ok_or_else(|| Problem(String::new(), "falta background.png".into()))?;
+    let frame_width = meta.background.frame_width.unwrap_or(png.0);
+    let background = anim(file, png, frame_width, 320, &timing)?;
+    let layer = |file: &str| -> Loaded<Option<Anim>> {
+        let Some(png) = source.png(file, (320, 180))? else {
+            return Ok(None);
+        };
+        let layer = anim(file, png, background.width, 320, &timing)?;
+        if layer.height != background.height {
+            return Err(Problem(file.into(), "no mide lo mismo que el fondo".into()));
+        }
+        Ok(Some(layer))
+    };
+    let lights = layer("lights.png")?;
+    let foreground = layer("foreground.png")?;
+    let sky = match &meta.sky {
+        Some(text) => parse_colour(text).ok_or_else(|| {
+            Problem("scene.toml".into(), format!("color inválido: {text:?}"))
+        })?,
+        None => {
+            let [r, g, b, _] = background.pixel(0, 0, 0);
+            [r, g, b]
+        }
+    };
+    if meta.ground.is_some_and(|g| g >= background.height) {
+        return Err(Problem("scene.toml".into(), "ground cae fuera del fondo".into()));
+    }
+    let open_sky = open_sky(&background);
+    let scene = Scene {
+        background,
+        lights,
+        foreground,
+        react: meta.lights.react,
+        effects: meta.effects,
+        sky,
+        ground: meta.ground,
+        open_sky,
+    };
+    Ok((scene, meta.name, meta.tags))
+}
+
+/// Flood fill from the top row through pixels of similar colour.
+fn open_sky(image: &Anim) -> Vec<bool> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let at = |i: usize| image.pixel(0, (i % w) as u32, (i / w) as u32);
+    let mut open = vec![false; w * h];
+    let mut queue: Vec<usize> = (0..w).collect();
+    open.iter_mut().take(w).for_each(|o| *o = true);
+    while let Some(i) = queue.pop() {
+        let from = at(i);
+        let neighbours = [
+            (i % w > 0).then(|| i - 1),
+            (i % w + 1 < w).then(|| i + 1),
+            (i >= w).then(|| i - w),
+            (i + w < w * h).then(|| i + w),
+        ];
+        for n in neighbours.into_iter().flatten() {
+            let to = at(n);
+            let distance: u32 = from
+                .iter()
+                .zip(to)
+                .map(|(&a, b)| u32::from(a.abs_diff(b)))
+                .sum();
+            if let Some(o) = open.get_mut(n)
+                && !*o
+                && distance <= 28
+            {
+                *o = true;
+                queue.push(n);
+            }
+        }
+    }
+    open
+}
+
+fn parse_colour(text: &str) -> Option<[u8; 3]> {
+    let hex = text.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    Some([(value >> 16) as u8, (value >> 8) as u8, value as u8])
+}
+
+impl Library {
+    /// Loads the embedded art and then the personal folder, which overrides it.
+    pub(crate) fn load(personal: Option<&Path>) -> Self {
+        let mut library = Self::default();
+        for (kind, folder) in [(Kind::Character, "sprites"), (Kind::Scene, "scenes")] {
+            library.add_all(kind, embedded_sources(folder), false);
+            if let Some(root) = personal {
+                let sources = disk_sources(&root.join(folder), kind, &mut library.warnings);
+                library.add_all(kind, sources, true);
+            }
+        }
+        library
+    }
+
+    /// Entries, characters first, sorted by title.
+    pub(crate) fn entries(&self) -> Vec<Entry> {
+        let mut entries: Vec<Entry> = self.entries.values().cloned().collect();
+        entries.sort_by_cached_key(|e| {
+            (e.kind == Kind::Scene, e.title.to_lowercase(), e.name.clone())
+        });
+        entries
+    }
+
+    fn add_all(&mut self, kind: Kind, sources: Vec<(String, Source)>, personal: bool) {
+        for (name, source) in sources {
+            let loaded = match kind {
+                Kind::Character => character(&source).map(|(art, title, tags)| {
+                    self.characters.insert(name.clone(), art);
+                    (title, tags)
+                }),
+                Kind::Scene => scene(&source).map(|(art, title, tags)| {
+                    self.scenes.insert(name.clone(), art);
+                    (title, tags)
+                }),
+            };
+            match loaded {
+                Ok((title, tags)) => {
+                    let entry = Entry {
+                        kind,
+                        title: title.unwrap_or_else(|| name.clone()),
+                        name: name.clone(),
+                        tags,
+                        personal,
+                    };
+                    self.entries.insert((kind == Kind::Scene, name), entry);
+                }
+                Err(problem) => self.warnings.push(source.describe(problem)),
+            }
+        }
+    }
+}
+
+fn single_file(folder: &str) -> &'static str {
+    if folder == "sprites" {
+        "idle.png"
+    } else {
+        "background.png"
+    }
+}
+
+fn embedded_sources(folder: &str) -> Vec<(String, Source)> {
+    let mut sources = BTreeMap::new();
+    for &(path, bytes) in embedded::BUILTIN {
+        let Some(rest) = path.strip_prefix(folder).and_then(|r| r.strip_prefix('/')) else {
+            continue;
+        };
+        let (name, file, single) = match rest.split_once('/') {
+            Some((name, file)) => (name, file, false),
+            None => match rest.strip_suffix(".png") {
+                Some(name) => (name, single_file(folder), true),
+                None => continue,
+            },
+        };
+        let source = sources.entry(name.to_owned()).or_insert_with(|| Source {
+            files: BTreeMap::new(),
+            single,
+            path: format!("{folder}/{name}"),
+        });
+        source.files.insert(file.to_owned(), Data::Embedded(bytes));
+    }
+    sources.into_iter().collect()
+}
+
+/// Sorted paths of a folder; a missing folder is an empty one.
+fn list(dir: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
+    match fs::read_dir(dir) {
+        Ok(entries) => {
+            let mut paths: Vec<PathBuf> = entries.filter_map(|e| Some(e.ok()?.path())).collect();
+            paths.sort();
+            paths
+        }
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warnings.push(format!("{}: no se puede leer la carpeta", dir.display()));
+            }
+            Vec::new()
+        }
+    }
+}
+
+fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(String, Source)> {
+    let folder = if kind == Kind::Scene { "scenes" } else { "sprites" };
+    let mut sources: BTreeMap<String, Source> = BTreeMap::new();
+    for path in list(dir, warnings) {
+        let single = !path.is_dir();
+        if single && path.extension().is_none_or(|e| e != "png") {
+            continue;
+        }
+        let name = if single { path.file_stem() } else { path.file_name() };
+        let Some(name) = name.and_then(|n| n.to_str()) else {
+            warnings.push(format!("{}: el nombre no es UTF-8", path.display()));
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let mut files = BTreeMap::new();
+        if single {
+            files.insert(single_file(folder).to_owned(), Data::Disk(path.clone()));
+        } else {
+            for file in list(&path, warnings) {
+                if let Some(f) = file.file_name().and_then(|n| n.to_str()) {
+                    let known = match kind {
+                        Kind::Character => STATES.iter().any(|(s, _)| f == format!("{s}.png")),
+                        Kind::Scene => ["background.png", "lights.png", "foreground.png"].contains(&f),
+                    };
+                    if f.ends_with(".png") && !known {
+                        warnings.push(format!("{}: nombre desconocido, no se usa", file.display()));
+                    }
+                    files.insert(f.to_owned(), Data::Disk(file.clone()));
+                }
+            }
+        }
+        let source = Source {
+            files,
+            single,
+            path: path.display().to_string(),
+        };
+        // A folder wins over a lone PNG of the same name.
+        if let Some(other) = sources.get(name) {
+            warnings.push(format!("{}: nombre repetido, gana la carpeta", path.display()));
+            if !other.single {
+                continue;
+            }
+        }
+        sources.insert(name.to_owned(), source);
+    }
+    sources.into_iter().collect()
+}

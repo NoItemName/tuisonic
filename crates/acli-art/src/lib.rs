@@ -6,6 +6,12 @@ use std::time::Duration;
 
 use ratatui::{buffer::Buffer, layout::Rect};
 
+mod library;
+mod random;
+
+use library::Library;
+use random::{Picker, Rng};
+
 /// What the character should be doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mood {
@@ -65,6 +71,10 @@ pub struct Entry {
 #[derive(Debug, Default)]
 pub struct Stage {
     entries: Vec<Entry>,
+    library: Library,
+    rng: Rng,
+    character: Picker,
+    scene: Picker,
 }
 
 impl Stage {
@@ -72,8 +82,15 @@ impl Stage {
     /// `sprites/` and `scenes/`. Invalid files are skipped and described in the
     /// returned warnings.
     pub fn load(personal: Option<&Path>) -> (Self, Vec<String>) {
-        let _ = personal;
-        (Self::default(), Vec::new())
+        let mut library = Library::load(personal);
+        let warnings = std::mem::take(&mut library.warnings);
+        let mut stage = Self {
+            entries: library.entries(),
+            library,
+            ..Self::default()
+        };
+        stage.shuffle();
+        (stage, warnings)
     }
 
     /// Everything available, characters first, sorted by title.
@@ -83,24 +100,41 @@ impl Stage {
 
     /// Name on stage now.
     pub fn current(&self, kind: Kind) -> Option<&str> {
-        let _ = kind;
-        None
+        self.picker(kind).current.as_deref()
     }
 
     /// Whether that kind changes at random.
     pub fn is_random(&self, kind: Kind) -> bool {
-        let _ = kind;
-        true
+        !self.picker(kind).pinned
     }
 
     /// Pins one item, or goes back to random with `None`.
     pub fn select(&mut self, kind: Kind, name: Option<&str>) {
-        let _ = (kind, name);
+        let known = |name: &str| {
+            self.entries
+                .iter()
+                .any(|e| e.kind == kind && e.name == name)
+        };
+        if name.is_some_and(|name| !known(name)) {
+            return;
+        }
+        let picker = match kind {
+            Kind::Character => &mut self.character,
+            Kind::Scene => &mut self.scene,
+        };
+        picker.pinned = name.is_some();
+        if let Some(name) = name {
+            picker.current = Some(name.to_owned());
+        }
     }
 
     /// Picks other random art right now, without repeating until all were seen.
     /// Pinned kinds do not change.
-    pub fn shuffle(&mut self) {}
+    pub fn shuffle(&mut self) {
+        self.character
+            .next(&mut self.rng, self.library.characters.keys());
+        self.scene.next(&mut self.rng, self.library.scenes.keys());
+    }
 
     /// Draws the scene over the whole `area` and the character inside
     /// `character_area`. `now` is the time since the program started; it drives
@@ -115,5 +149,12 @@ impl Stage {
         now: Duration,
     ) {
         let _ = (buf, area, character_area, mood, audio, now);
+    }
+
+    fn picker(&self, kind: Kind) -> &Picker {
+        match kind {
+            Kind::Character => &self.character,
+            Kind::Scene => &self.scene,
+        }
     }
 }
