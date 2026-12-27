@@ -1,7 +1,7 @@
 //! Choices remembered between sessions. Nothing secret goes here.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -47,22 +47,35 @@ impl Preferences {
 
     /// Loads the file. Anything wrong with it means defaults.
     pub fn load() -> Self {
-        let text = Self::path()
+        Self::path().map_or_else(|_| Self::default(), |path| Self::load_from(&path))
+    }
+
+    /// [`Preferences::load`] from an explicit path.
+    pub(crate) fn load_from(path: &Path) -> Self {
+        if !path.is_file() {
+            return Self::default();
+        }
+        fs::read_to_string(path)
             .ok()
-            .filter(|p| p.is_file())
-            .and_then(|p| fs::read_to_string(p).ok());
-        text.and_then(|t| toml::from_str(&t).ok())
+            .and_then(|text| toml::from_str(&text).ok())
             .unwrap_or_default()
     }
 
     /// Writes the file atomically, mode 0600 on Unix.
     pub fn save(&self) -> Result<(), ConfigError> {
-        let path = Self::path()?;
+        self.save_to(&Self::path()?)
+    }
+
+    /// [`Preferences::save`] to an explicit path.
+    pub(crate) fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
         let dir = path.parent().ok_or(ConfigError::NoConfigDir)?;
         fs::create_dir_all(dir).map_err(|source| ConfigError::Io {
             path: dir.to_path_buf(),
             source,
         })?;
-        write_atomic(&path, toml::to_string_pretty(self)?.as_bytes())
+        write_atomic(path, toml::to_string_pretty(self)?.as_bytes())
     }
 }
+
+#[cfg(test)]
+mod tests;

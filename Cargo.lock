@@ -24,11 +24,11 @@ dependencies = [
 name = "acli-config"
 version = "0.1.0"
 dependencies = [
- "acli-domain",
  "directories",
  "keyring",
  "secrecy",
  "serde",
+ "tempfile",
  "thiserror 2.0.24",
  "toml",
 ]

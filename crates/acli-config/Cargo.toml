@@ -12,10 +12,12 @@ description = "Configuration: TOML files, paths and credentials."
 workspace = true
 
 [dependencies]
-acli-domain.workspace = true
 directories = "6"
 keyring = "4"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml = "1"
+
+[dev-dependencies]
+tempfile = "3"

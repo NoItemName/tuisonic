@@ -4,35 +4,78 @@ use std::process::Command;
 
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::config::{Server, non_empty_env};
+use crate::config::{Server, non_empty, non_empty_env};
 use crate::error::ConfigError;
 
 const ENV_PASSWORD: &str = "AIRSONIC_PASSWORD";
 const KEYRING_SERVICE: &str = "airsonic-cli";
 
+/// The system keyring behind a seam, so tests never touch the real one.
+pub(crate) trait Vault {
+    fn get(&self, account: &str) -> keyring::Result<String>;
+    fn set(&self, account: &str, password: &str) -> keyring::Result<()>;
+    fn delete(&self, account: &str) -> keyring::Result<()>;
+}
+
+/// The keyring of the operating system.
+struct SystemKeyring;
+
+impl Vault for SystemKeyring {
+    fn get(&self, account: &str) -> keyring::Result<String> {
+        keyring::Entry::new(KEYRING_SERVICE, account)?.get_password()
+    }
+
+    fn set(&self, account: &str, password: &str) -> keyring::Result<()> {
+        keyring::Entry::new(KEYRING_SERVICE, account)?.set_password(password)
+    }
+
+    fn delete(&self, account: &str) -> keyring::Result<()> {
+        keyring::Entry::new(KEYRING_SERVICE, account)?.delete_credential()
+    }
+}
+
 /// Finds the password: `AIRSONIC_PASSWORD`, then `password_command`, then the keyring.
 /// A missing entry or an unavailable keyring yields `Ok(None)`.
 pub fn find_password(server: &Server) -> Result<Option<SecretString>, ConfigError> {
-    if let Some(value) = non_empty_env(ENV_PASSWORD) {
+    find_password_with(server, non_empty_env, &SystemKeyring)
+}
+
+/// [`find_password`] with the environment and the keyring injected.
+pub(crate) fn find_password_with(
+    server: &Server,
+    env: impl Fn(&str) -> Option<String>,
+    vault: &dyn Vault,
+) -> Result<Option<SecretString>, ConfigError> {
+    if let Some(value) = non_empty(env(ENV_PASSWORD)) {
         return Ok(Some(SecretString::from(value)));
     }
     if let Some(command) = server.password_command.as_deref().filter(|c| !c.is_empty()) {
         return run_password_command(command).map(Some);
     }
-    Ok(read_keyring(server).map(SecretString::from))
+    Ok(vault.get(&account(server)).ok().map(SecretString::from))
 }
 
 /// Stores the password in the system keyring for this server.
 pub fn store_password(server: &Server, password: &SecretString) -> Result<(), ConfigError> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &account(server))?;
-    entry.set_password(password.expose_secret())?;
+    store_with(&SystemKeyring, server, password)
+}
+
+pub(crate) fn store_with(
+    vault: &dyn Vault,
+    server: &Server,
+    password: &SecretString,
+) -> Result<(), ConfigError> {
+    vault.set(&account(server), password.expose_secret())?;
     Ok(())
 }
 
 /// Removes the keyring password for this server; a missing entry is not an error.
 pub fn forget_password(server: &Server) -> Result<(), ConfigError> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &account(server))?;
-    match entry.delete_credential() {
+    forget_with(&SystemKeyring, server)
+}
+
+pub(crate) fn forget_with(vault: &dyn Vault, server: &Server) -> Result<(), ConfigError> {
+    match vault.delete(&account(server)) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(err) => Err(err.into()),
     }
@@ -42,14 +85,8 @@ fn account(server: &Server) -> String {
     format!("{}@{}", server.username, server.url)
 }
 
-/// Any keyring failure is treated as "no password stored".
-fn read_keyring(server: &Server) -> Option<String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &account(server)).ok()?;
-    entry.get_password().ok()
-}
-
 /// Runs the command directly (no shell) and returns its stdout minus one trailing newline.
-fn run_password_command(command: &[String]) -> Result<SecretString, ConfigError> {
+pub(crate) fn run_password_command(command: &[String]) -> Result<SecretString, ConfigError> {
     let Some((program, args)) = command.split_first() else {
         return Err(ConfigError::PasswordCommandEmpty {
             program: String::new(),
@@ -83,3 +120,6 @@ fn run_password_command(command: &[String]) -> Result<SecretString, ConfigError>
     }
     Ok(SecretString::from(line.to_owned()))
 }
+
+#[cfg(test)]
+mod tests;

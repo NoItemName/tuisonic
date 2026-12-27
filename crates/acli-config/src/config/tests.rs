@@ -1,0 +1,353 @@
+use std::fs;
+use std::path::Path;
+
+use super::{Config, Server, parse, write_atomic};
+use crate::error::ConfigError;
+
+fn server() -> Server {
+    Server {
+        url: "https://music.example.test".into(),
+        username: "ana".into(),
+        password_command: None,
+    }
+}
+
+fn config_with(server: Server) -> Config {
+    Config {
+        server: Some(server),
+    }
+}
+
+fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+    move |key| {
+        pairs
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| (*v).to_owned())
+    }
+}
+
+fn parse_str(text: &str) -> Result<Config, ConfigError> {
+    parse(text, Path::new("config.toml"))
+}
+
+#[test]
+fn every_error_says_what_went_wrong_without_secrets() {
+    use std::io;
+    let errors = [
+        ConfigError::NoConfigDir.to_string(),
+        ConfigError::Io {
+            path: "/x/config.toml".into(),
+            source: io::Error::other("disk full"),
+        }
+        .to_string(),
+        ConfigError::UnknownKey("theme".into()).to_string(),
+        ConfigError::PasswordCommandSpawn {
+            program: "pass".into(),
+            source: io::Error::other("no such file"),
+        }
+        .to_string(),
+        ConfigError::PasswordCommandOutput {
+            program: "pass".into(),
+        }
+        .to_string(),
+        ConfigError::PasswordCommandEmpty {
+            program: "pass".into(),
+        }
+        .to_string(),
+        ConfigError::Keyring(keyring::Error::NoDefaultStore).to_string(),
+    ];
+    assert_eq!(errors[0], "could not determine the configuration directory");
+    assert_eq!(errors[1], "I/O error on /x/config.toml: disk full");
+    assert_eq!(errors[2], "unknown configuration key `theme`");
+    assert_eq!(
+        errors[3],
+        "could not run password_command `pass`: no such file"
+    );
+    assert_eq!(
+        errors[4],
+        "password_command `pass` did not print UTF-8 text"
+    );
+    assert_eq!(
+        errors[5],
+        "password_command `pass` printed an empty password"
+    );
+    assert!(errors[6].starts_with("keyring error:"));
+}
+
+#[test]
+fn the_file_lives_in_the_app_folder_under_the_config_dir() {
+    // Only computes the path; nothing is read or written.
+    let path = Config::path().expect("home directory");
+    assert!(path.ends_with("airsonic-cli/config.toml"), "{path:?}");
+}
+
+#[test]
+fn an_unset_variable_is_not_a_value() {
+    assert_eq!(super::non_empty_env("AIRSONIC_CLI_TEST_NEVER_SET"), None);
+}
+
+#[test]
+fn empty_values_count_as_unset() {
+    use super::non_empty;
+    assert_eq!(non_empty(None), None);
+    assert_eq!(non_empty(Some(String::new())), None);
+    assert_eq!(non_empty(Some("x".into())), Some("x".to_owned()));
+    assert_eq!(non_empty(Some(" ".into())), Some(" ".to_owned()));
+}
+
+#[test]
+fn parses_a_complete_server_table() {
+    let text = r#"
+        [server]
+        url = "https://music.example.test"
+        username = "ana"
+        password_command = ["pass", "show", "airsonic"]
+    "#;
+    let config = parse_str(text).expect("valid");
+    let server = config.server.expect("server table");
+    assert_eq!(server.url, "https://music.example.test");
+    assert_eq!(server.username, "ana");
+    assert_eq!(
+        server.password_command,
+        Some(vec!["pass".into(), "show".into(), "airsonic".into()])
+    );
+}
+
+#[test]
+fn empty_file_is_an_empty_configuration() {
+    assert_eq!(parse_str("").expect("valid"), Config::default());
+}
+
+#[test]
+fn password_key_is_rejected_with_the_helpful_error_wherever_it_is() {
+    let cases = [
+        "password = \"sesame\"",
+        "[server]\nurl = \"https://x.test\"\nusername = \"a\"\npassword = \"sesame\"",
+        "[other]\npassword = \"sesame\"",
+        "[[list]]\npassword = \"sesame\"",
+        "list = [ { password = \"sesame\" } ]",
+    ];
+    for text in cases {
+        let err = parse_str(text).expect_err(text);
+        assert!(
+            matches!(err, ConfigError::PasswordInConfig),
+            "{text}: got {err:?}"
+        );
+        let message = err.to_string();
+        assert!(message.contains("AIRSONIC_PASSWORD"));
+        assert!(message.contains("login"));
+        assert!(!message.contains("sesame"));
+    }
+}
+
+#[test]
+fn unknown_top_level_key_is_named() {
+    let err = parse_str("theme = \"dark\"").expect_err("unknown");
+    assert!(
+        matches!(&err, ConfigError::UnknownKey(k) if k == "theme"),
+        "{err:?}"
+    );
+    assert_eq!(err.to_string(), "unknown configuration key `theme`");
+}
+
+#[test]
+fn unknown_key_inside_server_is_named_with_its_table() {
+    let text = "[server]\nurl = \"https://x.test\"\nusername = \"a\"\ncolor = \"red\"";
+    let err = parse_str(text).expect_err("unknown");
+    assert!(
+        matches!(&err, ConfigError::UnknownKey(k) if k == "server.color"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn wrong_type_for_server_is_a_parse_error_not_an_unknown_key() {
+    let err = parse_str("server = \"https://x.test\"").expect_err("wrong type");
+    assert!(matches!(err, ConfigError::Parse { .. }), "{err:?}");
+}
+
+#[test]
+fn missing_required_server_field_is_a_parse_error() {
+    let err = parse_str("[server]\nurl = \"https://x.test\"").expect_err("no username");
+    assert!(matches!(err, ConfigError::Parse { .. }), "{err:?}");
+}
+
+#[test]
+fn invalid_toml_is_a_parse_error_that_names_the_file() {
+    let err = parse_str("[server").expect_err("broken");
+    assert!(matches!(&err, ConfigError::Parse { path, .. } if path == Path::new("config.toml")));
+    assert!(err.to_string().contains("config.toml"));
+}
+
+#[test]
+fn load_from_a_missing_file_gives_an_empty_configuration() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = Config::load_from(&dir.path().join("config.toml")).expect("missing is fine");
+    assert_eq!(config, Config::default());
+}
+
+#[test]
+fn load_from_a_directory_reports_io_with_the_path() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let err = Config::load_from(dir.path()).expect_err("a directory is not a file");
+    assert!(matches!(&err, ConfigError::Io { path, .. } if path == dir.path()));
+}
+
+#[test]
+fn save_then_load_round_trips_every_field() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("nested").join("config.toml");
+    let config = config_with(Server {
+        url: "https://music.example.test".into(),
+        username: "ana".into(),
+        password_command: Some(vec!["cat".into(), "/run/secret-file".into()]),
+    });
+    config.save_to(&path).expect("save creates the directory");
+    assert_eq!(Config::load_from(&path).expect("load"), config);
+}
+
+#[test]
+fn save_without_password_command_omits_the_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    config_with(server()).save_to(&path).expect("save");
+    let text = fs::read_to_string(&path).expect("read");
+    assert!(!text.contains("password_command"));
+    assert!(!text.contains("password"));
+    assert!(text.contains("username = \"ana\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn saved_file_is_private_even_when_it_replaces_a_public_one() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "").expect("seed");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+    config_with(server()).save_to(&path).expect("save");
+    let mode = fs::metadata(&path).expect("stat").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn atomic_write_leaves_no_temporary_file_behind() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    write_atomic(&path, b"first").expect("first");
+    write_atomic(&path, b"second").expect("second");
+    assert_eq!(fs::read_to_string(&path).expect("read"), "second");
+    let names: Vec<String> = fs::read_dir(dir.path())
+        .expect("list")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["config.toml".to_owned()]);
+}
+
+#[test]
+fn failed_atomic_write_reports_the_path_and_cleans_up() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    // A directory where the file should go makes the final rename fail.
+    fs::create_dir(&path).expect("mkdir");
+    let err = write_atomic(&path, b"data").expect_err("rename onto a directory");
+    assert!(matches!(&err, ConfigError::Io { path: p, .. } if *p == path));
+    let leftovers = fs::read_dir(dir.path()).expect("list").count();
+    assert_eq!(leftovers, 1, "only the directory itself should remain");
+}
+
+#[test]
+fn saving_under_a_regular_file_fails_with_io() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let blocker = dir.path().join("blocker");
+    fs::write(&blocker, "x").expect("seed");
+    let err = config_with(server())
+        .save_to(&blocker.join("config.toml"))
+        .expect_err("parent is a file");
+    assert!(matches!(err, ConfigError::Io { .. }), "{err:?}");
+}
+
+#[test]
+fn saving_a_root_path_has_no_parent_directory() {
+    let err = Config::default()
+        .save_to(Path::new("/"))
+        .expect_err("no parent");
+    assert!(matches!(err, ConfigError::NoConfigDir), "{err:?}");
+}
+
+#[test]
+fn environment_overrides_url_and_user_from_the_file() {
+    let config = config_with(server());
+    let env = env_of(&[
+        ("AIRSONIC_URL", "https://other.test"),
+        ("AIRSONIC_USER", "bob"),
+    ]);
+    let resolved = config.resolve_server_with(env).expect("resolved");
+    assert_eq!(resolved.url, "https://other.test");
+    assert_eq!(resolved.username, "bob");
+}
+
+#[test]
+fn empty_environment_values_are_ignored_and_the_file_wins() {
+    let config = config_with(server());
+    let resolved = config
+        .resolve_server_with(env_of(&[("AIRSONIC_URL", ""), ("AIRSONIC_USER", "")]))
+        .expect("from file");
+    assert_eq!(resolved, server());
+}
+
+#[test]
+fn environment_alone_can_define_a_server() {
+    let resolved = Config::default()
+        .resolve_server_with(env_of(&[
+            ("AIRSONIC_URL", "https://env.test"),
+            ("AIRSONIC_USER", "carla"),
+        ]))
+        .expect("from env");
+    assert_eq!(resolved.url, "https://env.test");
+    assert_eq!(resolved.username, "carla");
+    assert_eq!(resolved.password_command, None);
+}
+
+#[test]
+fn missing_url_or_user_means_no_server() {
+    let none = Config::default();
+    assert!(none.resolve_server_with(env_of(&[])).is_none());
+    assert!(
+        none.resolve_server_with(env_of(&[("AIRSONIC_URL", "https://x.test")]))
+            .is_none()
+    );
+    assert!(
+        none.resolve_server_with(env_of(&[("AIRSONIC_USER", "ana")]))
+            .is_none()
+    );
+}
+
+#[test]
+fn empty_values_in_the_file_mean_no_server() {
+    let blank_url = config_with(Server {
+        url: String::new(),
+        username: "ana".into(),
+        password_command: None,
+    });
+    assert!(blank_url.resolve_server_with(env_of(&[])).is_none());
+    let blank_user = config_with(Server {
+        url: "https://x.test".into(),
+        username: String::new(),
+        password_command: None,
+    });
+    assert!(blank_user.resolve_server_with(env_of(&[])).is_none());
+}
+
+#[test]
+fn resolved_server_keeps_the_password_command_from_the_file() {
+    let mut file = server();
+    file.password_command = Some(vec!["pw".into()]);
+    let resolved = config_with(file)
+        .resolve_server_with(env_of(&[("AIRSONIC_USER", "bob")]))
+        .expect("resolved");
+    assert_eq!(resolved.password_command, Some(vec!["pw".to_owned()]));
+    assert_eq!(resolved.username, "bob");
+}
