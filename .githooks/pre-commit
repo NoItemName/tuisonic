@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Blocks commits that contain environment files, keys or credentials.
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+
+fail=0
+report() {
+    printf 'pre-commit: %s\n' "$1" >&2
+    fail=1
+}
+
+# 1. File names that must never be committed, even with `git add -f`.
+while IFS= read -r -d '' file; do
+    base=${file##*/}
+    case "$base" in
+        .env.example) ;;
+        .env | .env.* | *.env | .envrc | .netrc | .git-credentials | .htpasswd | \
+            *.pem | *.key | *.p12 | *.pfx | *.jks | *.keystore | *.kdbx | *.ppk | \
+            id_rsa* | id_dsa* | id_ecdsa* | id_ed25519* | \
+            credentials | credentials.toml | credentials.json | secrets.toml | secrets.json | \
+            *.har | *.pcap | *.pcapng | *.db | *.sqlite | *.sqlite3)
+            report "sensitive file: $file"
+            ;;
+    esac
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+# 2. Added lines that look like credentials. Only the file is printed, never
+#    the value. Mark a deliberate test value with: secret-scan:allow
+patterns=(
+    '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+    '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}'
+    'github_pat_[A-Za-z0-9_]{40,}'
+    'AKIA[0-9A-Z]{16}'
+    '\bsk-[A-Za-z0-9_-]{32,}'
+    'https?://[^/[:space:]:@"]+:[^/[:space:]@"]+@'
+    '/rest/[A-Za-z0-9.]+\?([^[:space:]"]*&)?(p|t|apiKey)=[A-Za-z0-9%:]{6,}'
+    '(password|passwd|secret|token|api_?key)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"'[:space:]]{8,}["'"'"']'
+)
+args=()
+for pattern in "${patterns[@]}"; do args+=(-e "$pattern"); done
+
+while IFS= read -r -d '' file; do
+    [[ $file == .githooks/pre-commit ]] && continue
+    # Count instead of `grep -q`: with pipefail, an early exit would hide a match.
+    hits=$(git diff --cached --no-color --no-ext-diff -U0 -- "$file" |
+        grep -a '^+' | grep -av '^+++ ' | grep -av 'secret-scan:allow' |
+        grep -aicE "${args[@]}" || true)
+    if ((${hits:-0} > 0)); then
+        report "possible credential in: $file"
+    fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+# 3. Broader rule set, when gitleaks is installed.
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks git --staged --redact --no-banner . || report 'gitleaks found something'
+fi
+
+if ((fail)); then
+    printf 'pre-commit: commit blocked. Unstage it with: git restore --staged <file>\n' >&2
+    exit 1
+fi
