@@ -233,8 +233,11 @@ struct Problem(String, String);
 
 type Loaded<T> = Result<T, Problem>;
 
+/// Width, height and pixels of a decoded PNG.
+type Decoded = (u32, u32, Vec<[u8; 4]>);
+
 impl Source {
-    fn png(&self, file: &str, max: (u32, u32)) -> Loaded<Option<(u32, u32, Vec<[u8; 4]>)>> {
+    fn png(&self, file: &str, max: (u32, u32)) -> Loaded<Option<Decoded>> {
         let Some(data) = self.files.get(file) else {
             return Ok(None);
         };
@@ -275,7 +278,7 @@ impl Source {
     }
 }
 
-fn decode(data: &Data, (max_w, max_h): (u32, u32)) -> Result<(u32, u32, Vec<[u8; 4]>), String> {
+fn decode(data: &Data, (max_w, max_h): (u32, u32)) -> Result<Decoded, String> {
     let bytes = data.read()?;
     let reader = || ImageReader::with_format(Cursor::new(&bytes), ImageFormat::Png);
     let broken = |_| "no es un PNG válido".to_owned();
@@ -300,7 +303,7 @@ fn decode(data: &Data, (max_w, max_h): (u32, u32)) -> Result<(u32, u32, Vec<[u8;
 
 fn anim(
     file: &str,
-    (w, h, pixels): (u32, u32, Vec<[u8; 4]>),
+    (w, h, pixels): Decoded,
     frame_width: u32,
     max_width: u32,
     timing: &Timing,
@@ -335,7 +338,12 @@ fn anim(
     })
 }
 
-fn character(source: &Source) -> Loaded<(Character, Option<String>, Vec<String>)> {
+/// Loads a character. A state file that does not load is skipped with a
+/// warning; idle is required, so without it the whole character fails.
+fn character(
+    source: &Source,
+    warnings: &mut Vec<String>,
+) -> Loaded<(Character, Option<String>, Vec<String>)> {
     let meta: SpriteToml = source.toml("sprite.toml")?;
     let timings = [
         &meta.idle,
@@ -346,22 +354,33 @@ fn character(source: &Source) -> Loaded<(Character, Option<String>, Vec<String>)
         &meta.happy,
     ];
     let mut states: BTreeMap<&'static str, Anim> = BTreeMap::new();
-    let mut size = None;
     for ((state, _), timing) in STATES.iter().zip(timings) {
         let file = format!("{state}.png");
-        let Some(png) = source.png(&file, (64, 64))? else {
-            continue;
+        let loaded = match source.png(&file, (64, 64)) {
+            Ok(None) => continue,
+            Ok(Some(png)) => {
+                let (w, h) = (png.0, png.1);
+                let guess = if w % h == 0 { h } else { w };
+                anim(&file, png, meta.frame_width.unwrap_or(guess), 64, timing).and_then(|anim| {
+                    let idle = states.get("idle").map(|idle| (idle.width, idle.height));
+                    match idle {
+                        Some(size) if size != (anim.width, anim.height) => Err(Problem(
+                            file.clone(),
+                            "el cuadro no mide lo mismo que en idle".into(),
+                        )),
+                        _ => Ok(anim),
+                    }
+                })
+            }
+            Err(problem) => Err(problem),
         };
-        let (w, h) = (png.0, png.1);
-        let guess = if w % h == 0 { h } else { w };
-        let anim = anim(&file, png, meta.frame_width.unwrap_or(guess), 64, timing)?;
-        if *size.get_or_insert((anim.width, anim.height)) != (anim.width, anim.height) {
-            return Err(Problem(
-                file,
-                "el cuadro no mide lo mismo que en idle".into(),
-            ));
+        match loaded {
+            Ok(anim) => {
+                states.insert(state, anim);
+            }
+            Err(problem) if *state == "idle" => return Err(problem),
+            Err(problem) => warnings.push(source.describe(problem)),
         }
-        states.insert(state, anim);
     }
     if !states.contains_key("idle") {
         return Err(Problem(String::new(), "falta idle.png".into()));
@@ -369,7 +388,12 @@ fn character(source: &Source) -> Loaded<(Character, Option<String>, Vec<String>)
     Ok((Character { states }, meta.name, meta.tags))
 }
 
-fn scene(source: &Source) -> Loaded<(Scene, Option<String>, Vec<String>)> {
+/// Loads a scene. Background is required; a lights or foreground layer that
+/// does not load is skipped with a warning.
+fn scene(
+    source: &Source,
+    warnings: &mut Vec<String>,
+) -> Loaded<(Scene, Option<String>, Vec<String>)> {
     let meta: SceneToml = source.toml("scene.toml")?;
     let timing = Timing {
         fps: meta.background.fps,
@@ -381,18 +405,24 @@ fn scene(source: &Source) -> Loaded<(Scene, Option<String>, Vec<String>)> {
         .ok_or_else(|| Problem(String::new(), "falta background.png".into()))?;
     let frame_width = meta.background.frame_width.unwrap_or(png.0);
     let background = anim(file, png, frame_width, 320, &timing)?;
-    let layer = |file: &str| -> Loaded<Option<Anim>> {
-        let Some(png) = source.png(file, (320, 180))? else {
-            return Ok(None);
-        };
-        let layer = anim(file, png, background.width, 320, &timing)?;
-        if layer.height != background.height {
-            return Err(Problem(file.into(), "no mide lo mismo que el fondo".into()));
-        }
-        Ok(Some(layer))
+    let mut layer = |file: &str| -> Option<Anim> {
+        let loaded = source.png(file, (320, 180)).and_then(|png| {
+            let Some(png) = png else {
+                return Ok(None);
+            };
+            let layer = anim(file, png, background.width, 320, &timing)?;
+            if layer.height != background.height {
+                return Err(Problem(file.into(), "no mide lo mismo que el fondo".into()));
+            }
+            Ok(Some(layer))
+        });
+        loaded.unwrap_or_else(|problem| {
+            warnings.push(source.describe(problem));
+            None
+        })
     };
-    let lights = layer("lights.png")?;
-    let foreground = layer("foreground.png")?;
+    let lights = layer("lights.png");
+    let foreground = layer("foreground.png");
     let sky = match &meta.sky {
         Some(text) => parse_colour(text)
             .ok_or_else(|| Problem("scene.toml".into(), format!("color inválido: {text:?}")))?,
@@ -472,16 +502,18 @@ impl Library {
 
     fn add_all(&mut self, kind: Kind, sources: Vec<(String, Source)>, personal: bool) {
         for (name, source) in sources {
+            let mut warnings = Vec::new();
             let loaded = match kind {
-                Kind::Character => character(&source).map(|(art, title, tags)| {
+                Kind::Character => character(&source, &mut warnings).map(|(art, title, tags)| {
                     self.characters.insert(name.clone(), art);
                     (title, tags)
                 }),
-                Kind::Scene => scene(&source).map(|(art, title, tags)| {
+                Kind::Scene => scene(&source, &mut warnings).map(|(art, title, tags)| {
                     self.scenes.insert(name.clone(), art);
                     (title, tags)
                 }),
             };
+            self.warnings.append(&mut warnings);
             match loaded {
                 Ok((title, tags)) => {
                     let entry = Entry {
@@ -595,15 +627,14 @@ fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(Stri
             single,
             path: path.display().to_string(),
         };
-        // A folder wins over a lone PNG of the same name.
-        if let Some(other) = sources.get(name) {
+        // A folder wins over a lone PNG of the same name. The listing is
+        // sorted and `name` sorts before `name.png`, so the folder comes first.
+        if sources.contains_key(name) {
             warnings.push(format!(
                 "{}: nombre repetido, gana la carpeta",
                 path.display()
             ));
-            if !other.single {
-                continue;
-            }
+            continue;
         }
         sources.insert(name.to_owned(), source);
     }
