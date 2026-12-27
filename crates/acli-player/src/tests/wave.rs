@@ -43,10 +43,10 @@ fn it_grows_with_the_download() {
 #[test]
 fn it_follows_the_audible_track_and_is_remembered() {
     let server = Server::new();
-    let mut rig = Rig::new(8000, 1);
+    let mut rig = Rig::with(8000, 1, ranged());
     rig.player.play(server.track(1, "mono.wav"));
     let first = whole(&mut rig, 1);
-    server.script("second.wav", [Fault::Stall(8000)]);
+    server.wall("second.wav", 8000);
     rig.player.play(server.track(2, "second.wav"));
     rig.run_until("the old one to go", |r| {
         r.player.waveform().is_none_or(|w| w.token != 1)
