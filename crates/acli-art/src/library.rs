@@ -5,6 +5,10 @@ use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
+use acli_domain::{
+    Lang, Text, bad_colour, bad_toml, builtin_title, frame_too_wide, odd_height, size_out_of_range,
+    too_many_frames, width_not_multiple,
+};
 use image::{ImageFormat, ImageReader};
 use serde::Deserialize;
 
@@ -196,15 +200,15 @@ enum Data {
 }
 
 impl Data {
-    fn read(&self) -> Result<Vec<u8>, String> {
+    fn read(&self, lang: Lang) -> Result<Vec<u8>, String> {
         let path = match self {
             Self::Embedded(bytes) => return Ok(bytes.to_vec()),
             Self::Disk(path) => path,
         };
-        let failed = |_| "no se puede leer".to_owned();
+        let failed = |_| Text::CannotRead.get(lang).to_owned();
         // Checked before opening so that a pipe cannot block the program.
         if !fs::metadata(path).map_err(failed)?.is_file() {
-            return Err("no es un archivo".to_owned());
+            return Err(Text::NotAFile.get(lang).to_owned());
         }
         let mut bytes = Vec::new();
         fs::File::open(path)
@@ -213,7 +217,7 @@ impl Data {
             .read_to_end(&mut bytes)
             .map_err(failed)?;
         if bytes.len() as u64 > MAX_BYTES {
-            return Err("pesa más de 8 MB".to_owned());
+            return Err(Text::TooBig.get(lang).to_owned());
         }
         Ok(bytes)
     }
@@ -226,6 +230,8 @@ struct Source {
     single: bool,
     /// Where it is, for warnings.
     path: String,
+    /// Language of the warnings.
+    lang: Lang,
 }
 
 /// A problem with one file of an item; empty means the item itself.
@@ -241,7 +247,7 @@ impl Source {
         let Some(data) = self.files.get(file) else {
             return Ok(None);
         };
-        decode(data, max)
+        decode(data, max, self.lang)
             .map(Some)
             .map_err(|why| Problem(file.to_owned(), why))
     }
@@ -251,8 +257,8 @@ impl Source {
             return Ok(T::default());
         };
         let problem = |why: String| Problem(file.to_owned(), why);
-        let text = String::from_utf8(data.read().map_err(problem)?)
-            .map_err(|_| problem("no es texto UTF-8".to_owned()))?;
+        let text = String::from_utf8(data.read(self.lang).map_err(problem)?)
+            .map_err(|_| problem(Text::NotUtf8.get(self.lang).to_owned()))?;
         toml::from_str(&text).map_err(|e| {
             let line = e.span().map_or(1, |s| {
                 text.get(..s.start)
@@ -263,9 +269,9 @@ impl Source {
                 .split(", expected")
                 .next()
                 .unwrap_or_default()
-                .replace("unknown field", "clave desconocida")
-                .replace("unknown variant", "valor desconocido");
-            problem(format!("TOML inválido en la línea {line}: {why}"))
+                .replace("unknown field", Text::UnknownField.get(self.lang))
+                .replace("unknown variant", Text::UnknownVariant.get(self.lang));
+            problem(bad_toml(self.lang, line, &why))
         })
     }
 
@@ -278,17 +284,17 @@ impl Source {
     }
 }
 
-fn decode(data: &Data, (max_w, max_h): (u32, u32)) -> Result<Decoded, String> {
-    let bytes = data.read()?;
+fn decode(data: &Data, (max_w, max_h): (u32, u32), lang: Lang) -> Result<Decoded, String> {
+    let bytes = data.read(lang)?;
     let reader = || ImageReader::with_format(Cursor::new(&bytes), ImageFormat::Png);
-    let broken = |_| "no es un PNG válido".to_owned();
+    let broken = |_| Text::BadPng.get(lang).to_owned();
     // Dimensions come from the header, before any large allocation.
     let (w, h) = reader().into_dimensions().map_err(broken)?;
     if w == 0 || h == 0 || w > max_w * MAX_FRAMES || h > max_h {
-        return Err(format!("tamaño {w}×{h} fuera de rango"));
+        return Err(size_out_of_range(lang, w, h));
     }
     if h % 2 != 0 {
-        return Err(format!("el alto ({h}) tiene que ser par"));
+        return Err(odd_height(lang, h));
     }
     let image = reader().decode().map_err(broken)?.into_rgba8();
     let pixels = image
@@ -307,21 +313,18 @@ fn anim(
     frame_width: u32,
     max_width: u32,
     timing: &Timing,
+    lang: Lang,
 ) -> Loaded<Anim> {
     let problem = |why: String| Problem(file.to_owned(), why);
     if frame_width == 0 || w % frame_width != 0 {
-        return Err(problem(format!(
-            "el ancho ({w}) no es múltiplo del ancho de cuadro ({frame_width})"
-        )));
+        return Err(problem(width_not_multiple(lang, w, frame_width)));
     }
     if frame_width > max_width {
-        return Err(problem(format!(
-            "cuadro de {frame_width}×{h}: el ancho máximo es {max_width}"
-        )));
+        return Err(problem(frame_too_wide(lang, frame_width, h, max_width)));
     }
     let frames = w / frame_width;
     if frames > MAX_FRAMES {
-        return Err(problem(format!("{frames} cuadros: el máximo es 32")));
+        return Err(problem(too_many_frames(lang, frames)));
     }
     let fps = timing.fps.unwrap_or(4.0);
     Ok(Anim {
@@ -361,12 +364,13 @@ fn character(
             Ok(Some(png)) => {
                 let (w, h) = (png.0, png.1);
                 let guess = if w % h == 0 { h } else { w };
-                anim(&file, png, meta.frame_width.unwrap_or(guess), 64, timing).and_then(|anim| {
+                let frame = meta.frame_width.unwrap_or(guess);
+                anim(&file, png, frame, 64, timing, source.lang).and_then(|anim| {
                     let idle = states.get("idle").map(|idle| (idle.width, idle.height));
                     match idle {
                         Some(size) if size != (anim.width, anim.height) => Err(Problem(
                             file.clone(),
-                            "el cuadro no mide lo mismo que en idle".into(),
+                            Text::FrameNotAsIdle.get(source.lang).into(),
                         )),
                         _ => Ok(anim),
                     }
@@ -383,7 +387,10 @@ fn character(
         }
     }
     if !states.contains_key("idle") {
-        return Err(Problem(String::new(), "falta idle.png".into()));
+        return Err(Problem(
+            String::new(),
+            Text::MissingIdle.get(source.lang).into(),
+        ));
     }
     Ok((Character { states }, meta.name, meta.tags))
 }
@@ -400,19 +407,25 @@ fn scene(
         beats: None,
     };
     let file = "background.png";
-    let png = source
-        .png(file, (320, 180))?
-        .ok_or_else(|| Problem(String::new(), "falta background.png".into()))?;
+    let png = source.png(file, (320, 180))?.ok_or_else(|| {
+        Problem(
+            String::new(),
+            Text::MissingBackground.get(source.lang).into(),
+        )
+    })?;
     let frame_width = meta.background.frame_width.unwrap_or(png.0);
-    let background = anim(file, png, frame_width, 320, &timing)?;
+    let background = anim(file, png, frame_width, 320, &timing, source.lang)?;
     let mut layer = |file: &str| -> Option<Anim> {
         let loaded = source.png(file, (320, 180)).and_then(|png| {
             let Some(png) = png else {
                 return Ok(None);
             };
-            let layer = anim(file, png, background.width, 320, &timing)?;
+            let layer = anim(file, png, background.width, 320, &timing, source.lang)?;
             if layer.height != background.height {
-                return Err(Problem(file.into(), "no mide lo mismo que el fondo".into()));
+                return Err(Problem(
+                    file.into(),
+                    Text::NotAsBackground.get(source.lang).into(),
+                ));
             }
             Ok(Some(layer))
         });
@@ -425,7 +438,7 @@ fn scene(
     let foreground = layer("foreground.png");
     let sky = match &meta.sky {
         Some(text) => parse_colour(text)
-            .ok_or_else(|| Problem("scene.toml".into(), format!("color inválido: {text:?}")))?,
+            .ok_or_else(|| Problem("scene.toml".into(), bad_colour(source.lang, text)))?,
         None => {
             let [r, g, b, _] = background.pixel(0, 0, 0);
             [r, g, b]
@@ -434,7 +447,7 @@ fn scene(
     if meta.ground.is_some_and(|g| g >= background.height) {
         return Err(Problem(
             "scene.toml".into(),
-            "ground cae fuera del fondo".into(),
+            Text::GroundOutside.get(source.lang).into(),
         ));
     }
     let open_sky = open_sky(&background);
@@ -475,12 +488,12 @@ fn parse_colour(text: &str) -> Option<[u8; 3]> {
 
 impl Library {
     /// Loads the embedded art and then the personal folder, which overrides it.
-    pub(crate) fn load(personal: Option<&Path>) -> Self {
+    pub(crate) fn load(personal: Option<&Path>, lang: Lang) -> Self {
         let mut library = Self::default();
         for (kind, folder) in [(Kind::Character, "sprites"), (Kind::Scene, "scenes")] {
-            library.add_all(kind, embedded_sources(folder), false);
+            library.add_all(kind, embedded_sources(folder, lang), false);
             if let Some(root) = personal {
-                let sources = disk_sources(&root.join(folder), kind, &mut library.warnings);
+                let sources = disk_sources(&root.join(folder), kind, &mut library.warnings, lang);
                 library.add_all(kind, sources, true);
             }
         }
@@ -518,7 +531,12 @@ impl Library {
                 Ok((title, tags)) => {
                     let entry = Entry {
                         kind,
-                        title: title.unwrap_or_else(|| name.clone()),
+                        title: (!personal)
+                            .then(|| builtin_title(&name, source.lang))
+                            .flatten()
+                            .map(str::to_owned)
+                            .or(title)
+                            .unwrap_or_else(|| name.clone()),
                         name: name.clone(),
                         tags,
                         personal,
@@ -539,7 +557,7 @@ fn single_file(folder: &str) -> &'static str {
     }
 }
 
-fn embedded_sources(folder: &str) -> Vec<(String, Source)> {
+fn embedded_sources(folder: &str, lang: Lang) -> Vec<(String, Source)> {
     let mut sources = BTreeMap::new();
     for &(path, bytes) in embedded::BUILTIN {
         let Some(rest) = path.strip_prefix(folder).and_then(|r| r.strip_prefix('/')) else {
@@ -556,6 +574,7 @@ fn embedded_sources(folder: &str) -> Vec<(String, Source)> {
             files: BTreeMap::new(),
             single,
             path: format!("{folder}/{name}"),
+            lang,
         });
         source.files.insert(file.to_owned(), Data::Embedded(bytes));
     }
@@ -563,7 +582,7 @@ fn embedded_sources(folder: &str) -> Vec<(String, Source)> {
 }
 
 /// Sorted paths of a folder; a missing folder is an empty one.
-fn list(dir: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
+fn list(dir: &Path, warnings: &mut Vec<String>, lang: Lang) -> Vec<PathBuf> {
     match fs::read_dir(dir) {
         Ok(entries) => {
             let mut paths: Vec<PathBuf> = entries.filter_map(|e| Some(e.ok()?.path())).collect();
@@ -572,21 +591,27 @@ fn list(dir: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
         }
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
-                warnings.push(format!("{}: no se puede leer la carpeta", dir.display()));
+                let why = Text::CannotReadFolder.get(lang);
+                warnings.push(format!("{}: {why}", dir.display()));
             }
             Vec::new()
         }
     }
 }
 
-fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(String, Source)> {
+fn disk_sources(
+    dir: &Path,
+    kind: Kind,
+    warnings: &mut Vec<String>,
+    lang: Lang,
+) -> Vec<(String, Source)> {
     let folder = if kind == Kind::Scene {
         "scenes"
     } else {
         "sprites"
     };
     let mut sources: BTreeMap<String, Source> = BTreeMap::new();
-    for path in list(dir, warnings) {
+    for path in list(dir, warnings, lang) {
         let single = !path.is_dir();
         if single && path.extension().is_none_or(|e| e != "png") {
             continue;
@@ -597,7 +622,8 @@ fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(Stri
             path.file_name()
         };
         let Some(name) = name.and_then(|n| n.to_str()) else {
-            warnings.push(format!("{}: el nombre no es UTF-8", path.display()));
+            let why = Text::NameNotUtf8.get(lang);
+            warnings.push(format!("{}: {why}", path.display()));
             continue;
         };
         if name.starts_with('.') {
@@ -607,7 +633,7 @@ fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(Stri
         if single {
             files.insert(single_file(folder).to_owned(), Data::Disk(path.clone()));
         } else {
-            for file in list(&path, warnings) {
+            for file in list(&path, warnings, lang) {
                 if let Some(f) = file.file_name().and_then(|n| n.to_str()) {
                     let known = match kind {
                         Kind::Character => STATES.iter().any(|(s, _)| f == format!("{s}.png")),
@@ -616,7 +642,8 @@ fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(Stri
                         }
                     };
                     if f.ends_with(".png") && !known {
-                        warnings.push(format!("{}: nombre desconocido, no se usa", file.display()));
+                        let why = Text::UnknownName.get(lang);
+                        warnings.push(format!("{}: {why}", file.display()));
                     }
                     files.insert(f.to_owned(), Data::Disk(file.clone()));
                 }
@@ -626,14 +653,13 @@ fn disk_sources(dir: &Path, kind: Kind, warnings: &mut Vec<String>) -> Vec<(Stri
             files,
             single,
             path: path.display().to_string(),
+            lang,
         };
         // A folder wins over a lone PNG of the same name. The listing is
         // sorted and `name` sorts before `name.png`, so the folder comes first.
         if sources.contains_key(name) {
-            warnings.push(format!(
-                "{}: nombre repetido, gana la carpeta",
-                path.display()
-            ));
+            let why = Text::RepeatedName.get(lang);
+            warnings.push(format!("{}: {why}", path.display()));
             continue;
         }
         sources.insert(name.to_owned(), source);

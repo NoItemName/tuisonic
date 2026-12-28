@@ -14,6 +14,7 @@ fn server() -> Server {
 
 fn config_with(server: Server) -> Config {
     Config {
+        language: None,
         server: Some(server),
     }
 }
@@ -149,6 +150,21 @@ fn unknown_top_level_key_is_named() {
         "{err:?}"
     );
     assert_eq!(err.to_string(), "unknown configuration key `theme`");
+}
+
+#[test]
+fn the_language_is_optional_and_checked() {
+    let none = parse_str("").expect("empty");
+    assert_eq!(none.language(), None);
+    let english = parse_str("language = \"en\"").expect("english");
+    assert_eq!(english.language(), Some(acli_domain::Lang::En));
+    let err = parse_str("language = \"fr\"").expect_err("unknown language");
+    assert!(
+        matches!(&err, ConfigError::InvalidLanguage(code) if code == "fr"),
+        "{err:?}"
+    );
+    let err = parse_str("language = 1").expect_err("wrong type");
+    assert!(matches!(err, ConfigError::Parse { .. }), "{err:?}");
 }
 
 #[test]

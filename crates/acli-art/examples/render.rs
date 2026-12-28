@@ -122,7 +122,7 @@ fn sheets(stage: &mut Stage, out: &Path) -> Result<(), Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (mut stage, warnings) = Stage::load(None);
+    let (mut stage, warnings) = Stage::load(None, acli_domain::Lang::Es);
     for warning in &warnings {
         println!("aviso: {warning}");
     }
@@ -158,7 +158,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         ["check", dir] => {
-            let (stage, warnings) = Stage::load(Some(Path::new(dir)));
+            let (stage, warnings) = Stage::load(Some(Path::new(dir)), acli_domain::Lang::Es);
             for warning in warnings {
                 println!("aviso: {warning}");
             }

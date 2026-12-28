@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, PlayerEvent, PlayerStatus, Playlist, PlaylistId,
-    SearchResults, Song,
+    Album, AlbumId, Artist, ArtistId, Lang, PlayerEvent, PlayerStatus, Playlist, PlaylistId,
+    SearchResults, Song, Text,
 };
 
 use crate::Queue;
@@ -39,15 +39,16 @@ impl Section {
         self as usize
     }
 
-    /// Spanish label.
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Artists => "Artistas",
-            Self::Albums => "Álbumes",
-            Self::Random => "Aleatorio",
-            Self::Playlists => "Playlists",
-            Self::Queue => "Cola",
-        }
+    /// Label in `lang`.
+    pub fn title(self, lang: Lang) -> &'static str {
+        let text = match self {
+            Self::Artists => Text::Artists,
+            Self::Albums => Text::Albums,
+            Self::Random => Text::Random,
+            Self::Playlists => Text::Playlists,
+            Self::Queue => Text::Queue,
+        };
+        text.get(lang)
     }
 }
 
@@ -242,7 +243,7 @@ pub enum Items {
 #[derive(Clone, Copy, Debug)]
 pub enum Row<'a> {
     /// Group title, not selectable.
-    Header(&'static str),
+    Header(Text),
     /// An artist.
     Artist(&'a Artist),
     /// An album.
@@ -285,7 +286,7 @@ impl Items {
                 let mut i = i;
                 if !r.artists.is_empty() {
                     if i == 0 {
-                        return Some(Row::Header("Artistas"));
+                        return Some(Row::Header(Text::Artists));
                     }
                     if i <= r.artists.len() {
                         return r.artists.get(i - 1).map(Row::Artist);
@@ -294,7 +295,7 @@ impl Items {
                 }
                 if !r.albums.is_empty() {
                     if i == 0 {
-                        return Some(Row::Header("Álbumes"));
+                        return Some(Row::Header(Text::Albums));
                     }
                     if i <= r.albums.len() {
                         return r.albums.get(i - 1).map(Row::Album);
@@ -304,7 +305,7 @@ impl Items {
                 if r.songs.is_empty() {
                     None
                 } else if i == 0 {
-                    Some(Row::Header("Canciones"))
+                    Some(Row::Header(Text::Songs))
                 } else {
                     r.songs.get(i - 1).map(Row::Song)
                 }
@@ -368,6 +369,8 @@ pub struct Gallery {
 /// The whole application state.
 #[derive(Debug, Default)]
 pub struct State {
+    /// Language of everything shown.
+    pub lang: Lang,
     /// Selected section.
     pub section: Section,
     /// Focused area.

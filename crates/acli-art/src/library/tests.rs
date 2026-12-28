@@ -7,7 +7,7 @@ use super::*;
 use crate::tests::{BLUE, CLEAR, GREEN, RED, WHITE, file, png, solid, state, temp};
 
 fn load(root: &Path) -> Library {
-    Library::load(Some(root))
+    Library::load(Some(root), acli_domain::Lang::Es)
 }
 
 fn warnings(root: &Path) -> Vec<String> {
@@ -27,13 +27,35 @@ fn dot(root: &Path) {
 }
 
 #[test]
+fn built_in_titles_and_warnings_follow_the_language() {
+    let root = temp();
+    fs::create_dir_all(root.path().join("sprites/empty")).unwrap();
+    let english = Library::load(Some(root.path()), acli_domain::Lang::En);
+    let titles: Vec<_> = english.entries().into_iter().map(|e| e.title).collect();
+    assert!(titles.contains(&"Cat".to_owned()), "{titles:?}");
+    assert!(titles.contains(&"Neon city".to_owned()), "{titles:?}");
+    assert!(
+        english.warnings[0].ends_with("idle.png is missing"),
+        "{:?}",
+        english.warnings
+    );
+}
+
+#[test]
 fn built_in_art_loads_without_warnings() {
     // The same without any personal folder, and with an empty one.
     let root = temp();
-    assert!(Library::load(None).warnings.is_empty());
+    assert!(
+        Library::load(None, acli_domain::Lang::Es)
+            .warnings
+            .is_empty()
+    );
     let library = load(root.path());
     assert!(library.warnings.is_empty(), "{:?}", library.warnings);
-    assert_eq!(library.entries().len(), Library::load(None).entries().len());
+    assert_eq!(
+        library.entries().len(),
+        Library::load(None, acli_domain::Lang::Es).entries().len()
+    );
     assert!(library.characters.contains_key("gato"));
     assert!(library.characters.contains_key("fantasma"));
     for scene in ["campamento", "casa-lluvia", "castillo-noche", "ciudad-neon"] {

@@ -76,7 +76,7 @@ pub(crate) fn beat(level: f32, bass: f32) -> Audio {
 
 /// Loads the built-in art plus `root`, which must hold `sprites/` and `scenes/`.
 pub(crate) fn stage(root: &Path) -> Stage {
-    Stage::load(Some(root)).0
+    Stage::load(Some(root), acli_domain::Lang::Es).0
 }
 
 /// Renders one frame of `width`×`height` cells at the origin, with the

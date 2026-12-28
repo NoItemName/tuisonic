@@ -12,8 +12,17 @@ fn every_key_of_the_table_reaches_its_action() {
         for &code in binding.keys {
             assert_eq!(action(press(code), false, false), Some(binding.action));
         }
-        assert!(!binding.label.is_empty() && !binding.help.is_empty());
+        for lang in [Lang::Es, Lang::En] {
+            assert!(!binding.label(lang).is_empty() && !binding.help.get(lang).is_empty());
+        }
     }
+}
+
+#[test]
+fn key_names_follow_the_language() {
+    let space = BINDINGS.iter().find(|b| b.action == Action::PlayPause);
+    let names = space.map(|b| (b.label(Lang::Es), b.label(Lang::En)));
+    assert_eq!(names, Some(("Espacio", "Space")));
 }
 
 #[test]
@@ -26,8 +35,13 @@ fn no_key_is_bound_twice() {
 
 #[test]
 fn the_table_can_be_built_at_run_time_too() {
-    let binding = bind(&[C('y')], "y", Action::Quit, "Salir");
-    assert_eq!((binding.label, binding.action), ("y", Action::Quit));
+    let binding = bind(&[C('y')], "y", Action::Quit, Text::Quit);
+    assert_eq!(
+        (binding.label(Lang::Es), binding.action),
+        ("y", Action::Quit)
+    );
+    let binding = named(&[C('y')], Text::KeySpace, Action::Quit, Text::Quit);
+    assert_eq!(binding.label(Lang::En), "Space");
     assert_eq!(binding.keys, [C('y')]);
 }
 

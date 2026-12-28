@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use acli_domain::{PlayState, PlayerEvent};
+use acli_domain::{PlayState, PlayerEvent, Text, playback_failed, queued, search_title};
 
 use crate::{
     ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, Repeat, Request,
@@ -87,7 +87,7 @@ fn go(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
         || (again && section == Section::Random)
         || matches!(stack.first().map(|p| &p.content), Some(Load::Failed(_)));
     if reload {
-        let root = page(state, section.title().into(), request, fx);
+        let root = page(state, section.title(state.lang).into(), request, fx);
         state.stacks[section.index()] = vec![root];
     } else if again {
         state.stacks[section.index()].truncate(1);
@@ -125,7 +125,7 @@ fn run_search(state: &mut State, fx: &mut Vec<Effect>) {
         state.search_from = Some(Section::Queue);
         go(state, Section::Artists, fx);
     }
-    let title = format!("Búsqueda «{query}»");
+    let title = search_title(state.lang, &query);
     let next = page(state, title, Request::Search(query), fx);
     let stack = &mut state.stacks[state.section.index()];
     if let Some(i) = stack.iter().position(searching) {
@@ -261,7 +261,7 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
         }
         PlayerEvent::Finished(_) => {}
         PlayerEvent::Failed(token, message) => {
-            toast(state, format!("No se pudo reproducir: {message}"));
+            toast(state, playback_failed(state.lang, &message));
             if current != Some(token) {
                 // The prepared track failed: skip it and let the current one finish.
                 if state.queue.following().is_some_and(|e| e.token == token) {
@@ -293,12 +293,7 @@ fn add(state: &mut State, songs: Vec<acli_domain::Song>, next: bool, fx: &mut Ve
     }
     let n = songs.len();
     state.queue.insert(songs, next);
-    let place = if next {
-        "a continuación"
-    } else {
-        "al final de la cola"
-    };
-    toast(state, format!("{n} tema(s) {place}"));
+    toast(state, queued(state.lang, n, next));
     prepare(state, fx);
 }
 
@@ -693,12 +688,12 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         }
         Action::CycleMotion => {
             let (next, name) = match state.motion {
-                Motion::Full => (Motion::Reduced, "reducidas"),
-                Motion::Reduced => (Motion::Off, "apagadas"),
-                Motion::Off => (Motion::Full, "completas"),
+                Motion::Full => (Motion::Reduced, Text::AnimationsReduced),
+                Motion::Reduced => (Motion::Off, Text::AnimationsOff),
+                Motion::Off => (Motion::Full, Text::AnimationsFull),
             };
             state.motion = next;
-            toast(state, format!("Animaciones: {name}"));
+            toast(state, name.get(state.lang));
         }
         Action::CycleViz => {
             state.viz = match state.viz {

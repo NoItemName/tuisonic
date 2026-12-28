@@ -516,7 +516,7 @@ fn broken_personal_art_is_reported() {
         ui.library.clone(),
         ui.player.clone(),
         ui.shell.runtime.clone(),
-        stage::Scenery::load(Some(dir.path())),
+        stage::Scenery::load(Some(dir.path()), acli_domain::Lang::Es),
         ui.script.now,
     );
     ui.start();

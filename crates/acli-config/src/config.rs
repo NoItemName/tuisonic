@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use acli_domain::Lang;
 use serde::{Deserialize, Serialize};
 
 use crate::dirs;
@@ -34,12 +35,20 @@ pub struct Server {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Language of the interface, `es` or `en`; absent follows the locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// The `[server]` table, if configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Server>,
 }
 
 impl Config {
+    /// The configured language, if any.
+    pub fn language(&self) -> Option<Lang> {
+        self.language.as_deref().and_then(Lang::parse)
+    }
+
     /// Path of the file: `<config dir>/airsonic-cli/config.toml` (`~/.config/...` on Linux).
     pub fn path() -> Result<PathBuf, ConfigError> {
         let dir = dirs::config_dir().ok_or(ConfigError::NoConfigDir)?;
@@ -157,6 +166,14 @@ fn check_keys(table: &toml::Table) -> Result<(), ConfigError> {
                         "url" | "username" | "password_command" => {}
                         other => return Err(ConfigError::UnknownKey(format!("server.{other}"))),
                     }
+                }
+            }
+            "language" => {
+                // A value that is not text is left to serde, which reports it.
+                if let Some(code) = value.as_str()
+                    && Lang::parse(code).is_none()
+                {
+                    return Err(ConfigError::InvalidLanguage(code.to_owned()));
                 }
             }
             other => return Err(ConfigError::UnknownKey(other.to_owned())),

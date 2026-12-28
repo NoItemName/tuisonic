@@ -65,6 +65,11 @@ La contraseña se busca en este orden: variable `AIRSONIC_PASSWORD`,
 Las variables `AIRSONIC_URL` y `AIRSONIC_USER` reemplazan los valores del
 archivo.
 
+La interfaz y los mensajes están en español e inglés. El idioma sale de
+`--lang es|en`; si no, de `language = "en"` en `config.toml` (antes de
+`[server]`); si no, de `LC_ALL`, `LC_MESSAGES` o `LANG`: español si empiezan
+con `es`, inglés en cualquier otro caso.
+
 ## Teclas principales
 
 | Tecla | Acción |

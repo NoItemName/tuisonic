@@ -32,6 +32,9 @@ pub enum ConfigError {
     /// The configuration contains a key that is not recognised.
     #[error("unknown configuration key `{0}`")]
     UnknownKey(String),
+    /// The `language` key holds something else than `es` or `en`.
+    #[error("unknown language `{0}`; use \"es\" or \"en\"")]
+    InvalidLanguage(String),
     /// A password was written in the configuration file.
     #[error(
         "passwords must not be stored in config.toml; use one of: `airsonic-cli login` (system keyring), \

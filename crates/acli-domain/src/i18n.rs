@@ -1,0 +1,338 @@
+//! Every text shown to the user, in each language. Spanish is the original.
+
+/// Language of the interface and the messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lang {
+    /// Spanish.
+    #[default]
+    Es,
+    /// English.
+    En,
+}
+
+impl Lang {
+    /// The language named by a code: `es` or `en`.
+    pub fn parse(code: &str) -> Option<Self> {
+        match code {
+            "es" => Some(Self::Es),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+
+    /// The language of a locale, given the values of `LC_ALL`, `LC_MESSAGES`
+    /// and `LANG`. The first one that is set and not empty decides: Spanish if
+    /// it starts with `es`, English otherwise, also when none is set.
+    pub fn detect(lc_all: Option<&str>, lc_messages: Option<&str>, lang: Option<&str>) -> Self {
+        let locale = [lc_all, lc_messages, lang]
+            .into_iter()
+            .flatten()
+            .find(|value| !value.is_empty());
+        match locale {
+            Some(value) if value.starts_with("es") => Self::Es,
+            _ => Self::En,
+        }
+    }
+
+    fn pick<T>(self, es: T, en: T) -> T {
+        match self {
+            Self::Es => es,
+            Self::En => en,
+        }
+    }
+}
+
+macro_rules! texts {
+    ($($name:ident => $es:literal, $en:literal;)*) => {
+        /// A text with nothing to fill in.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Text {
+            $(#[doc = $es] $name,)*
+        }
+
+        impl Text {
+            /// The text in `lang`.
+            pub fn get(self, lang: Lang) -> &'static str {
+                match self {
+                    $(Self::$name => lang.pick($es, $en),)*
+                }
+            }
+        }
+    };
+}
+
+texts! {
+    // Sections and groups.
+    Artists => "Artistas", "Artists";
+    Albums => "Álbumes", "Albums";
+    Random => "Aleatorio", "Random";
+    Playlists => "Playlists", "Playlists";
+    Queue => "Cola", "Queue";
+    Songs => "Canciones", "Songs";
+    // Views.
+    TooSmall => "Terminal muy chica (mínimo 60×15)", "Terminal too small (minimum 60×15)";
+    Stage => "Escenario", "Stage";
+    Library => "Biblioteca", "Library";
+    NothingPlaying => "Nada en reproducción", "Nothing playing";
+    NowPlaying => "Reproduciendo", "Now playing";
+    NowPlayingClose => "Reproduciendo — Esc cierra", "Now playing — Esc closes";
+    Stopped => "Detenido", "Stopped";
+    GalleryTitle => "Galería — Enter elige · Tab cambia · Esc cierra",
+        "Gallery — Enter picks · Tab switches · Esc closes";
+    TabCharacters => " Personajes ", " Characters ";
+    TabScenes => " Escenas ", " Scenes ";
+    AtRandom => "Al azar", "Random";
+    SearchPlaceholder => "Buscar en la biblioteca…", "Search the library…";
+    QueueEmpty => "La cola está vacía. «a» agrega temas.", "The queue is empty. “a” adds songs.";
+    Loading => "Cargando…", "Loading…";
+    RetryHint => "Enter para reintentar", "Enter to retry";
+    NoResults => "Sin resultados", "No results";
+    TypingHint => " Enter o ↓ va a los resultados · Esc borra y vuelve",
+        " Enter or ↓ goes to the results · Esc clears and returns";
+    ShuffleOn => "⇄ mezcla", "⇄ shuffle";
+    ShuffleOff => "⇄ no", "⇄ off";
+    RepeatOff => "↻ no", "↻ off";
+    RepeatAll => "↻ todo", "↻ all";
+    RepeatOne => "↻ uno", "↻ one";
+    HelpHint => " ? ayuda", " ? help";
+    HelpTitle => "Ayuda — Esc cierra", "Help — Esc closes";
+    SidebarHidden => " (oculta)", " (hidden)";
+    SidebarVisible => " (visible)", " (visible)";
+    // Notices.
+    AnimationsFull => "Animaciones: completas", "Animations: full";
+    AnimationsReduced => "Animaciones: reducidas", "Animations: reduced";
+    AnimationsOff => "Animaciones: apagadas", "Animations: off";
+    // Key names.
+    KeyPageUp => "RePág", "PgUp";
+    KeyPageDown => "AvPág", "PgDn";
+    KeyBackTab => "Mayús+Tab", "Shift+Tab";
+    KeySpace => "Espacio", "Space";
+    // Key help.
+    Up => "Subir", "Up";
+    Down => "Bajar", "Down";
+    Top => "Ir al principio", "Go to top";
+    Bottom => "Ir al final", "Go to bottom";
+    PageUp => "Página arriba", "Page up";
+    PageDown => "Página abajo", "Page down";
+    Back => "Volver / cerrar", "Back / close";
+    Enter => "Entrar / reproducir", "Open / play";
+    FocusNext => "Panel siguiente", "Next panel";
+    FocusPrev => "Panel anterior", "Previous panel";
+    PlayPause => "Pausar / seguir", "Pause / resume";
+    Next => "Siguiente", "Next";
+    Previous => "Anterior / reiniciar", "Previous / restart";
+    SeekBack => "Retroceder 10 s", "Back 10 s";
+    SeekForward => "Avanzar 10 s", "Forward 10 s";
+    VolumeDown => "Bajar volumen", "Volume down";
+    VolumeUp => "Subir volumen", "Volume up";
+    Shuffle => "Mezcla", "Shuffle";
+    Repeat => "Repetición", "Repeat";
+    Append => "Encolar al final", "Add to queue";
+    PlayNext => "Reproducir a continuación", "Play next";
+    Remove => "Quitar de la cola", "Remove from queue";
+    Search => "Buscar", "Search";
+    ToggleStage => "Mostrar / ocultar escenario", "Show / hide stage";
+    Ambient => "Modo ambiente", "Ambient mode";
+    Gallery => "Galería de arte (Tab cambia)", "Art gallery (Tab switches)";
+    ShuffleArt => "Otro arte al azar", "Other random art";
+    CycleViz => "Cambiar visualizador", "Change visualiser";
+    FullScreen => "Pantalla completa", "Full screen";
+    CycleMotion => "Animaciones: nivel", "Animation level";
+    ToggleCover => "Mostrar / ocultar carátula", "Show / hide cover";
+    Help => "Ayuda", "Help";
+    Quit => "Salir", "Quit";
+    // Command line.
+    ServerPrompt => "Servidor (https://…)", "Server (https://…)";
+    UserPrompt => "Usuario", "Username";
+    CredentialsInUrl => "no pongas usuario ni contraseña en la dirección del servidor",
+        "do not put a user name or password in the server address";
+    Connected => "Conectado.", "Connected.";
+    NoServer => "no hay ningún servidor configurado", "no server is configured";
+    PasswordForgotten => "Contraseña olvidada.", "Password forgotten.";
+    BadCredentials => "usuario o contraseña incorrectos", "wrong user name or password";
+    MissingPassword => "falta la contraseña: usá AIRSONIC_PASSWORD o password_command",
+        "no password: use AIRSONIC_PASSWORD or password_command";
+    Cancelled => "cancelado", "cancelled";
+    // Personal art.
+    CannotRead => "no se puede leer", "cannot be read";
+    NotAFile => "no es un archivo", "not a file";
+    TooBig => "pesa más de 8 MB", "larger than 8 MB";
+    NotUtf8 => "no es texto UTF-8", "not UTF-8 text";
+    UnknownField => "clave desconocida", "unknown field";
+    UnknownVariant => "valor desconocido", "unknown variant";
+    BadPng => "no es un PNG válido", "not a valid PNG";
+    FrameNotAsIdle => "el cuadro no mide lo mismo que en idle",
+        "the frame size differs from idle's";
+    MissingIdle => "falta idle.png", "idle.png is missing";
+    MissingBackground => "falta background.png", "background.png is missing";
+    NotAsBackground => "no mide lo mismo que el fondo", "the size differs from the background's";
+    GroundOutside => "ground cae fuera del fondo", "ground falls outside the background";
+    CannotReadFolder => "no se puede leer la carpeta", "the folder cannot be read";
+    NameNotUtf8 => "el nombre no es UTF-8", "the name is not UTF-8";
+    UnknownName => "nombre desconocido, no se usa", "unknown name, not used";
+    RepeatedName => "nombre repetido, gana la carpeta", "repeated name, the folder wins";
+}
+
+/// The title of built-in art where it differs from the one in its files,
+/// which are in Spanish.
+pub fn builtin_title(name: &str, lang: Lang) -> Option<&'static str> {
+    let english = match name {
+        "campamento" => "Lakeside camp",
+        "casa-lluvia" => "House in the rain",
+        "castillo-noche" => "Castle at night",
+        "ciudad-neon" => "Neon city",
+        "gato" => "Cat",
+        "fantasma" => "Ghost",
+        _ => return None,
+    };
+    lang.pick(None, Some(english))
+}
+
+/// Album count of an artist.
+pub fn album_count(lang: Lang, n: u32) -> String {
+    format!("{n} {}", lang.pick("álb.", "alb."))
+}
+
+/// Song count of a playlist.
+pub fn song_count(lang: Lang, n: u32) -> String {
+    format!("{n} {}", lang.pick("temas", "songs"))
+}
+
+/// Notice after adding songs to the queue, after the current one if `next`.
+pub fn queued(lang: Lang, n: usize, next: bool) -> String {
+    let place = if next {
+        lang.pick("a continuación", "up next")
+    } else {
+        lang.pick("al final de la cola", "added to the queue")
+    };
+    format!("{n} {} {place}", lang.pick("tema(s)", "song(s)"))
+}
+
+/// Title of the search results.
+pub fn search_title(lang: Lang, query: &str) -> String {
+    match lang {
+        Lang::Es => format!("Búsqueda «{query}»"),
+        Lang::En => format!("Search “{query}”"),
+    }
+}
+
+/// A track that could not be played.
+pub fn playback_failed(lang: Lang, why: &str) -> String {
+    format!(
+        "{}: {why}",
+        lang.pick("No se pudo reproducir", "Could not play")
+    )
+}
+
+/// A required answer left empty.
+pub fn missing_value(lang: Lang, label: &str) -> String {
+    format!(
+        "{label}: {}",
+        lang.pick("falta el dato", "a value is required")
+    )
+}
+
+/// Prompt for the password of a user.
+pub fn password_prompt(lang: Lang, username: &str) -> String {
+    format!(
+        "{} {username}: ",
+        lang.pick("Contraseña de", "Password for")
+    )
+}
+
+/// The password could not be kept; `config` is the configuration file.
+pub fn no_keyring(lang: Lang, config: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "No hay un llavero disponible: la contraseña no se guardó y se va a pedir en cada \
+             inicio.\nPara evitarlo, agregá password_command en {config}"
+        ),
+        Lang::En => format!(
+            "No keyring is available: the password was not saved and will be asked for on every \
+             start.\nTo avoid it, add password_command to {config}"
+        ),
+    }
+}
+
+/// The server could not be reached.
+pub fn could_not_connect(lang: Lang, why: &str) -> String {
+    format!(
+        "{}: {why}",
+        lang.pick("no se pudo conectar", "could not connect")
+    )
+}
+
+/// Label of the cause of an error.
+pub fn cause(lang: Lang, why: &str) -> String {
+    format!("{}: {why}", lang.pick("causa", "cause"))
+}
+
+/// A background thread panicked at `place`.
+pub fn background_failed(lang: Lang, place: &str) -> String {
+    format!(
+        "{} {place}",
+        lang.pick(
+            "aviso: una tarea de fondo falló en",
+            "warning: a background task failed at"
+        )
+    )
+}
+
+/// An art description that does not parse.
+pub fn bad_toml(lang: Lang, line: usize, why: &str) -> String {
+    format!(
+        "{} {line}: {why}",
+        lang.pick("TOML inválido en la línea", "invalid TOML on line")
+    )
+}
+
+/// An art image with impossible dimensions.
+pub fn size_out_of_range(lang: Lang, width: u32, height: u32) -> String {
+    match lang {
+        Lang::Es => format!("tamaño {width}×{height} fuera de rango"),
+        Lang::En => format!("size {width}×{height} out of range"),
+    }
+}
+
+/// An art image of odd height.
+pub fn odd_height(lang: Lang, height: u32) -> String {
+    match lang {
+        Lang::Es => format!("el alto ({height}) tiene que ser par"),
+        Lang::En => format!("the height ({height}) must be even"),
+    }
+}
+
+/// A strip whose width does not hold whole frames.
+pub fn width_not_multiple(lang: Lang, width: u32, frame: u32) -> String {
+    match lang {
+        Lang::Es => format!("el ancho ({width}) no es múltiplo del ancho de cuadro ({frame})"),
+        Lang::En => format!("the width ({width}) is not a multiple of the frame width ({frame})"),
+    }
+}
+
+/// A frame wider than allowed.
+pub fn frame_too_wide(lang: Lang, width: u32, height: u32, max: u32) -> String {
+    match lang {
+        Lang::Es => format!("cuadro de {width}×{height}: el ancho máximo es {max}"),
+        Lang::En => format!("{width}×{height} frame: the maximum width is {max}"),
+    }
+}
+
+/// A strip with more frames than allowed.
+pub fn too_many_frames(lang: Lang, frames: u32) -> String {
+    match lang {
+        Lang::Es => format!("{frames} cuadros: el máximo es 32"),
+        Lang::En => format!("{frames} frames: the maximum is 32"),
+    }
+}
+
+/// A colour that is not `#rrggbb`.
+pub fn bad_colour(lang: Lang, text: &str) -> String {
+    format!(
+        "{}: {text:?}",
+        lang.pick("color inválido", "invalid colour")
+    )
+}
+
+#[cfg(test)]
+mod tests;

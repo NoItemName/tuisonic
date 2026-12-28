@@ -48,7 +48,7 @@ fn a_scene_as_tall_as_the_canvas_is_drawn_at_full_size() {
     let root = temp();
     solid(&root.path().join("scenes/s/background.png"), 40, 20, RED);
     file(&root.path().join("scenes/s/scene.toml"), b"ground = 15\n");
-    let library = Library::load(Some(root.path()));
+    let library = Library::load(Some(root.path()), acli_domain::Lang::Es);
     let scene = &library.scenes["s"];
     let place = Placement::new(scene, &canvas(40, 12));
     assert_eq!(place.k, 1);
@@ -65,7 +65,7 @@ fn a_scene_that_would_lose_too_much_is_shrunk_by_two_or_three() {
         180,
         RED,
     );
-    let library = Library::load(Some(root.path()));
+    let library = Library::load(Some(root.path()), acli_domain::Lang::Es);
     let scene = &library.scenes["big"];
     // Canvas 60 rows: 90 rows (half size) is the smallest that fits the rule.
     let half = Placement::new(scene, &canvas(40, 60));
@@ -94,7 +94,7 @@ fn sky_is_everything_above_the_scene_and_only_sky_colours_inside_it() {
             }
         },
     );
-    let library = Library::load(Some(root.path()));
+    let library = Library::load(Some(root.path()), acli_domain::Lang::Es);
     let scene = &library.scenes["s"];
     let place = Placement::new(scene, &canvas(4, 12));
     // The scene is 4 rows tall in a canvas of 12, so it starts at row 8.
@@ -114,7 +114,7 @@ fn sky_is_everything_above_the_scene_and_only_sky_colours_inside_it() {
 fn without_a_ground_there_is_no_ground_row() {
     let root = temp();
     solid(&root.path().join("scenes/s/background.png"), 4, 4, RED);
-    let library = Library::load(Some(root.path()));
+    let library = Library::load(Some(root.path()), acli_domain::Lang::Es);
     let scene = &library.scenes["s"];
     assert_eq!(Placement::new(scene, &canvas(4, 12)).ground(scene), None);
 }
@@ -322,7 +322,7 @@ fn a_beat_light_breathes_with_the_pulse_and_a_bass_light_with_bass() {
     assert_eq!(rgb(&lit, 0, 0), [255, 255, 0]);
 
     // A fresh stage, so that the motion starts from rest.
-    let mut stage = Stage::load(Some(root.path())).0;
+    let mut stage = Stage::load(Some(root.path()), acli_domain::Lang::Es).0;
     scene_only(&mut stage, "bass");
     // 45 % without bass: 255 × 0.45 = 114.75, which is 114.
     let quiet = frame(&mut stage, (8, 2), Mood::Idle, &audio(0.0, 0.0), 1.0);

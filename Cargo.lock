@@ -13,6 +13,7 @@ dependencies = [
 name = "acli-art"
 version = "0.1.0"
 dependencies = [
+ "acli-domain",
  "image",
  "ratatui",
  "serde",
@@ -24,6 +25,7 @@ dependencies = [
 name = "acli-config"
 version = "0.1.0"
 dependencies = [
+ "acli-domain",
  "keyring",
  "secrecy",
  "serde",

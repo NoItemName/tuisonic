@@ -4,6 +4,7 @@ use std::{path::Path, time::Duration};
 
 use acli_app::{Gallery, Motion};
 use acli_art::{Animation, Audio, Kind, Mood, Stage};
+use acli_domain::Lang;
 use ratatui::{buffer::Buffer, layout::Rect};
 
 /// Gallery tabs, in order.
@@ -28,8 +29,8 @@ pub(crate) struct Scenery {
 impl Scenery {
     /// Loads the library, with the art in `personal` added to it; returns it
     /// with its warnings.
-    pub(crate) fn load(personal: Option<&Path>) -> (Self, Vec<String>) {
-        let (stage, warnings) = Stage::load(personal);
+    pub(crate) fn load(personal: Option<&Path>, lang: Lang) -> (Self, Vec<String>) {
+        let (stage, warnings) = Stage::load(personal, lang);
         let scenery = Self {
             stage,
             time: Duration::ZERO,

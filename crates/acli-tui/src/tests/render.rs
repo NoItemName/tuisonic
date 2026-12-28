@@ -1,3 +1,5 @@
+use acli_domain::Lang;
+
 use super::*;
 
 const SIZES: [(u16, u16); 9] = [
@@ -235,13 +237,15 @@ fn the_help_lists_every_key_at_every_size() {
         ui.keys("?");
         let screen = ui.screen();
         for binding in keys::BINDINGS {
+            let label = binding.label(Lang::Es);
+            let help = binding.help.get(Lang::Es);
             let entry = screen.lines().any(|line| {
                 line.split('│')
-                    .any(|_| line.contains(&format!(" {:<10}", binding.label)))
+                    .any(|_| line.contains(&format!(" {label:<10}")))
             });
-            assert!(entry, "{w}x{h}: {} missing\n{screen}", binding.label);
+            assert!(entry, "{w}x{h}: {label} missing\n{screen}");
             if w >= 100 && h >= 24 {
-                assert!(screen.contains(binding.help), "{}\n{screen}", binding.help);
+                assert!(screen.contains(help), "{help}\n{screen}");
             }
         }
         assert!(screen.contains("Ayuda — Esc cierra"));
@@ -257,6 +261,31 @@ fn the_help_says_whether_the_library_is_shown() {
     assert!(ui.screen().contains("Biblioteca (visible)"));
     ui.keys("?t?");
     assert!(ui.screen().contains("Biblioteca (oculta)"));
+}
+
+#[test]
+fn the_interface_speaks_english_when_asked_to() {
+    let mut ui = Ui::unstarted(160, 45);
+    ui.shell.state.lang = Lang::En;
+    ui.start();
+    let screen = ui.screen();
+    for text in ["Library", "Artists", "Stage", "Stopped", "vol", "⇄ off"] {
+        assert!(screen.contains(text), "{text}\n{screen}");
+    }
+    assert!(screen.contains("Search the library…") && screen.contains("? help"));
+    ui.keys("zr");
+    assert!(ui.screen().contains("⇄ shuffle") && ui.screen().contains("↻ all"));
+    ui.keys("?");
+    let help = ui.screen();
+    for binding in keys::BINDINGS {
+        let text = binding.help.get(Lang::En);
+        assert!(help.contains(text), "{text}\n{help}");
+    }
+    assert!(help.contains("Help — Esc closes"));
+    ui.keys("?m");
+    let gallery = ui.screen();
+    assert!(gallery.contains(" Characters  "), "{gallery}");
+    assert!(gallery.contains(" Scenes "), "{gallery}");
 }
 
 #[test]

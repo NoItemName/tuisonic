@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use acli_config::{Config, ConfigError, Server};
-use acli_domain::{MusicSource, SourceError};
+use acli_domain::{
+    Lang, MusicSource, SourceError, Text, could_not_connect, missing_value, no_keyring,
+    password_prompt,
+};
 use acli_subsonic::SubsonicSource;
 use secrecy::SecretString;
 use tokio::runtime::Runtime;
@@ -57,8 +60,22 @@ impl Profile for System {
     }
 }
 
+/// The language to use: the one asked for, else the configured one, else the
+/// one of the locale, read through `env`.
+pub(crate) fn language(
+    flag: Option<Lang>,
+    config: Option<Lang>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Lang {
+    flag.or(config).unwrap_or_else(|| {
+        let [lc_all, lc_messages, lang] = ["LC_ALL", "LC_MESSAGES", "LANG"].map(env);
+        Lang::detect(lc_all.as_deref(), lc_messages.as_deref(), lang.as_deref())
+    })
+}
+
 /// Who is asked for what is missing.
 pub(crate) struct Console<'a> {
+    pub(crate) lang: Lang,
     pub(crate) input: &'a mut dyn BufRead,
     pub(crate) output: &'a mut dyn Write,
     /// Shows the prompt and reads a password without echoing it.
@@ -76,13 +93,13 @@ impl Console<'_> {
         self.input.read_line(&mut line)?;
         match (line.trim(), default) {
             ("", Some(value)) => Ok(value.to_owned()),
-            ("", None) => bail!("{label}: falta el dato"),
+            ("", None) => bail!("{}", missing_value(self.lang, label)),
             (value, _) => Ok(value.to_owned()),
         }
     }
 
     fn ask_password(&mut self, server: &Server) -> Result<SecretString> {
-        (self.password)(&format!("Contraseña de {}: ", server.username))
+        (self.password)(&password_prompt(self.lang, &server.username))
     }
 }
 
@@ -100,7 +117,7 @@ pub(crate) fn open(
         Some(password) => password,
         None => console.ask_password(&server)?,
     };
-    connect(runtime, &server, password)
+    connect(runtime, &server, password, console.lang)
 }
 
 /// Asks for the server data, checks it and saves it.
@@ -111,15 +128,19 @@ pub(crate) fn login(
 ) -> Result<Arc<dyn MusicSource>> {
     let mut config = profile.load()?;
     let current = config.server.take();
+    let lang = console.lang;
     let url = console.ask(
-        "Servidor (https://…)",
+        Text::ServerPrompt.get(lang),
         current.as_ref().map(|s| s.url.as_str()),
     )?;
     // The address is written to the configuration file as typed.
     if holds_credentials(&url) {
-        bail!("no pongas usuario ni contraseña en la dirección del servidor");
+        bail!("{}", Text::CredentialsInUrl.get(lang));
     }
-    let username = console.ask("Usuario", current.as_ref().map(|s| s.username.as_str()))?;
+    let username = console.ask(
+        Text::UserPrompt.get(lang),
+        current.as_ref().map(|s| s.username.as_str()),
+    )?;
     let password_command = current
         .filter(|s| s.url == url && s.username == username)
         .and_then(|s| s.password_command);
@@ -129,15 +150,11 @@ pub(crate) fn login(
         password_command,
     };
     let password = console.ask_password(&server)?;
-    let source = connect(runtime, &server, password.clone())?;
-    writeln!(console.output, "Conectado.")?;
+    let source = connect(runtime, &server, password.clone(), lang)?;
+    writeln!(console.output, "{}", Text::Connected.get(lang))?;
     if profile.store_password(&server, &password).is_err() {
-        writeln!(
-            console.output,
-            "No hay un llavero disponible: la contraseña no se guardó y se va a pedir en cada \
-             inicio.\nPara evitarlo, agregá password_command en {}",
-            profile.path()?.display()
-        )?;
+        let config_file = profile.path()?.display().to_string();
+        writeln!(console.output, "{}", no_keyring(lang, &config_file))?;
     }
     config.server = Some(server);
     profile.save(&config)?;
@@ -154,10 +171,14 @@ fn holds_credentials(url: &str) -> bool {
 /// Removes the stored password of the configured server.
 pub(crate) fn logout(profile: &dyn Profile, console: &mut Console<'_>) -> Result<()> {
     let Some(server) = profile.load()?.server else {
-        bail!("no hay ningún servidor configurado");
+        bail!("{}", Text::NoServer.get(console.lang));
     };
     profile.forget_password(&server)?;
-    writeln!(console.output, "Contraseña olvidada.")?;
+    writeln!(
+        console.output,
+        "{}",
+        Text::PasswordForgotten.get(console.lang)
+    )?;
     Ok(())
 }
 
@@ -165,13 +186,14 @@ fn connect(
     runtime: &Runtime,
     server: &Server,
     password: SecretString,
+    lang: Lang,
 ) -> Result<Arc<dyn MusicSource>> {
     let source = SubsonicSource::new(&server.url, &server.username, password)?;
     runtime
         .block_on(source.ping())
         .map_err(|error| match error {
-            SourceError::Auth => Error::from("usuario o contraseña incorrectos"),
-            other => format!("no se pudo conectar: {other}").into(),
+            SourceError::Auth => Error::from(Text::BadCredentials.get(lang)),
+            other => could_not_connect(lang, &other.to_string()).into(),
         })?;
     Ok(Arc::new(source))
 }

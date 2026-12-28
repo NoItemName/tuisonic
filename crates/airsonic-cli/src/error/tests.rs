@@ -24,7 +24,7 @@ fn the_report_lists_each_cause_once() {
     let write = Link("cannot write", Some(Box::new(disk)));
     let save = Link("not saved: cannot write", Some(Box::new(write)));
     assert_eq!(
-        report(&save),
+        report(&save, Lang::Es),
         "Error: not saved: cannot write\n  causa: disk full"
     );
 }
@@ -35,5 +35,5 @@ fn bail_returns_the_formatted_message() {
         bail!("no hay {what}")
     }
     let error = fails("servidor").unwrap_err();
-    assert_eq!(report(error.as_ref()), "Error: no hay servidor");
+    assert_eq!(report(error.as_ref(), Lang::Es), "Error: no hay servidor");
 }

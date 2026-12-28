@@ -322,5 +322,6 @@ fn main() -> std::io::Result<()> {
         runtime.handle().clone(),
         None,
         memory,
+        acli_domain::Lang::Es,
     )
 }

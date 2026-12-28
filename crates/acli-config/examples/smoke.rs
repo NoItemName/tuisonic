@@ -48,6 +48,7 @@ fn main() -> Res {
         password_command: Some(vec!["printf".into(), "%s\n".into(), token.clone()]),
     };
     let cfg = Config {
+        language: None,
         server: Some(server.clone()),
     };
     cfg.save()?;

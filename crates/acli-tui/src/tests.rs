@@ -332,7 +332,7 @@ impl Ui {
             library.clone(),
             player.clone(),
             runtime.handle().clone(),
-            stage::Scenery::load(None),
+            stage::Scenery::load(None, acli_domain::Lang::Es),
             script.now,
         );
         let (events, received) = mpsc::channel();

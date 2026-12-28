@@ -3,6 +3,8 @@
 use std::error::Error as StdError;
 use std::fmt::Write;
 
+use acli_domain::{Lang, cause as cause_line};
+
 /// Any error, with its causes.
 pub(crate) type Error = Box<dyn StdError + Send + Sync>;
 
@@ -17,15 +19,15 @@ macro_rules! bail {
 pub(crate) use bail;
 
 /// The message to show: the error, then the causes it does not mention itself.
-pub(crate) fn report(error: &(dyn StdError + 'static)) -> String {
+pub(crate) fn report(error: &(dyn StdError + 'static), lang: Lang) -> String {
     let mut text = format!("Error: {error}");
-    let mut cause = error.source();
-    while let Some(error) = cause {
+    let mut next = error.source();
+    while let Some(error) = next {
         let message = error.to_string();
         if !text.contains(&message) {
-            let _ = write!(text, "\n  causa: {message}");
+            let _ = write!(text, "\n  {}", cause_line(lang, &message));
         }
-        cause = error.source();
+        next = error.source();
     }
     text
 }

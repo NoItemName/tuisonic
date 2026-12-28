@@ -75,6 +75,7 @@ fn run(typed: &str, action: impl FnOnce(&mut Console<'_>) -> Result<()>) -> Run 
     let mut output = Vec::new();
     let mut prompts = Vec::new();
     let result = action(&mut Console {
+        lang: Lang::Es,
         input: &mut input,
         output: &mut output,
         password: &mut |prompt| {
@@ -112,6 +113,7 @@ fn accepting(runtime: &Runtime) -> MockServer {
 fn configured(url: &str) -> Fake {
     Fake {
         config: Config {
+            language: None,
             server: Some(Server {
                 url: url.to_owned(),
                 username: "ana".to_owned(),
@@ -280,6 +282,26 @@ fn opening_without_a_server_is_a_login() {
         .unwrap();
 
     assert!(profile.saved.borrow().is_some());
+}
+
+#[test]
+fn the_flag_beats_the_configuration_which_beats_the_locale() {
+    let spanish = |name: &str| (name == "LANG").then(|| "es_AR.UTF-8".to_owned());
+    assert_eq!(language(None, None, spanish), Lang::Es);
+    assert_eq!(language(None, Some(Lang::En), spanish), Lang::En);
+    assert_eq!(language(Some(Lang::Es), Some(Lang::En), spanish), Lang::Es);
+    assert_eq!(language(None, None, |_| None), Lang::En);
+}
+
+#[test]
+fn logout_speaks_the_language_of_the_console() {
+    let profile = configured("https://music.example.com");
+    let done = run("", |console| {
+        console.lang = Lang::En;
+        logout(&profile, console)
+    });
+    done.result.unwrap();
+    assert_eq!(done.output, "Password forgotten.\n");
 }
 
 #[test]

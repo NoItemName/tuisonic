@@ -13,7 +13,7 @@ fn only_a_panic_of_the_drawing_thread_is_fatal() {
     });
 
     let mut out = Vec::new();
-    background.report(&mut out).unwrap();
+    background.report(&mut out, acli_domain::Lang::Es).unwrap();
     let out = String::from_utf8(out).unwrap();
     assert_eq!(out.lines().count(), 2, "{out}");
     assert!(out.contains("zbus.rs:100") && !out.contains("ui.rs"));

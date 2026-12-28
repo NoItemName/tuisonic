@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use acli_domain::{MusicSource, Player, PlayerEvent};
+use acli_domain::{Lang, MusicSource, Player, PlayerEvent, background_failed};
 use crossterm::{
     event::{
         self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
@@ -81,16 +81,16 @@ impl Background {
     }
 
     /// Tells what happened, once the screen is free.
-    fn report(&self, mut out: impl io::Write) -> io::Result<()> {
+    fn report(&self, mut out: impl io::Write, lang: Lang) -> io::Result<()> {
         let places = self.places.lock().map(|p| p.clone()).unwrap_or_default();
         for place in places {
-            writeln!(out, "aviso: una tarea de fondo falló en {place}")?;
+            writeln!(out, "{}", background_failed(lang, &place))?;
         }
         Ok(())
     }
 }
 
-/// Runs the interface until the user quits. The terminal is restored on exit,
+/// Runs the interface in `lang` until the user quits. The terminal is restored on exit,
 /// on error and on a panic of this thread.
 pub fn run(
     source: Arc<dyn MusicSource>,
@@ -99,6 +99,7 @@ pub fn run(
     runtime: Handle,
     remote: Option<Box<dyn Remote>>,
     memory: Memory,
+    lang: Lang,
 ) -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
     // ratatui restores the screen on panic; mouse capture is ours to undo.
@@ -115,8 +116,9 @@ pub fn run(
     // Before anything reads the terminal: the answer comes on standard input.
     let graphics = graphics();
     let result = execute!(io::stdout(), EnableMouseCapture, EnableFocusChange).and_then(|()| {
-        let scenery = stage::Scenery::load(memory.art.as_deref());
+        let scenery = stage::Scenery::load(memory.art.as_deref(), lang);
         let mut shell = Shell::new(source, player, runtime, scenery, Instant::now());
+        shell.state.lang = lang;
         shell.remote = remote;
         shell.recall(memory);
         shell.graphics = graphics;
@@ -124,7 +126,7 @@ pub fn run(
     });
     let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
     ratatui::try_restore()?;
-    let _ = background.report(io::stderr());
+    let _ = background.report(io::stderr(), lang);
     result
 }
 

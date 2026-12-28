@@ -121,7 +121,7 @@ fn lightning_glows_in_full_for_0_6_seconds_after_a_strong_beat() {
     night(root.path(), "storm", "\"storm\"");
     let base = audio(0.2, 0.2);
     let mut with = stage(root.path());
-    let mut without = Stage::load(Some(root.path())).0;
+    let mut without = Stage::load(Some(root.path()), acli_domain::Lang::Es).0;
     pin(&mut with, "storm", "dot");
     pin(&mut without, "storm", "dot");
     frame(&mut with, AREA, Mood::Idle, &base, 0.0);
@@ -146,7 +146,7 @@ fn reduced_and_off_never_draw_lightning() {
         night(root.path(), "storm", "\"storm\"");
         let base = audio(0.2, 0.2);
         let mut with = stage(root.path());
-        let mut without = Stage::load(Some(root.path())).0;
+        let mut without = Stage::load(Some(root.path()), acli_domain::Lang::Es).0;
         pin(&mut with, "storm", "dot");
         pin(&mut without, "storm", "dot");
         with.set_animation(animation);

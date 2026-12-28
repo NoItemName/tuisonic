@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use acli_domain::Lang;
 use ratatui::{buffer::Buffer, layout::Rect};
 
 mod canvas;
@@ -103,9 +104,9 @@ pub struct Stage {
 impl Stage {
     /// Loads the built-in library and, when given, the personal folder holding
     /// `sprites/` and `scenes/`. Invalid files are skipped and described in the
-    /// returned warnings.
-    pub fn load(personal: Option<&Path>) -> (Self, Vec<String>) {
-        let mut library = Library::load(personal);
+    /// returned warnings. Warnings and built-in titles are in `lang`.
+    pub fn load(personal: Option<&Path>, lang: Lang) -> (Self, Vec<String>) {
+        let mut library = Library::load(personal, lang);
         let warnings = std::mem::take(&mut library.warnings);
         let mut stage = Self {
             entries: library.entries(),

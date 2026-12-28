@@ -18,6 +18,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 fn command(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_airsonic-cli"));
     command.env_clear();
+    // Expectations are in Spanish, whatever the machine speaks.
+    command.env("LANG", "es_AR.UTF-8");
     // Lets the coverage run collect what the child executed.
     if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
         command.env("LLVM_PROFILE_FILE", profile);

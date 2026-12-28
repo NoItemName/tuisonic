@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use acli_app::{Action, Focus, Items, Load, Motion, Repeat, Row, Section, State, Viz};
-use acli_domain::{PlayState, Song, Waveform};
+use acli_domain::{Lang, PlayState, Song, Text, Waveform, album_count, song_count};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -167,7 +167,7 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
             height: 1.min(area.height),
             ..area
         };
-        text(f, line, "Terminal muy chica (mínimo 60×15)", FG, true);
+        text(f, line, Text::TooSmall.get(state.lang), FG, true);
         return hits;
     }
     let accent = view.accent();
@@ -267,7 +267,7 @@ fn centre(
         Layout::vertical([Constraint::Min(0), Constraint::Length(rows)]).areas(area);
     list(f, top, state, accent, hits);
     if rows > 0 {
-        let inner = panel(f, bottom, "Escenario".into(), false, accent);
+        let inner = panel(f, bottom, Text::Stage.get(state.lang).into(), false, accent);
         view.scenery.render(f.buffer_mut(), inner, inner);
         hits.stage = true;
     }
@@ -289,7 +289,7 @@ fn ambient(
     ])
     .areas(area);
     let name = current_song(state).map_or_else(
-        || "Nada en reproducción".to_string(),
+        || Text::NothingPlaying.get(state.lang).to_string(),
         |s| match &s.artist {
             Some(a) => format!("{} — {a}", s.title),
             None => s.title.clone(),
@@ -326,17 +326,17 @@ fn gallery(
     };
     f.render_widget(Clear, popup);
     f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), popup);
-    let title = "Galería — Enter elige · Tab cambia · Esc cierra".into();
+    let title = Text::GalleryTitle.get(state.lang).into();
     let inner = panel(f, popup, title, true, accent);
     let [tabs, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
-    for (i, label) in [" Personajes ", " Escenas "].into_iter().enumerate() {
-        let x = tabs.x + 1 + if i == 0 { 0 } else { 13 };
-        let tab = Rect {
-            x,
-            width: label.len() as u16,
-            ..tabs
-        }
-        .intersection(tabs);
+    let mut x = tabs.x + 1;
+    for (i, label) in [Text::TabCharacters, Text::TabScenes]
+        .into_iter()
+        .enumerate()
+    {
+        let label = label.get(state.lang);
+        let width = Line::raw(label).width() as u16;
+        let tab = Rect { x, width, ..tabs }.intersection(tabs);
         let style = if i == gallery.tab {
             selected(true, accent)
         } else {
@@ -344,11 +344,12 @@ fn gallery(
         };
         f.render_widget(Paragraph::new(label).style(style), tab);
         hits.tabs[i] = tab;
+        x += width + 1;
     }
     let [list, preview] =
         Layout::horizontal([Constraint::Length(28), Constraint::Min(0)]).areas(body);
     let mut names = view.scenery.titles(KINDS[gallery.tab.min(1)]);
-    names.insert(0, "Al azar".into());
+    names.insert(0, Text::AtRandom.get(state.lang).into());
     let rows = usize::from(list.height);
     let cursor = gallery.cursor[gallery.tab.min(1)];
     let scroll = follow(0, cursor, rows, names.len());
@@ -408,7 +409,7 @@ fn search_box(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mu
     if state.query.is_empty() {
         spans.push(Span::styled(cursor, Style::new().fg(accent)));
         spans.push(Span::styled(
-            "Buscar en la biblioteca…",
+            Text::SearchPlaceholder.get(state.lang),
             Style::new().fg(DIM),
         ));
     } else {
@@ -428,7 +429,13 @@ fn search_box(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mu
 
 fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut Hits) {
     let focused = state.focus == Focus::Sidebar;
-    let inner = panel(f, area, "Biblioteca".into(), focused, accent);
+    let inner = panel(
+        f,
+        area,
+        Text::Library.get(state.lang).into(),
+        focused,
+        accent,
+    );
     hits.sidebar = inner;
     for (i, s) in Section::ALL
         .iter()
@@ -441,7 +448,12 @@ fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut H
             ..inner
         };
         let on = *s == state.section;
-        let mut label = format!("{} {} {}", if on { "▸" } else { " " }, i + 1, s.title());
+        let mut label = format!(
+            "{} {} {}",
+            if on { "▸" } else { " " },
+            i + 1,
+            s.title(state.lang)
+        );
         if *s == Section::Queue && !state.queue.entries.is_empty() {
             label = format!("{label} ({})", state.queue.entries.len());
         }
@@ -465,7 +477,7 @@ fn follow(scroll: usize, cursor: usize, rows: usize, len: usize) -> usize {
 fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut Hits) {
     let focused = state.focus == Focus::List && !state.typing;
     let title = if state.section == Section::Queue {
-        "Cola".to_string()
+        Text::Queue.get(state.lang).to_string()
     } else {
         let stack = &state.stacks[state.section.index()];
         stack
@@ -491,7 +503,7 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
     if state.section == Section::Queue {
         let len = state.queue.entries.len();
         if len == 0 {
-            text(f, inner, "La cola está vacía. «a» agrega temas.", DIM, true);
+            text(f, inner, Text::QueueEmpty.get(state.lang), DIM, true);
             return;
         }
         state.queue_scroll = follow(state.queue_scroll, state.queue_cursor, rows, len);
@@ -515,24 +527,26 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
                 now,
                 style,
                 accent,
+                state.lang,
             );
         }
         return;
     }
 
+    let lang = state.lang;
     let Some(page) = state.stacks[state.section.index()].last_mut() else {
         return;
     };
     let items: &Items = match &page.content {
         Load::Ready(items) => items,
-        Load::Loading => return text(f, inner, "Cargando…", DIM, true),
+        Load::Loading => return text(f, inner, Text::Loading.get(lang), DIM, true),
         Load::Failed(e) => {
-            let message = format!("✖ {e}\nEnter para reintentar");
+            let message = format!("✖ {e}\n{}", Text::RetryHint.get(lang));
             return text(f, inner, message, ERROR, true);
         }
     };
     if items.is_empty() {
-        return text(f, inner, "Sin resultados", DIM, true);
+        return text(f, inner, Text::NoResults.get(lang), DIM, true);
     }
     page.scroll = follow(page.scroll, page.cursor, rows, items.len());
     hits.scroll = page.scroll;
@@ -543,10 +557,11 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
         let now =
             matches!(item, Row::Song(s) if playing.as_ref().is_some_and(|(_, id)| *id == s.id));
         let style = (i == page.cursor).then(|| selected(focused, accent));
-        row(f, line(n), item, None, now, style, accent);
+        row(f, line(n), item, None, now, style, accent, lang);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row(
     f: &mut Frame,
     area: Rect,
@@ -555,6 +570,7 @@ fn row(
     playing: bool,
     style: Option<Style>,
     accent: Color,
+    lang: Lang,
 ) {
     let dim = if style.is_some() {
         Style::new()
@@ -569,12 +585,15 @@ fn row(
     let (mut left, right) = match item {
         Row::Header(h) => {
             let header = Style::new().fg(accent).add_modifier(Modifier::BOLD);
-            f.render_widget(Paragraph::new(format!("── {h}")).style(header), area);
+            f.render_widget(
+                Paragraph::new(format!("── {}", h.get(lang))).style(header),
+                area,
+            );
             return;
         }
         Row::Artist(a) => (
             vec![Span::raw(a.name.clone())],
-            a.album_count.map(|n| format!("{n} álb.")),
+            a.album_count.map(|n| album_count(lang, n)),
         ),
         Row::Album(a) => {
             let mut spans = vec![Span::raw(a.name.clone())];
@@ -585,7 +604,7 @@ fn row(
         }
         Row::Playlist(p) => (
             vec![Span::raw(p.name.clone())],
-            p.song_count.map(|n| format!("{n} temas")),
+            p.song_count.map(|n| song_count(lang, n)),
         ),
         Row::Song(s) => {
             let n = number.or(s.track.map(|t| t as usize));
@@ -651,7 +670,8 @@ fn fit_line(spans: Vec<Span<'_>>, width: u16) -> Line<'_> {
 
 fn details(state: &State, accent: Color, width: u16) -> Vec<Line<'static>> {
     let Some(s) = current_song(state) else {
-        return vec![Line::styled("Nada en reproducción", Style::new().fg(DIM))];
+        let nothing = Text::NothingPlaying.get(state.lang);
+        return vec![Line::styled(nothing, Style::new().fg(DIM))];
     };
     let year = s.year.map(|y| format!(" · {y}")).unwrap_or_default();
     vec![
@@ -681,7 +701,7 @@ fn now_playing(
     let inner = panel(
         f,
         area,
-        "Reproduciendo".into(),
+        Text::NowPlaying.get(state.lang).into(),
         state.focus == Focus::Now,
         accent,
     );
@@ -762,7 +782,13 @@ fn full_screen(
 
     f.render_widget(Clear, framed);
     f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), framed);
-    let inner = panel(f, framed, "Reproduciendo — Esc cierra".into(), true, accent);
+    let inner = panel(
+        f,
+        framed,
+        Text::NowPlayingClose.get(state.lang).into(),
+        true,
+        accent,
+    );
     let [cover, info] =
         Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).areas(inner);
     if current_song(state).is_some() && !cover.is_empty() {
@@ -814,19 +840,16 @@ fn bottom(
                 spans.push(Span::styled(format!(" — {a}"), Style::new().fg(DIM)));
             }
         }
-        None => spans.push(Span::styled("Detenido", Style::new().fg(DIM))),
+        None => spans.push(Span::styled(
+            Text::Stopped.get(state.lang),
+            Style::new().fg(DIM),
+        )),
     }
     f.render_widget(Paragraph::new(fit_line(spans, title.width)), title);
     progress_row(f, progress, state, view.waveform, accent, hits);
 
     if state.typing {
-        text(
-            f,
-            options,
-            " Enter o ↓ va a los resultados · Esc borra y vuelve",
-            accent,
-            false,
-        );
+        text(f, options, Text::TypingHint.get(state.lang), accent, false);
         return;
     }
     options_row(f, options, area.width, state, view, accent, hits);
@@ -898,9 +921,9 @@ fn options_row(
     };
     let on = |active: bool| Style::new().fg(if active { accent } else { DIM });
     let repeat = match state.queue.repeat {
-        Repeat::Off => "↻ no",
-        Repeat::All => "↻ todo",
-        Repeat::One => "↻ uno",
+        Repeat::Off => Text::RepeatOff,
+        Repeat::All => Text::RepeatAll,
+        Repeat::One => Text::RepeatOne,
     };
     let format = song.map_or(String::new(), |s| {
         let kind = s.suffix.as_deref().unwrap_or("").to_uppercase();
@@ -908,12 +931,12 @@ fn options_row(
             .map_or(kind.clone(), |b| format!("{kind} {b} kbps"))
     });
     let shuffle = if state.queue.shuffle {
-        "⇄ mezcla"
+        Text::ShuffleOn
     } else {
-        "⇄ no"
+        Text::ShuffleOff
     };
-    let shuffle_label = format!(" {shuffle} ");
-    let repeat_label = format!(" {repeat} ");
+    let shuffle_label = format!(" {} ", shuffle.get(state.lang));
+    let repeat_label = format!(" {} ", repeat.get(state.lang));
     let shuffle_at = Line::raw(volume.as_str()).width();
     let repeat_at = shuffle_at + Line::raw(shuffle_label.as_str()).width();
     hits.shuffle = label_rect(left, shuffle_at, &shuffle_label);
@@ -931,7 +954,7 @@ fn options_row(
         Viz::Spectrum
     };
     view.analyser.draw(f.buffer_mut(), spectrum, mini, accent);
-    text(f, hint, " ? ayuda", DIM, false);
+    text(f, hint, Text::HelpHint.get(state.lang), DIM, false);
 }
 
 /// Where a label of `width` columns starts, `at` columns into `row`, clipped to it.
@@ -986,7 +1009,13 @@ fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
     };
     f.render_widget(Clear, popup);
     f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), popup);
-    let inner = panel(f, popup, "Ayuda — Esc cierra".into(), true, accent);
+    let inner = panel(
+        f,
+        popup,
+        Text::HelpTitle.get(state.lang).into(),
+        true,
+        accent,
+    );
     let areas = Layout::horizontal(vec![Constraint::Fill(1); columns]).split(inner);
     for (chunk, column) in keys::BINDINGS.chunks(per).zip(areas.iter()) {
         // A column of space between the texts.
@@ -995,16 +1024,19 @@ fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
             .iter()
             .map(|b| {
                 let mut spans = vec![
-                    Span::styled(format!(" {:<10}", b.label), Style::new().fg(accent)),
-                    Span::raw(b.help),
+                    Span::styled(
+                        format!(" {:<10}", b.label(state.lang)),
+                        Style::new().fg(accent),
+                    ),
+                    Span::raw(b.help.get(state.lang)),
                 ];
                 if b.action == Action::ToggleSidebar {
                     let on = if state.hide_sidebar {
-                        " (oculta)"
+                        Text::SidebarHidden
                     } else {
-                        " (visible)"
+                        Text::SidebarVisible
                     };
-                    spans.push(Span::styled(on, Style::new().fg(DIM)));
+                    spans.push(Span::styled(on.get(state.lang), Style::new().fg(DIM)));
                 }
                 fit_line(spans, room)
             })

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use acli_domain::{
     Album, AlbumId, Artist, ArtistId, PlayState, PlayerEvent, PlayerStatus, Playlist, PlaylistId,
-    SearchResults, Song, SongId,
+    SearchResults, Song, SongId, Text,
 };
 
 use crate::{
@@ -1085,7 +1085,7 @@ fn search_results_are_grouped_and_the_cursor_starts_on_a_row() {
     };
     // artists header + artist, albums header + album, songs header + 2 songs
     assert_eq!(items.len(), 7);
-    assert!(matches!(items.row(0), Some(Row::Header("Artistas"))));
+    assert!(matches!(items.row(0), Some(Row::Header(Text::Artists))));
     assert!(matches!(items.row(6), Some(Row::Song(s)) if s.title == "Song 2"));
     assert!(items.row(7).is_none());
 }
