@@ -94,6 +94,29 @@ fn two_quick_clicks_on_different_rows_only_select() {
 }
 
 #[test]
+fn clicking_shuffle_and_repeat_toggles_them() {
+    use acli_app::Repeat;
+    let mut ui = Ui::unstarted(160, 45);
+    ui.library.set().artists = 3000;
+    ui.start();
+    let (shuffle, repeat) = (ui.shell.hits.shuffle, ui.shell.hits.repeat);
+    assert!(shuffle.width > 0 && repeat.width > 0, "{}", ui.screen());
+    assert!(repeat.x > shuffle.x, "repeat sits right of shuffle");
+
+    click(&mut ui, Position::new(shuffle.x + 1, shuffle.y));
+    assert!(ui.shell.state.queue.shuffle, "{}", ui.screen());
+    click(&mut ui, Position::new(shuffle.x + 1, shuffle.y));
+    assert!(!ui.shell.state.queue.shuffle);
+
+    click(&mut ui, Position::new(repeat.x + 1, repeat.y));
+    assert_eq!(ui.shell.state.queue.repeat, Repeat::All);
+    click(&mut ui, Position::new(repeat.x + 1, repeat.y));
+    assert_eq!(ui.shell.state.queue.repeat, Repeat::One);
+    click(&mut ui, Position::new(repeat.x + 1, repeat.y));
+    assert_eq!(ui.shell.state.queue.repeat, Repeat::Off);
+}
+
+#[test]
 fn a_click_on_the_sidebar_changes_section() {
     let mut ui = Ui::new(160, 45);
     let sidebar = ui.shell.hits.sidebar;

@@ -47,6 +47,10 @@ pub(crate) struct Hits {
     pub(crate) progress: Rect,
     /// Volume label.
     pub(crate) volume: Rect,
+    /// Shuffle toggle.
+    pub(crate) shuffle: Rect,
+    /// Repeat toggle.
+    pub(crate) repeat: Rect,
     /// Gallery tab labels.
     pub(crate) tabs: [Rect; 2],
     /// The stage is on screen and wants animating.
@@ -908,10 +912,16 @@ fn options_row(
     } else {
         "⇄ no"
     };
+    let shuffle_label = format!(" {shuffle} ");
+    let repeat_label = format!(" {repeat} ");
+    let shuffle_at = Line::raw(volume.as_str()).width();
+    let repeat_at = shuffle_at + Line::raw(shuffle_label.as_str()).width();
+    hits.shuffle = label_rect(left, shuffle_at, &shuffle_label);
+    hits.repeat = label_rect(left, repeat_at, &repeat_label);
     let line = Line::from(vec![
         Span::raw(volume),
-        Span::styled(format!(" {shuffle} "), on(state.queue.shuffle)),
-        Span::styled(format!(" {repeat} "), on(state.queue.repeat != Repeat::Off)),
+        Span::styled(shuffle_label, on(state.queue.shuffle)),
+        Span::styled(repeat_label, on(state.queue.repeat != Repeat::Off)),
         Span::styled(format!("  {format}"), Style::new().fg(DIM)),
     ]);
     f.render_widget(Paragraph::new(fit_line(line.spans, left.width)), left);
@@ -922,6 +932,19 @@ fn options_row(
     };
     view.analyser.draw(f.buffer_mut(), spectrum, mini, accent);
     text(f, hint, " ? ayuda", DIM, false);
+}
+
+/// Where a label of `width` columns starts, `at` columns into `row`, clipped to it.
+fn label_rect(row: Rect, at: usize, label: &str) -> Rect {
+    let start = usize::from(row.x).saturating_add(at);
+    let end = usize::from(row.right()).min(start.saturating_add(Line::raw(label).width()));
+    let start = start.min(usize::from(row.right()));
+    Rect {
+        x: start as u16,
+        y: row.y,
+        width: end.saturating_sub(start) as u16,
+        height: row.height,
+    }
 }
 
 /// Draws the messages and returns where they are.

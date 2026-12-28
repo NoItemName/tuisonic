@@ -555,6 +555,10 @@ impl Shell {
                 } else if hits.progress.contains(at) {
                     self.dragging = Some(at.x);
                     Some(seek_at(hits.progress, at.x))
+                } else if hits.shuffle.contains(at) {
+                    Some(Action::Shuffle)
+                } else if hits.repeat.contains(at) {
+                    Some(Action::Repeat)
                 } else if hits.list.contains(at) {
                     let row = hits.scroll + usize::from(at.y - hits.list.y);
                     if hits.below_rows(row) {
