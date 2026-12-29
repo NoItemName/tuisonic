@@ -126,6 +126,7 @@ fn an_emptied_queue_is_remembered_too() {
 #[test]
 fn a_play_is_scrobbled_without_getting_in_the_way() {
     let (mut ui, _) = ui((80, 24), scrobbling(), None);
+    ui.library.set().profile.open_subsonic = true;
     ui.play();
     started(&mut ui);
     assert_eq!(ui.library.asked("scrobble s1 false"), 1);
@@ -140,8 +141,15 @@ fn a_play_is_scrobbled_without_getting_in_the_way() {
 fn what_the_server_cannot_take_is_not_sent() {
     for (profile, announced, submitted) in [
         (
+            // Airsonic counts what is announced.
+            ServerProfile::default(),
+            0,
+            1,
+        ),
+        (
             ServerProfile {
                 server_type: Some("airsonic-rs".into()),
+                open_subsonic: true,
                 ..ServerProfile::default()
             },
             0,
@@ -170,6 +178,7 @@ fn what_the_server_cannot_take_is_not_sent() {
 #[test]
 fn a_failed_scrobble_is_told_only_once() {
     let (mut ui, _) = ui((80, 24), scrobbling(), None);
+    ui.library.set().profile.open_subsonic = true;
     ui.play();
     ui.library.set().error = Some(SourceError::Forbidden);
     started(&mut ui);

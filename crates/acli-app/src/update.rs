@@ -12,6 +12,9 @@ use crate::{
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
+/// Seeking stops this far from the end: reaching it would start the next song,
+/// even when paused, and a held key would run through the queue.
+const SEEK_MARGIN: Duration = Duration::from_secs(1);
 
 /// Applies a message to the state and returns the work to do.
 pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
@@ -593,7 +596,8 @@ fn seek(state: &mut State, to: Duration, fx: &mut Vec<Effect>) {
     if state.status.state == PlayState::Stopped {
         return;
     }
-    let to = state.status.duration.map_or(to, |d| to.min(d));
+    let last = state.status.duration.map(|d| d.saturating_sub(SEEK_MARGIN));
+    let to = last.map_or(to, |last| to.min(last));
     state.status.position = to;
     match &mut state.held {
         // Moves where playing will start: there is nothing to seek yet.

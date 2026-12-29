@@ -100,9 +100,11 @@ panel de ajustes, y lo elegido ahí gana sobre este archivo.
 Con el scrobbling activado (acá o en el panel de ajustes), el programa avisa al
 servidor qué está sonando y, al escuchar la mitad de la canción o 4 minutos,
 la cuenta como reproducida. Solo cuenta lo que de verdad sonó: adelantar no
-suma, y las canciones de menos de 30 segundos no se envían. A `airsonic-rs` no
-se le avisa lo que está sonando, porque lo contaría como reproducción. Si el
-servidor lo rechaza, se avisa una vez y la música sigue.
+suma, y las canciones de menos de 30 segundos no se envían. Lo que está sonando solo se
+avisa a servidores OpenSubsonic: Airsonic y `airsonic-rs` lo contarían como
+reproducción. Airsonic además cuenta por su cuenta cada pedido de audio, aun con
+el scrobbling apagado. Si el servidor lo rechaza, se avisa una vez y la música
+sigue.
 
 La cola se guarda en esta máquina, no en el servidor:
 `~/.local/state/airsonic-cli/queue.json` (permisos 0600), con las canciones, el

@@ -1344,12 +1344,26 @@ fn seeking_is_clamped_to_the_track() {
     let fx = act(&mut state, Action::SeekTo(Duration::from_secs(900)));
     assert!(has(
         &fx,
-        |e| matches!(e, Effect::Seek(d) if *d == Duration::from_secs(200))
+        |e| matches!(e, Effect::Seek(d) if *d == Duration::from_secs(199))
     ));
     act(&mut state, Action::SeekBy(-1_000_000_000_000));
     assert_eq!(state.status.position, Duration::ZERO);
     act(&mut state, Action::SeekBy(2_500_000));
     assert_eq!(state.status.position, Duration::from_micros(2_500_000));
+}
+
+#[test]
+fn holding_the_forward_key_stays_on_the_song() {
+    for playback in [PlayState::Playing, PlayState::Paused] {
+        let mut state = playing();
+        state.status.state = playback;
+        for _ in 0..50 {
+            act(&mut state, Action::SeekForward);
+        }
+        // The end itself would start the next song.
+        assert_eq!(state.status.position, Duration::from_secs(199));
+        assert_eq!(state.status.state, playback);
+    }
 }
 
 #[test]
@@ -1372,7 +1386,7 @@ fn seek_ratio_maps_onto_the_duration_and_clamps_the_ratio() {
     let fx = act(&mut state, Action::SeekRatio(3.0));
     assert!(has(
         &fx,
-        |e| matches!(e, Effect::Seek(d) if *d == Duration::from_secs(200))
+        |e| matches!(e, Effect::Seek(d) if *d == Duration::from_secs(199))
     ));
     let fx = act(&mut state, Action::SeekRatio(-1.0));
     assert!(has(

@@ -256,7 +256,8 @@ fn clicking_the_bar_seeks_to_that_column_and_dragging_follows() {
         MouseEventKind::Drag(MouseButton::Left),
         Position::new(99, 0),
     );
-    assert_eq!(last(&ui), "seek 200");
+    // The end itself would start the next song.
+    assert_eq!(last(&ui), "seek 199");
     mouse(
         &mut ui,
         MouseEventKind::Drag(MouseButton::Left),

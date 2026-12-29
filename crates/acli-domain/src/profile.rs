@@ -53,8 +53,8 @@ impl ServerProfile {
     /// Whether `scrobble` with `submission=false` only announces what is
     /// playing.
     pub fn now_playing(&self) -> bool {
-        // It counts that as a play.
-        self.server_type.as_deref() != Some("airsonic-rs")
+        // Airsonic, which is not OpenSubsonic, and airsonic-rs count it as a play.
+        self.open_subsonic && self.server_type.as_deref() != Some("airsonic-rs")
     }
 
     /// Whether the queue can be saved on the server.
