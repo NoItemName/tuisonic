@@ -3,9 +3,11 @@
 mod decode;
 mod http;
 mod map;
+mod roots;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use acli_domain::{
     Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, MusicFolder,
@@ -13,14 +15,27 @@ use acli_domain::{
     SourceError,
 };
 use async_trait::async_trait;
+use futures_util::future::try_join_all;
 use secrecy::SecretString;
 use serde_json::Value;
 
 use crate::http::{Body, Http};
 use crate::map::child;
+use crate::roots::{Catalogue, Hidden, interleave, lock, shuffle};
 
 /// Largest page the API allows for album listings.
 const MAX_PAGE: u32 = 500;
+/// Folders of the hidden roots read at the same time.
+const WALK_AT_ONCE: usize = 8;
+/// Rows of each kind kept from a search.
+const ARTISTS_FOUND: usize = 20;
+const ALBUMS_FOUND: usize = 20;
+const SONGS_FOUND: usize = 50;
+const SEARCH3_COUNTS: [(&str, &str); 3] = [
+    ("artistCount", "20"),
+    ("albumCount", "20"),
+    ("songCount", "50"),
+];
 
 /// A music library served over the Subsonic API.
 pub struct SubsonicSource {
@@ -28,6 +43,18 @@ pub struct SubsonicSource {
     no_get_artists: AtomicBool,
     no_search3: AtomicBool,
     no_random_songs: AtomicBool,
+    /// Ids of the library roots to leave out.
+    hidden: Mutex<BTreeSet<String>>,
+    /// The visible albums, as last read.
+    catalogue: Mutex<Option<Arc<Catalogue>>>,
+    /// The content of the hidden roots, and which roots those were.
+    content: Mutex<Option<(Vec<String>, Arc<Hidden>)>>,
+}
+
+/// The server's roots, split by whether they are to be shown.
+struct Roots {
+    shown: Vec<String>,
+    hidden: Vec<String>,
 }
 
 impl SubsonicSource {
@@ -42,7 +69,265 @@ impl SubsonicSource {
             no_get_artists: AtomicBool::new(false),
             no_search3: AtomicBool::new(false),
             no_random_songs: AtomicBool::new(false),
+            hidden: Mutex::default(),
+            catalogue: Mutex::default(),
+            content: Mutex::default(),
         })
+    }
+
+    /// The roots to show and to leave out, or `None` when nothing has to be
+    /// left out: nothing is hidden, what was hidden is gone or the server has
+    /// no roots to speak of. No shown root means every root is hidden.
+    async fn roots(&self) -> Result<Option<Roots>, SourceError> {
+        let hidden = lock(&self.hidden).clone();
+        if hidden.is_empty() {
+            return Ok(None);
+        }
+        let all = match self.music_folders().await {
+            Err(SourceError::Unsupported) => return Ok(None),
+            result => result?,
+        };
+        let (hidden, shown): (Vec<_>, Vec<_>) = all
+            .into_iter()
+            .map(|root| root.id.0)
+            .partition(|id| hidden.contains(id));
+        Ok((!hidden.is_empty()).then_some(Roots { shown, hidden }))
+    }
+
+    /// What the hidden roots hold, walked folder by folder only the first time.
+    async fn content(&self, roots: &Roots) -> Result<Arc<Hidden>, SourceError> {
+        let kept = lock(&self.content).clone();
+        if let Some((of, content)) = kept
+            && of == roots.hidden
+        {
+            return Ok(content);
+        }
+        let mut content = Hidden::default();
+        let mut pending = Vec::new();
+        for root in &roots.hidden {
+            let root = MusicFolderId(root.clone());
+            content.take(self.folder_index(Some(&root)).await?, &mut pending);
+        }
+        while !pending.is_empty() {
+            let batch = pending.split_off(pending.len().saturating_sub(WALK_AT_ONCE));
+            let read = try_join_all(batch.iter().map(|id| self.directory(id))).await?;
+            for directory in read {
+                content.take(directory, &mut pending);
+            }
+        }
+        let content = Arc::new(content);
+        *lock(&self.content) = Some((roots.hidden.clone(), Arc::clone(&content)));
+        Ok(content)
+    }
+
+    /// One `getAlbumList2` page, and how many rows the server sent.
+    async fn album_list(
+        &self,
+        order: AlbumOrder,
+        offset: u32,
+        size: u32,
+        root: Option<&str>,
+    ) -> Result<(Vec<Album>, usize), SourceError> {
+        let kind = match order {
+            AlbumOrder::Newest => "newest",
+            AlbumOrder::Random => "random",
+            AlbumOrder::ByName => "alphabeticalByName",
+        };
+        let (offset, size) = (offset.to_string(), size.min(MAX_PAGE).to_string());
+        let mut params = vec![("type", kind), ("size", &size), ("offset", &offset)];
+        params.extend(root.map(|id| ("musicFolderId", id)));
+        let value = self.http.get("getAlbumList2", &params).await?;
+        let list = child(&value, "albumList2");
+        Ok((map::albums(list), map::list(list, "album").len()))
+    }
+
+    /// Reads pages of one root until there are `wanted` visible albums or
+    /// nothing more to read.
+    async fn root_albums(
+        &self,
+        order: AlbumOrder,
+        root: &str,
+        size: u32,
+        wanted: usize,
+        content: &Hidden,
+    ) -> Result<Vec<Album>, SourceError> {
+        let mut albums = Vec::new();
+        let mut seen = HashSet::new();
+        let mut offset = 0;
+        loop {
+            let (page, rows) = self.album_list(order, offset, size, Some(root)).await?;
+            let before = seen.len();
+            seen.extend(page.iter().map(|a| (a.id.clone(), a.artist_id.clone())));
+            // A server that ignores the offset would never end.
+            let repeated = seen.len() == before;
+            albums.extend(page.into_iter().filter(|a| !content.has_whole_album(a)));
+            if rows < size as usize || repeated || albums.len() >= wanted {
+                return Ok(albums);
+            }
+            offset += size;
+        }
+    }
+
+    /// Reads every visible album.
+    async fn read_catalogue(&self, roots: &Roots) -> Result<Arc<Catalogue>, SourceError> {
+        let content = self.content(roots).await?;
+        let mut found = Vec::new();
+        for root in &roots.shown {
+            found.push(
+                self.root_albums(AlbumOrder::ByName, root, MAX_PAGE, usize::MAX, &content)
+                    .await?,
+            );
+        }
+        let catalogue = Arc::new(Catalogue::new(roots.shown.clone(), found));
+        *lock(&self.catalogue) = Some(Arc::clone(&catalogue));
+        Ok(catalogue)
+    }
+
+    /// The catalogue of the shown roots, read only if it is not at hand.
+    async fn catalogue(&self, roots: &Roots) -> Result<Arc<Catalogue>, SourceError> {
+        let kept = lock(&self.catalogue).clone();
+        match kept {
+            Some(catalogue) if catalogue.roots == roots.shown => Ok(catalogue),
+            _ => self.read_catalogue(roots).await,
+        }
+    }
+
+    /// The artists with something in the shown roots.
+    async fn artists_in(&self, roots: &Roots) -> Result<Vec<Artist>, SourceError> {
+        if roots.shown.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Before anything is listed: without it nothing may be shown.
+        let content = self.content(roots).await?;
+        if !self.no_get_artists.load(Ordering::Relaxed) {
+            match self.http.get("getArtists", &[]).await {
+                Err(SourceError::Unsupported) => {}
+                result => {
+                    let all = map::indexed_artists(child(&result?, "artists"));
+                    // Read again, as the library may have changed since.
+                    return Ok(self.read_catalogue(roots).await?.artists(all));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for root in &roots.shown {
+            let params = [("musicFolderId", root.as_str())];
+            let value = self.http.get("getIndexes", &params).await?;
+            found.push(map::indexed_artists(child(&value, "indexes")));
+        }
+        self.no_get_artists.store(true, Ordering::Relaxed);
+        let mut artists = interleave(found, |a| a.id.clone());
+        // These ids are folders, so the hidden ones can be told apart.
+        artists.retain(|a| !content.has_folder(a.id.as_str()));
+        artists.sort_by_cached_key(|a| a.name.to_lowercase());
+        Ok(artists)
+    }
+
+    /// A page of the albums in the shown roots.
+    async fn albums_in(
+        &self,
+        roots: &Roots,
+        order: AlbumOrder,
+        offset: u32,
+        size: u32,
+    ) -> Result<Vec<Album>, SourceError> {
+        if roots.shown.is_empty() {
+            return Ok(Vec::new());
+        }
+        let content = self.content(roots).await?;
+        let size = size.min(MAX_PAGE);
+        let (skip, take) = (offset as usize, size as usize);
+        match (roots.shown.as_slice(), order) {
+            // With nothing to sift, the server's own pages will do.
+            ([root], _) if content.no_songs() => {
+                Ok(self.album_list(order, offset, size, Some(root)).await?.0)
+            }
+            (_, AlbumOrder::ByName) => {
+                let catalogue = if offset == 0 {
+                    self.read_catalogue(roots).await?
+                } else {
+                    self.catalogue(roots).await?
+                };
+                Ok(catalogue
+                    .albums
+                    .iter()
+                    .skip(skip)
+                    .take(take)
+                    .cloned()
+                    .collect())
+            }
+            (_, AlbumOrder::Random) => {
+                let mut albums = self.catalogue(roots).await?.albums.clone();
+                shuffle(&mut albums);
+                albums.truncate(take);
+                Ok(albums)
+            }
+            (_, AlbumOrder::Newest) => {
+                let wanted = offset.saturating_add(size).min(MAX_PAGE);
+                let page = if content.no_songs() { wanted } else { MAX_PAGE };
+                let mut found = Vec::new();
+                for root in &roots.shown {
+                    found.push(
+                        self.root_albums(order, root, page, wanted as usize, &content)
+                            .await?,
+                    );
+                }
+                let all = interleave(found, |a| (a.id.clone(), a.artist_id.clone()));
+                Ok(all.into_iter().skip(skip).take(take).collect())
+            }
+        }
+    }
+
+    /// Searches the shown roots.
+    async fn search_in(&self, roots: &Roots, query: &str) -> Result<SearchResults, SourceError> {
+        if roots.shown.is_empty() {
+            return Ok(SearchResults::default());
+        }
+        let content = self.content(roots).await?;
+        let mut found = Vec::new();
+        if !self.no_search3.load(Ordering::Relaxed) {
+            for root in &roots.shown {
+                let mut params = vec![("query", query), ("musicFolderId", root.as_str())];
+                params.extend(SEARCH3_COUNTS);
+                match self.http.get("search3", &params).await {
+                    Err(SourceError::Unsupported) => break,
+                    result => {
+                        found.push(map::search_results(child(&result?, "searchResult3")));
+                    }
+                }
+            }
+        }
+        if found.is_empty() {
+            // The old `search` takes no root: what it finds is sifted here.
+            let params = [("query", query), ("count", "50")];
+            let value = self.http.get("search", &params).await?;
+            self.no_search3.store(true, Ordering::Relaxed);
+            let mut results = map::search_results(child(&value, "searchResult2"));
+            let catalogue = self.catalogue(roots).await?;
+            results.artists = catalogue.artists(results.artists);
+            results.albums.retain(|a| catalogue.has_album(&a.id));
+            results
+                .songs
+                .retain(|s| catalogue.has_song(s) && !content.has_song(s));
+            return Ok(results);
+        }
+        let (mut artists, mut albums, mut songs) = (Vec::new(), Vec::new(), Vec::new());
+        for results in found {
+            artists.push(results.artists);
+            albums.push(results.albums);
+            songs.push(results.songs);
+        }
+        let mut results = SearchResults {
+            artists: interleave(artists, |a| a.id.clone()),
+            albums: interleave(albums, |a| (a.id.clone(), a.artist_id.clone())),
+            songs: interleave(songs, |s| s.id.clone()),
+        };
+        if !content.no_songs() {
+            results.artists = self.catalogue(roots).await?.artists(results.artists);
+            results.albums.retain(|a| !content.has_whole_album(a));
+            results.songs.retain(|s| !content.has_song(s));
+        }
+        Ok(results)
     }
 
     /// Calls `primary`, or `fallback` once the server is known not to implement it.
@@ -103,7 +388,19 @@ impl MusicSource for SubsonicSource {
         self.http.get("ping", &[]).await.map(drop)
     }
 
+    fn hide_folders(&self, hidden: &BTreeSet<String>) {
+        let mut current = lock(&self.hidden);
+        if *current != *hidden {
+            current.clone_from(hidden);
+            *lock(&self.catalogue) = None;
+            *lock(&self.content) = None;
+        }
+    }
+
     async fn artists(&self) -> Result<Vec<Artist>, SourceError> {
+        if let Some(roots) = self.roots().await? {
+            return self.artists_in(&roots).await;
+        }
         let (value, fallback) = self
             .get_or(
                 &self.no_get_artists,
@@ -117,7 +414,12 @@ impl MusicSource for SubsonicSource {
 
     async fn artist_albums(&self, id: &ArtistId) -> Result<Vec<Album>, SourceError> {
         let value = self.http.get("getArtist", &[("id", id.as_str())]).await?;
-        Ok(map::albums(child(&value, "artist")))
+        let mut albums = map::albums(child(&value, "artist"));
+        if let Some(roots) = self.roots().await? {
+            let catalogue = self.catalogue(&roots).await?;
+            albums.retain(|a| catalogue.has_album(&a.id));
+        }
+        Ok(albums)
     }
 
     async fn albums(
@@ -126,58 +428,92 @@ impl MusicSource for SubsonicSource {
         offset: u32,
         size: u32,
     ) -> Result<Vec<Album>, SourceError> {
-        let kind = match order {
-            AlbumOrder::Newest => "newest",
-            AlbumOrder::Random => "random",
-            AlbumOrder::ByName => "alphabeticalByName",
-        };
-        let (offset, size) = (offset.to_string(), size.min(MAX_PAGE).to_string());
-        let params = [("type", kind), ("size", &size), ("offset", &offset)];
-        let value = self.http.get("getAlbumList2", &params).await?;
-        Ok(map::albums(child(&value, "albumList2")))
+        if let Some(roots) = self.roots().await? {
+            return self.albums_in(&roots, order, offset, size).await;
+        }
+        Ok(self.album_list(order, offset, size, None).await?.0)
     }
 
     async fn album_songs(&self, id: &AlbumId) -> Result<Vec<Song>, SourceError> {
         let value = self.http.get("getAlbum", &[("id", id.as_str())]).await?;
-        Ok(map::songs(child(&value, "album"), "song"))
+        let mut songs = map::songs(child(&value, "album"), "song");
+        if let Some(roots) = self.roots().await? {
+            if roots.shown.is_empty() {
+                return Ok(Vec::new());
+            }
+            let content = self.content(&roots).await?;
+            songs.retain(|s| !content.has_song(s));
+        }
+        Ok(songs)
     }
 
     async fn search(&self, query: &str) -> Result<SearchResults, SourceError> {
-        let (value, fallback) = self
-            .get_or(
-                &self.no_search3,
-                (
-                    "search3",
-                    &[
-                        ("query", query),
-                        ("artistCount", "20"),
-                        ("albumCount", "20"),
-                        ("songCount", "50"),
-                    ],
-                ),
-                ("search", &[("query", query), ("count", "50")]),
-            )
-            .await?;
-        let key = if fallback {
-            "searchResult2"
+        let mut results = if let Some(roots) = self.roots().await? {
+            self.search_in(&roots, query).await?
         } else {
-            "searchResult3"
+            let mut params = vec![("query", query)];
+            params.extend(SEARCH3_COUNTS);
+            let (value, fallback) = self
+                .get_or(
+                    &self.no_search3,
+                    ("search3", &params),
+                    ("search", &[("query", query), ("count", "50")]),
+                )
+                .await?;
+            let key = if fallback {
+                "searchResult2"
+            } else {
+                "searchResult3"
+            };
+            map::search_results(child(&value, key))
         };
-        let mut results = map::search_results(child(&value, key));
-        results.artists.truncate(20);
-        results.albums.truncate(20);
-        results.songs.truncate(50);
+        results.artists.truncate(ARTISTS_FOUND);
+        results.albums.truncate(ALBUMS_FOUND);
+        results.songs.truncate(SONGS_FOUND);
         Ok(results)
     }
 
     async fn random_songs(&self, size: u32) -> Result<Vec<Song>, SourceError> {
+        let roots = self.roots().await?;
+        if roots.as_ref().is_some_and(|r| r.shown.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let content = match &roots {
+            Some(roots) => self.content(roots).await?,
+            None => Arc::default(),
+        };
+        let wanted = size.min(MAX_PAGE) as usize;
         if !self.no_random_songs.load(Ordering::Relaxed) {
-            let count = size.min(MAX_PAGE).to_string();
-            match self.http.get("getRandomSongs", &[("size", &count)]).await {
-                Err(SourceError::Unsupported) => {}
-                result => {
-                    return result.map(|v| map::songs(child(&v, "randomSongs"), "song"));
+            // Some of what comes may have to be left out, so more is asked for.
+            let count = if content.no_songs() {
+                size.min(MAX_PAGE)
+            } else {
+                MAX_PAGE
+            };
+            let count = count.to_string();
+            // One request per shown root, or a single one over everything.
+            let asked = match &roots {
+                Some(roots) => roots.shown.iter().map(Some).collect(),
+                None => vec![None],
+            };
+            let mut found = Vec::new();
+            for root in asked {
+                let mut params = vec![("size", count.as_str())];
+                params.extend(root.map(|id| ("musicFolderId", id.as_str())));
+                match self.http.get("getRandomSongs", &params).await {
+                    Err(SourceError::Unsupported) => break,
+                    result => found.push(map::songs(child(&result?, "randomSongs"), "song")),
                 }
+            }
+            if !found.is_empty() {
+                let several = found.len() > 1;
+                let mut songs = interleave(found, |s| s.id.clone());
+                songs.retain(|s| !content.has_song(s));
+                if several {
+                    shuffle(&mut songs);
+                }
+                songs.truncate(wanted);
+                return Ok(songs);
             }
         }
         let songs = self.random_from_albums(size).await?;

@@ -57,6 +57,7 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::PageUp
         | Action::PageDown
         | Action::Back
+        | Action::Crumb(_)
         | Action::Enter
         | Action::FocusNext
         | Action::FocusPrev

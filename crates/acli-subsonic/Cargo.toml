@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 acli-domain.workspace = true
 async-trait = "0.1"
+futures-util = "0.3"
 md-5 = "0.11"
 quick-xml = "0.43"
 rand = "0.10"

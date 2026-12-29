@@ -623,23 +623,24 @@ fn toggle_folder(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
     if !state.hidden_folders.remove(&id) {
         state.hidden_folders.insert(id);
     }
-    if state.browse == Browse::Folders {
-        reload_folders(state, fx);
-    }
+    reload_library(state, fx);
 }
 
-/// The folder pages may belong to a root that is now hidden: start again at
-/// the top, now if it is on screen or on the next visit.
-fn reload_folders(state: &mut State, fx: &mut Vec<Effect>) {
-    let stack = &mut state.stacks[Section::Artists.index()];
-    if stack.iter().any(searching) {
+/// What is listed or was found may belong to a root that is now hidden: start
+/// those sections again at the top, now if on screen or on the next visit.
+/// Playlists and the queue are the user's own lists and stay.
+fn reload_library(state: &mut State, fx: &mut Vec<Effect>) {
+    const LIBRARY: [Section; 3] = [Section::Artists, Section::Albums, Section::Random];
+    if state.stacks.iter().flatten().any(searching) {
         state.query.clear();
         state.search_due = None;
-        state.search_from = None;
+        drop_search(state);
     }
-    stack.clear();
-    if state.section == Section::Artists {
-        go(state, Section::Artists, fx);
+    for section in LIBRARY {
+        state.stacks[section.index()].clear();
+    }
+    if LIBRARY.contains(&state.section) {
+        go(state, state.section, fx);
     }
 }
 
@@ -657,6 +658,18 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::Bottom => move_by(state, state.focus, isize::MAX / 2, fx),
         Action::PageUp => move_by(state, state.focus, -(state.page_rows.max(1) as isize), fx),
         Action::PageDown => move_by(state, state.focus, state.page_rows.max(1) as isize, fx),
+        Action::Crumb(depth) => {
+            let stack = &mut state.stacks[state.section.index()];
+            let mut searched = false;
+            while stack.len() > depth + 1 {
+                searched |= stack.pop().is_some_and(|p| searching(&p));
+            }
+            if searched {
+                state.query.clear();
+                drop_search(state);
+            }
+            state.focus = Focus::List;
+        }
         Action::Back => {
             if state.help {
                 state.help = false;

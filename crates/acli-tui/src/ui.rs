@@ -6,7 +6,7 @@ use acli_app::{Action, Focus, Items, Load, Motion, Repeat, Row, Section, State, 
 use acli_domain::{Lang, PlayState, Song, Text, Waveform, album_count, song_count};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Constraint, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Clear, Paragraph},
@@ -31,6 +31,8 @@ pub(crate) struct Hits {
     pub(crate) sidebar: Rect,
     /// List rows.
     pub(crate) list: Rect,
+    /// Breadcrumb levels on the top border of the list, with their depth.
+    pub(crate) crumbs: Vec<(Rect, usize)>,
     /// Index of the first visible list row.
     pub(crate) scroll: usize,
     /// How many rows the list has, seen or not; 0 while it shows a message.
@@ -63,6 +65,14 @@ impl Hits {
     /// Whether `row` falls in the gap under the last one of a short list.
     pub(crate) fn below_rows(&self, row: usize) -> bool {
         self.rows > 0 && row >= self.rows
+    }
+
+    /// The breadcrumb level under `at`, if any.
+    pub(crate) fn crumb_at(&self, at: Position) -> Option<usize> {
+        self.crumbs
+            .iter()
+            .find(|(rect, _)| rect.contains(at))
+            .map(|(_, depth)| *depth)
     }
 }
 
@@ -132,7 +142,6 @@ pub(crate) fn panel(
     if focused {
         style = style.add_modifier(Modifier::BOLD);
     }
-    let marker = if focused { "●" } else { "" };
     // Corners, the spaces around the title and the focus marker.
     let title = fit(
         title,
@@ -142,12 +151,55 @@ pub(crate) fn panel(
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(border))
         .title(Span::styled(
-            format!(" {marker}{}{title} ", if focused { " " } else { "" }),
+            format!("{}{title} ", title_lead(focused)),
             style,
         ));
     let inner = block.inner(area);
     f.render_widget(block, area);
     inner
+}
+
+/// What comes before the title on the top border: a space, then the focus
+/// marker and a space when the panel is focused.
+fn title_lead(focused: bool) -> String {
+    format!(
+        " {}{}",
+        if focused { "●" } else { "" },
+        if focused { " " } else { "" }
+    )
+}
+
+/// Where each breadcrumb level sits on the top border of a panel: its
+/// rectangle and its depth in the stack.
+fn crumb_rects(area: Rect, focused: bool, titles: &[&str]) -> Vec<(Rect, usize)> {
+    let right = area.right().saturating_sub(1);
+    // The left corner comes before the lead.
+    let mut x = area
+        .x
+        .saturating_add(1)
+        .saturating_add(Span::raw(title_lead(focused)).width() as u16);
+    let mut out = Vec::new();
+    for (depth, title) in titles.iter().enumerate() {
+        if depth > 0 {
+            // The separator " › ".
+            x = x.saturating_add(3);
+        }
+        if x >= right {
+            break;
+        }
+        let width = (Span::raw(*title).width() as u16).min(right - x);
+        out.push((
+            Rect {
+                x,
+                y: area.y,
+                width,
+                height: 1,
+            },
+            depth,
+        ));
+        x = x.saturating_add(width);
+    }
+    out
 }
 
 fn clock(d: Duration) -> String {
@@ -553,18 +605,18 @@ fn list(
     hits: &mut Hits,
 ) {
     let focused = state.focus == Focus::List && !state.typing;
+    let mut crumbs = Vec::new();
     let title = if state.section == Section::Queue {
         Text::Queue.get(state.lang).to_string()
     } else {
         let stack = &state.stacks[state.section.index()];
-        stack
-            .iter()
-            .map(|p| p.title.as_str())
-            .collect::<Vec<_>>()
-            .join(" › ")
+        let titles: Vec<&str> = stack.iter().map(|p| p.title.as_str()).collect();
+        crumbs = crumb_rects(area, focused, &titles);
+        titles.join(" › ")
     };
     let inner = panel(f, area, title, focused, accent, theme);
     hits.list = inner;
+    hits.crumbs = crumbs;
     let rows = usize::from(inner.height);
     state.page_rows = rows;
     let line = |i: usize| Rect {

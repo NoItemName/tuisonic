@@ -240,6 +240,7 @@ impl Shell {
     fn execute(&mut self, effect: Effect) {
         match effect {
             Effect::Fetch(generation, request) => {
+                self.source.hide_folders(&self.state.hidden_folders);
                 let source = Arc::clone(&self.source);
                 let replies = self.replies.0.clone();
                 let lang = self.state.lang;
@@ -578,6 +579,8 @@ impl Shell {
                 self.last_click = (!double).then_some((at, self.now));
                 if hits.search.contains(at) {
                     Some(Action::Search)
+                } else if let Some(depth) = hits.crumb_at(at) {
+                    Some(Action::Crumb(depth))
                 } else if hits.progress.contains(at) {
                     self.dragging = Some(at.x);
                     Some(seek_at(hits.progress, at.x))

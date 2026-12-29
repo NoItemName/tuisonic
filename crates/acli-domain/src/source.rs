@@ -1,5 +1,6 @@
 //! Where music comes from.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use async_trait::async_trait;
@@ -108,6 +109,12 @@ pub trait MusicSource: Send + Sync {
     async fn cover(&self, id: &CoverId, size: u32) -> Result<Vec<u8>, SourceError>;
     /// URL of the original audio file. Performs no request.
     fn stream_url(&self, song: &Song) -> SecretUrl;
+
+    /// Leaves these library roots out of artists, albums, search and random
+    /// songs from now on. Performs no request; sources without roots ignore it.
+    fn hide_folders(&self, hidden: &BTreeSet<String>) {
+        let _ = hidden;
+    }
 
     /// The server's library roots. This and the other folder operations are
     /// unsupported unless the source implements them.

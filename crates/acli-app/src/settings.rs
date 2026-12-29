@@ -32,7 +32,7 @@ pub struct Settings {
     /// The mode picked with the toggle, now or in an earlier session. Only
     /// this is remembered; `None` leaves the choice to the configuration.
     pub chosen_browse: Option<Browse>,
-    /// Ids of the library roots left out when browsing by folders.
+    /// Ids of the library roots left out of the library.
     pub hidden_folders: BTreeSet<String>,
     /// Chosen theme; `None` means the default one.
     pub theme: Option<String>,

@@ -40,7 +40,7 @@ pub struct Preferences {
     pub scene: Option<String>,
     /// Last browse mode chosen, `tags` or `folders`.
     pub browse: Option<String>,
-    /// Ids of the library roots left out when browsing by folders.
+    /// Ids of the library roots left out of the library.
     pub hidden_folders: Option<Vec<String>>,
     /// Name of the colour theme; absent means `mocha`.
     pub theme: Option<String>,

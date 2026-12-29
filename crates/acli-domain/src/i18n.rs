@@ -116,8 +116,8 @@ texts! {
     SettingScene => "Escena", "Scene";
     SettingBrowse => "Navegación", "Browse mode";
     SettingTheme => "Tema", "Theme";
-    FoldersHeader => "Carpetas que se ven al navegar por carpetas",
-        "Folders shown when browsing by folders";
+    FoldersHeader => "Carpetas de la biblioteca que se ven",
+        "Library folders shown";
     NoFolders => "No hay carpetas", "No folders";
     ReadOnlyNote => "Solo lectura: se edita en config.toml", "Read only: edit in config.toml";
     ConfigFile => "Archivo", "Config file";

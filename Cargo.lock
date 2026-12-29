@@ -72,6 +72,7 @@ version = "0.1.0"
 dependencies = [
  "acli-domain",
  "async-trait",
+ "futures-util",
  "md-5",
  "quick-xml",
  "rand 0.10.5",

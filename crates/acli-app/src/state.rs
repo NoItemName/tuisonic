@@ -154,6 +154,8 @@ pub enum Action {
     PageDown,
     /// Go back or close.
     Back,
+    /// Go back to the level at this depth of the breadcrumb (0 is the root).
+    Crumb(usize),
     /// Enter or play.
     Enter,
     /// Next focus area.
@@ -501,8 +503,8 @@ pub struct State {
     pub chosen_browse: Option<Browse>,
     /// Every library root of the server, hidden ones included, as last heard.
     pub music_folders: Vec<MusicFolder>,
-    /// Ids of the roots left out when browsing by folders. Those the server no
-    /// longer has do no harm.
+    /// Ids of the roots left out of the library: folders, artists, albums,
+    /// search and random songs. Those the server no longer has do no harm.
     pub hidden_folders: BTreeSet<String>,
     /// Theme chosen, now or in an earlier session, whether or not it exists.
     pub theme: Option<String>,

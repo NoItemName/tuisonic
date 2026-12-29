@@ -108,6 +108,11 @@ impl MusicSource for Library {
     async fn ping(&self) -> Result<(), SourceError> {
         Ok(())
     }
+    fn hide_folders(&self, hidden: &std::collections::BTreeSet<String>) {
+        for id in hidden {
+            self.log.lock().unwrap().push(format!("hide {id}"));
+        }
+    }
     async fn artists(&self) -> Result<Vec<Artist>, SourceError> {
         self.answer("artists".into(), |c| {
             (0..c.artists)

@@ -49,6 +49,19 @@ fn cursor(ui: &Ui) -> usize {
 }
 
 #[test]
+fn a_click_on_a_breadcrumb_goes_back_to_that_level() {
+    let mut ui = Ui::new(160, 45);
+    let list = ui.shell.hits.list;
+    double_click(&mut ui, row(list, 1));
+    assert!(ui.screen().contains("Artistas › Artista 0001"));
+    // Each level is clickable on the top border of the list.
+    let root = ui.shell.hits.crumbs[0].0;
+    click(&mut ui, Position::new(root.x, root.y));
+    assert!(!ui.screen().contains("Artistas › Artista 0001"));
+    assert!(ui.screen().contains("Artistas"));
+}
+
+#[test]
 fn a_click_selects_and_a_double_click_opens() {
     let mut ui = Ui::new(160, 45);
     let list = ui.shell.hits.list;
@@ -382,6 +395,8 @@ fn a_short_terminal_scrolls_the_settings() {
     assert_eq!(ui.shell.state.browse, acli_domain::Browse::Tags);
     click(&mut ui, row(rows, rows.height - 1));
     assert!(ui.shell.state.hidden_folders.contains("m0"));
+    // The source hears of it before being asked for the artists again.
+    assert!(ui.library.asked("hide m0") > 0);
     assert!(ui.text_in(rows).contains("no visible"), "{}", ui.screen());
     click(&mut ui, row(rows, rows.height - 3));
     assert_eq!(ui.shell.state.theme.as_deref(), Some("latte"));

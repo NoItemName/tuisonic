@@ -614,6 +614,23 @@ fn entering_an_artist_opens_its_albums_and_back_closes_them() {
 }
 
 #[test]
+fn a_breadcrumb_click_goes_back_to_that_level() {
+    let mut state = library();
+    act(&mut state, Action::Down);
+    let fx = act(&mut state, Action::Enter);
+    answer_all(&mut state, &fx);
+    assert_eq!(state.stacks[Section::Artists.index()].len(), 2);
+    // The artist level is the last one: clicking it changes nothing.
+    act(&mut state, Action::Crumb(1));
+    assert_eq!(state.stacks[Section::Artists.index()].len(), 2);
+    assert_eq!(state.focus, Focus::List);
+    // The root closes the artist.
+    act(&mut state, Action::Crumb(0));
+    assert_eq!(state.stacks[Section::Artists.index()].len(), 1);
+    assert_eq!(state.focus, Focus::List);
+}
+
+#[test]
 fn back_at_the_root_of_a_visible_sidebar_moves_focus_to_the_sidebar() {
     let mut state = library();
     act(&mut state, Action::Back);
@@ -2272,10 +2289,58 @@ fn the_panel_asks_for_the_roots_once_and_survives_a_failure() {
     act(&mut state, Action::CloseSettings);
     let fx = act(&mut state, Action::OpenSettings);
     reply_roots(&mut state, &fx, &["a"]);
-    // By tags there are no folder pages to reload.
+    // By tags the artists on screen are asked for again.
     let fx = act(&mut state, Action::SettingsActivate(root_row(0)));
-    assert!(fetches(&fx).is_empty());
+    assert_eq!(fetches(&fx)[0].1, Request::Artists);
     assert!(state.hidden_folders.contains("a"));
+}
+
+/// Opens the panel of a library with two roots and switches the first one.
+fn switch_first_root(state: &mut State) -> Vec<Effect> {
+    let fx = act(state, Action::OpenSettings);
+    if !fetches(&fx).is_empty() {
+        reply_roots(state, &fx, &["a", "b"]);
+    }
+    let fx = act(state, Action::SettingsActivate(root_row(0)));
+    act(state, Action::CloseSettings);
+    fx
+}
+
+#[test]
+fn switching_a_root_starts_the_library_sections_again() {
+    let mut state = library();
+    for section in [Section::Albums, Section::Random, Section::Playlists] {
+        let fx = act(&mut state, Action::Go(section));
+        answer_all(&mut state, &fx);
+    }
+
+    // Playlists stay; the rest is asked for again on the next visit.
+    assert!(fetches(&switch_first_root(&mut state)).is_empty());
+    assert_eq!(state.stacks[Section::Playlists.index()].len(), 1);
+    for section in [Section::Artists, Section::Albums, Section::Random] {
+        assert!(state.stacks[section.index()].is_empty());
+    }
+    let fx = act(&mut state, Action::Go(Section::Albums));
+    assert_eq!(fetches(&fx)[0].1, Request::Albums { offset: 0 });
+    answer_all(&mut state, &fx);
+
+    // The one on screen is asked for at once.
+    let fx = switch_first_root(&mut state);
+    assert_eq!(fetches(&fx)[0].1, Request::Albums { offset: 0 });
+}
+
+#[test]
+fn switching_a_root_drops_a_search_made_from_the_queue() {
+    let mut state = library();
+    act(&mut state, Action::Go(Section::Queue));
+    let fx = search_for(&mut state, "song");
+    answer_all(&mut state, &fx);
+    act(&mut state, Action::SearchBlur);
+
+    switch_first_root(&mut state);
+    assert!(state.query.is_empty());
+    assert_eq!(state.section, Section::Queue);
+    assert!(state.stacks[Section::Artists.index()].is_empty());
 }
 
 #[test]
