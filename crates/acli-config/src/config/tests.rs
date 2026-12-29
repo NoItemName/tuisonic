@@ -18,6 +18,7 @@ fn config_with(server: Server) -> Config {
         browse: None,
         server: Some(server),
         playback: None,
+        ..Config::default()
     }
 }
 
@@ -409,6 +410,7 @@ fn saving_without_a_server_removes_only_that_table() {
         browse: Some("folders".into()),
         server: None,
         playback: None,
+        ..Config::default()
     };
     language.save_to(&path).expect("save");
     assert_eq!(Config::load_from(&path).expect("load"), language);
@@ -582,4 +584,28 @@ fn errors_are_told_in_the_chosen_language() {
         error.message(Lang::En),
         "I/O error on /x/config.toml: disk full"
     );
+}
+
+#[test]
+fn keys_are_one_key_or_a_list_each() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    fs::write(
+        &path,
+        "[keys]\nnext = \"x\"\nquit = [\"q\", \"Ctrl+q\"]\nmotion = []\n",
+    )
+    .expect("seed");
+    let keys = Config::load_from(&path).expect("load").keys;
+    assert_eq!(keys["next"], ["x"]);
+    assert_eq!(keys["quit"], ["q", "Ctrl+q"]);
+    assert!(keys["motion"].is_empty());
+
+    for wrong in ["next = 3", "next = [\"x\", 3]", "next = { key = \"x\" }"] {
+        fs::write(&path, format!("[keys]\n{wrong}\n")).expect("seed");
+        let error = Config::load_from(&path).expect_err(wrong);
+        assert!(matches!(error, ConfigError::InvalidKeys(ref action) if action == "next"));
+    }
+    fs::write(&path, "keys = 3\n").expect("seed");
+    let error = Config::load_from(&path).expect_err("not a table");
+    assert!(matches!(error, ConfigError::Parse { .. }), "{error:?}");
 }

@@ -164,7 +164,7 @@ pub(crate) fn draw(
         Block::new().style(Style::new().bg(theme.bg).fg(theme.fg)),
         popup,
     );
-    let title = Text::SettingsTitle.get(state.lang).into();
+    let title = view.keys.fill(Text::SettingsTitle, state.lang);
     let inner = panel(f, popup, title, true, accent, theme);
     hits.settings = popup;
 

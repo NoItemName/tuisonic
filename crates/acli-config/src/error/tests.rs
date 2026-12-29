@@ -30,6 +30,7 @@ fn every_variant() -> Vec<ConfigError> {
         ConfigError::UnknownKey("foo".into()),
         ConfigError::InvalidLanguage("fr".into()),
         ConfigError::InvalidBrowse("mosaico".into()),
+        ConfigError::InvalidKeys("next".into()),
         ConfigError::PasswordInConfig,
         ConfigError::PasswordCommandSpawn {
             program: "pass".into(),

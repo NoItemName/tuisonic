@@ -107,6 +107,24 @@ fn saving_keeps_the_server_and_the_comments() {
 }
 
 #[test]
+fn saving_leaves_the_keys_table_as_written() {
+    let (_dir, config, _) = paths();
+    let keys = "# mis atajos\n[keys]\nnext = [\"n\", \"Ctrl+n\"] # dos\nquit = []\n";
+    fs::write(&config, keys).expect("seed");
+    everything().save_to(&config).expect("save");
+    let text = read(&config);
+    assert!(text.starts_with(keys), "{text}");
+    // Nor does saving the server, later changes included.
+    let mut loaded = Config::load_from(&config).expect("valid");
+    loaded.language = Some("en".into());
+    loaded.save_to(&config).expect("save");
+    Preferences::default().save_to(&config).expect("save");
+    let text = read(&config);
+    assert!(text.contains(keys), "{text}");
+    assert_eq!(Config::load_from(&config).expect("valid").keys, loaded.keys);
+}
+
+#[test]
 fn a_change_keeps_the_comments_of_the_state_and_keys_it_does_not_know() {
     let (_dir, config, _) = paths();
     let text = "[state]\n# bajito\nvolume = 10 # de noche\nrepeat = 'one'\nfuture = 1\n";

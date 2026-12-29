@@ -139,6 +139,8 @@ fn interface(
     runtime: &tokio::runtime::Runtime,
     lang: Lang,
 ) -> Result<()> {
+    // First, so that a wrong key is told before anything else starts.
+    let keys = saved::keymap(&Config::load()?, lang)?;
     // Before the screen: the audio libraries may print while opening. With the
     // login view ahead, it waits, so that logging in needs no sound device.
     let audio = match opening {
@@ -223,6 +225,7 @@ fn interface(
     memory.queue = queue;
     memory.themes = themes;
     memory.warnings = warnings;
+    memory.keys = keys;
     let result = screen.run(
         source,
         Arc::new(player),

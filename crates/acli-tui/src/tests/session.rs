@@ -27,6 +27,7 @@ fn ui((width, height): (u16, u16), settings: Settings, saved: Option<Snapshot>) 
             saved,
             save: Some(Box::new(move |s| sink.borrow_mut().push(s))),
         },
+        keys: Default::default(),
     });
     ui.start();
     (ui, written)
@@ -262,6 +263,16 @@ fn the_button_shows_and_hides_the_lyrics() {
     mouse(&mut ui, MouseEventKind::Down(MouseButton::Left), button);
     assert!(ui.screen().contains("verso 01"), "{}", ui.screen());
     assert_eq!(ui.library.asked("lyrics"), 1);
+}
+
+#[test]
+fn the_lyrics_button_names_the_key_in_use() {
+    let mut ui = reading((100, 30), Some(words(false, 3)));
+    assert!(ui.screen().contains("letra (y)"), "{}", ui.screen());
+    let keys = [("lyrics".to_owned(), vec!["F4".to_owned()])].into();
+    ui.shell.keys = crate::Keymap::new(&keys).expect("keys");
+    ui.key(KeyCode::F(4));
+    assert!(ui.screen().contains("[ Letra (F4) ]"), "{}", ui.screen());
 }
 
 #[test]

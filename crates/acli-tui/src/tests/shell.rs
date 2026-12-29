@@ -398,6 +398,7 @@ fn memory(settings: Settings, still: bool) -> (Memory, Saved) {
         },
         themes: Vec::new(),
         warnings: Vec::new(),
+        keys: Keymap::default(),
         save: Box::new(move |s| sink.borrow_mut().push(s.clone())),
         queue: QueueMemory::default(),
     };

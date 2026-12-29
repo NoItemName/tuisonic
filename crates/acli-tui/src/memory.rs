@@ -8,6 +8,8 @@ use std::{
 use acli_app::{Queue, Settings, Snapshot};
 use acli_domain::ThemeSpec;
 
+use crate::Keymap;
+
 /// Time changes wait to be saved, so that a held key writes once.
 const DEBOUNCE: Duration = Duration::from_millis(800);
 /// How often the position of the song is saved while it plays.
@@ -45,6 +47,8 @@ pub struct Memory {
     pub themes: Vec<ThemeSpec>,
     /// Problems found while reading all this, to be shown.
     pub warnings: Vec<String>,
+    /// The keys, with the changes of the configuration.
+    pub keys: Keymap,
     /// Stores the choices; called only when they change.
     pub save: Box<dyn FnMut(&Settings)>,
     /// The queue of the last session and where to keep this one.

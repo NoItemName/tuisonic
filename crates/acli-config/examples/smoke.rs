@@ -52,6 +52,7 @@ fn main() -> Res {
         browse: None,
         server: Some(server.clone()),
         playback: None,
+        keys: Default::default(),
     };
     cfg.save()?;
     let loaded = Config::load()?;

@@ -80,17 +80,17 @@ texts! {
     Library => "Biblioteca", "Library";
     NothingPlaying => "Nada en reproducción", "Nothing playing";
     NowPlaying => "Reproduciendo", "Now playing";
-    NowPlayingClose => "Reproduciendo — Esc cierra", "Now playing — Esc closes";
+    NowPlayingClose => "Reproduciendo — {back} cierra", "Now playing — {back} closes";
     Stopped => "Detenido", "Stopped";
-    GalleryTitle => "Galería — Enter elige · Tab cambia · Esc cierra",
-        "Gallery — Enter picks · Tab switches · Esc closes";
+    GalleryTitle => "Galería — {enter} elige · {tab} cambia · {back} cierra",
+        "Gallery — {enter} picks · {tab} switches · {back} closes";
     TabCharacters => " Personajes ", " Characters ";
     TabScenes => " Escenas ", " Scenes ";
     AtRandom => "Al azar", "Random";
     SearchPlaceholder => "Buscar en la biblioteca…", "Search the library…";
-    QueueEmpty => "La cola está vacía. «a» agrega temas.", "The queue is empty. “a” adds songs.";
+    QueueEmpty => "La cola está vacía. «{append}» agrega temas.", "The queue is empty. “{append}” adds songs.";
     Loading => "Cargando…", "Loading…";
-    RetryHint => "Enter para reintentar", "Enter to retry";
+    RetryHint => "{enter} para reintentar", "{enter} to retry";
     NoResults => "Sin resultados", "No results";
     TypingHint => " Enter o ↓ va a los resultados · Esc borra y vuelve",
         " Enter or ↓ goes to the results · Esc clears and returns";
@@ -99,15 +99,15 @@ texts! {
     RepeatOff => "↻ no", "↻ off";
     RepeatAll => "↻ todo", "↻ all";
     RepeatOne => "↻ uno", "↻ one";
-    HelpHint => " ? ayuda", " ? help";
+    HelpHint => " {help} ayuda", " {help} help";
     HelpTitle => "Ayuda — Esc cierra", "Help — Esc closes";
     SidebarHidden => " (oculta)", " (hidden)";
     SidebarVisible => " (visible)", " (visible)";
     // Settings panel.
     Settings => "Ajustes", "Settings";
     SettingsButton => " ⚙ ajustes", " ⚙ settings";
-    SettingsTitle => "Ajustes — Enter cambia · Esc cierra",
-        "Settings — Enter changes · Esc closes";
+    SettingsTitle => "Ajustes — {enter} cambia · {back} cierra",
+        "Settings — {enter} changes · {back} closes";
     SettingVolume => "Volumen", "Volume";
     SettingCover => "Carátula", "Cover";
     SettingViz => "Visualizador", "Visualiser";
@@ -123,8 +123,8 @@ texts! {
     // Lyrics.
     Lyrics => "Letra", "Lyrics";
     NoLyrics => "Esta canción no tiene letra", "This song has no lyrics";
-    ShowLyrics => "[ Letra (y) ]", "[ Lyrics (y) ]";
-    HideLyrics => "[ Ocultar letra (y) ]", "[ Hide lyrics (y) ]";
+    ShowLyrics => "[ Letra ({lyrics}) ]", "[ Lyrics ({lyrics}) ]";
+    HideLyrics => "[ Ocultar letra ({lyrics}) ]", "[ Hide lyrics ({lyrics}) ]";
     // Saved queue.
     QueueUnreadable => "aviso: la cola guardada está dañada o es de otra versión; no se restaura",
         "warning: the saved queue is damaged or from another version; not restored";
@@ -153,14 +153,18 @@ texts! {
     ByFolders => "carpetas", "folders";
     // Empty library and its scan.
     LibraryEmpty => "La biblioteca está vacía", "The library is empty";
-    NothingShown => "No hay nada en las carpetas visibles. «o» muestra las ocultas.",
-        "Nothing in the shown folders. “o” shows the hidden ones.";
-    ScanButton => "[ Escanear biblioteca (S) ]", "[ Scan library (S) ]";
+    NothingShown => "No hay nada en las carpetas visibles. «{settings}» muestra las ocultas.",
+        "Nothing in the shown folders. “{settings}” shows the hidden ones.";
+    ScanButton => "[ Escanear biblioteca ({scan}) ]", "[ Scan library ({scan}) ]";
     ScanTitle => "Escanear", "Scan";
     ScanQuestion => "¿Escanear la biblioteca en el servidor?",
         "Scan the library on the server?";
-    ScanYes => "[ Escanear (Enter) ]", "[ Scan (Enter) ]";
+    ScanYes => "[ Escanear ({enter}) ]", "[ Scan ({enter}) ]";
+    ScanDecline => "[ Cancelar ({back}) ]", "[ Cancel ({back}) ]";
     ScanNo => "[ Cancelar (Esc) ]", "[ Cancel (Esc) ]";
+    // Command palette.
+    PaletteTitle => "Comandos — {enter} ejecuta · Esc cierra",
+        "Commands — {enter} runs · Esc closes";
     // Notices.
     AnimationsFull => "Animaciones: completas", "Animations: full";
     AnimationsReduced => "Animaciones: reducidas", "Animations: reduced";
@@ -170,7 +174,13 @@ texts! {
     KeyPageDown => "AvPág", "PgDn";
     KeyBackTab => "Mayús+Tab", "Shift+Tab";
     KeySpace => "Espacio", "Space";
+    KeyShift => "Mayús", "Shift";
+    KeyHome => "Inicio", "Home";
+    KeyEnd => "Fin", "End";
+    KeyDelete => "Supr", "Del";
     // Key help.
+    CommandPalette => "Paleta de comandos", "Command palette";
+    ToggleLibrary => "Mostrar / ocultar biblioteca", "Show / hide library";
     Up => "Subir", "Up";
     Down => "Bajar", "Down";
     Top => "Ir al principio", "Go to top";
@@ -197,7 +207,7 @@ texts! {
     ScanLibrary => "Escanear biblioteca vacía", "Scan empty library";
     ToggleStage => "Mostrar / ocultar escenario", "Show / hide stage";
     Ambient => "Modo ambiente", "Ambient mode";
-    Gallery => "Galería de arte (Tab cambia)", "Art gallery (Tab switches)";
+    Gallery => "Galería de arte ({tab} cambia)", "Art gallery ({tab} switches)";
     ShuffleArt => "Otro arte al azar", "Other random art";
     CycleViz => "Cambiar visualizador", "Change visualiser";
     FullScreen => "Pantalla completa", "Full screen";
@@ -559,6 +569,57 @@ pub fn no_such_art(lang: Lang, name: &str) -> String {
     match lang {
         Lang::Es => format!("no hay ningún personaje ni escena llamado «{name}»"),
         Lang::En => format!("there is no character or scene named “{name}”"),
+    }
+}
+
+/// Palette command that opens a section.
+pub fn section_entry(lang: Lang, section: &str) -> String {
+    format!("{}: {section}", lang.pick("Sección", "Section"))
+}
+
+/// Palette command that chooses a theme.
+pub fn theme_entry(lang: Lang, theme: &str) -> String {
+    format!("{}: {theme}", lang.pick("Tema", "Theme"))
+}
+
+/// Palette command that pins a scene.
+pub fn scene_entry(lang: Lang, scene: &str) -> String {
+    format!("{}: {scene}", lang.pick("Escena", "Scene"))
+}
+
+/// A name in `[keys]` that is no action; `valid` lists the ones there are.
+pub fn unknown_key_action(lang: Lang, name: &str, valid: &str) -> String {
+    match lang {
+        Lang::Es => format!("[keys]: no hay una acción llamada `{name}`. Las que hay: {valid}"),
+        Lang::En => format!("[keys]: there is no action called `{name}`. Valid ones: {valid}"),
+    }
+}
+
+/// Something in `[keys]` that is not a key that can be bound.
+pub fn unknown_key(lang: Lang, action: &str, key: &str) -> String {
+    match lang {
+        Lang::Es => format!("[keys]: tecla desconocida `{key}` en `{action}`"),
+        Lang::En => format!("[keys]: unknown key `{key}` in `{action}`"),
+    }
+}
+
+/// One key bound to two actions.
+pub fn key_conflict(lang: Lang, key: &str, first: &str, second: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "[keys]: `{key}` está asignada a `{first}` y a `{second}`; cambiá o vaciá una de las dos"
+        ),
+        Lang::En => format!(
+            "[keys]: `{key}` is bound to both `{first}` and `{second}`; change or empty one of them"
+        ),
+    }
+}
+
+/// Ctrl+C given to an action other than quitting.
+pub fn key_reserved(lang: Lang, action: &str) -> String {
+    match lang {
+        Lang::Es => format!("[keys]: Ctrl+C siempre sale: no se puede asignar a `{action}`"),
+        Lang::En => format!("[keys]: Ctrl+C always quits: it cannot be bound to `{action}`"),
     }
 }
 

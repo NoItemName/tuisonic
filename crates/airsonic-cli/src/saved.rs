@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use acli_app::{Motion, Repeat, Settings, Viz};
 use acli_config::{Config, Preferences};
-use acli_domain::{Browse, GainMode};
-use acli_tui::{About, Memory};
+use acli_domain::{Browse, GainMode, Lang};
+use acli_tui::{About, Keymap, Memory};
+
+use crate::error::Result;
 
 const REPEAT: [(Repeat, &str); 3] = [
     (Repeat::Off, "off"),
@@ -143,10 +145,16 @@ pub(crate) fn memory(
         // Filled in by whoever reads the theme files.
         themes: Vec::new(),
         warnings: Vec::new(),
+        keys: Keymap::default(),
         save: Box::new(move |settings| store(preferences(settings))),
         // Filled in once the account is known.
         queue: Default::default(),
     }
+}
+
+/// The keys to use, with the changes of the `[keys]` table.
+pub(crate) fn keymap(config: &Config, lang: Lang) -> Result<Keymap> {
+    Keymap::new(&config.keys).map_err(|error| error.message(lang).into())
 }
 
 #[cfg(test)]

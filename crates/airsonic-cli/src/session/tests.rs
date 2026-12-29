@@ -121,6 +121,7 @@ fn configured(url: &str) -> Fake {
                 password_command: Some(vec!["pass".to_owned()]),
             }),
             playback: None,
+            ..Config::default()
         },
         ..Fake::default()
     }

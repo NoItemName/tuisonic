@@ -1,12 +1,13 @@
 //! Configuration file: location, parsing, saving and server resolution.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use acli_domain::{Browse, Format, GainMode, Lang};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use toml_edit::{Array, Value};
 
 use crate::dirs;
@@ -70,6 +71,34 @@ pub struct Config {
     /// The `[playback]` table. Written by the user only, never saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playback: Option<Playback>,
+    /// The `[keys]` table: action names to the keys that replace theirs. What
+    /// they mean is checked by the interface.
+    #[serde(
+        default,
+        deserialize_with = "key_lists",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub keys: BTreeMap<String, Vec<String>>,
+}
+
+/// Each value of `[keys]` is one key or a list of them.
+fn key_lists<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Keys {
+        One(String),
+        Many(Vec<String>),
+    }
+    let table = BTreeMap::<String, Keys>::deserialize(deserializer)?;
+    Ok(table
+        .into_iter()
+        .map(|(action, keys)| match keys {
+            Keys::One(key) => (action, vec![key]),
+            Keys::Many(keys) => (action, keys),
+        })
+        .collect())
 }
 
 impl Config {
@@ -270,6 +299,21 @@ fn check_keys(table: &toml::Table) -> Result<(), ConfigError> {
             // Written by the program and read key by key, forgiving what a
             // newer version may have left there.
             "state" => {}
+            "keys" => {
+                // A value that is not a table is left to serde, which reports it.
+                let Some(keys) = value.as_table() else {
+                    continue;
+                };
+                for (action, value) in keys {
+                    let written = value.is_str()
+                        || value
+                            .as_array()
+                            .is_some_and(|list| list.iter().all(toml::Value::is_str));
+                    if !written {
+                        return Err(ConfigError::InvalidKeys(action.clone()));
+                    }
+                }
+            }
             other => return Err(ConfigError::UnknownKey(other.to_owned())),
         }
     }

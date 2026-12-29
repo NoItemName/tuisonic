@@ -70,6 +70,9 @@ pub enum ConfigError {
     /// `playback.max_bitrate` was set without a format to transcode to.
     #[error("playback.max_bitrate needs playback.format = \"opus\", \"mp3\" or \"ogg\"")]
     BitRateNeedsFormat,
+    /// An action of `[keys]` holds something else than a key or a list.
+    #[error("[keys]: `{0}` must be a key or a list of keys, like \"x\" or [\"x\", \"Ctrl+x\"]")]
+    InvalidKeys(String),
     /// A password was written in the configuration file.
     #[error(
         "passwords must not be stored in config.toml; use one of: `airsonic-cli login` (system keyring), \
@@ -154,6 +157,10 @@ impl ConfigError {
                 "playback.max_bitrate necesita playback.format = \"opus\", \"mp3\" u \"ogg\""
                     .to_owned()
             }
+            Self::InvalidKeys(action) => format!(
+                "[keys]: `{action}` tiene que ser una tecla o una lista de teclas, como \"x\" \
+                 o [\"x\", \"Ctrl+x\"]"
+            ),
             Self::PasswordInConfig => {
                 "no guardes contraseñas en config.toml; usá una de estas opciones: \
                  `airsonic-cli login` (llavero del sistema), `password_command` en la tabla \

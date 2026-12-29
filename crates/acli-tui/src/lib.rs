@@ -6,6 +6,7 @@ mod keys;
 mod login;
 mod lyrics;
 mod memory;
+mod palette;
 mod panel;
 mod prompt;
 mod scan;
@@ -35,7 +36,9 @@ use acli_domain::{
     AlbumOrder, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent, SearchResults,
     Song, SongId, SourceError, scrobble_failed, unknown_theme,
 };
-use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::{
     Terminal,
     backend::Backend,
@@ -63,6 +66,7 @@ enum Reply {
     Scrobbled(Result<(), String>),
 }
 
+pub use keys::{Keymap, KeymapError};
 pub use login::{Attempt, Connect, Credentials, Entered, Field, Prompt, Refusal};
 pub use memory::{About, Memory, QueueMemory};
 pub use prompt::read_hidden;
@@ -134,6 +138,10 @@ struct Shell {
     /// Shown in the settings panel.
     about: About,
     themes: theme::Themes,
+    /// The keys in use.
+    keys: Keymap,
+    /// The command palette, while open.
+    palette: Option<palette::Palette>,
     /// The time of the current turn, as told by the input.
     now: Instant,
     started: Instant,
@@ -184,6 +192,8 @@ impl Shell {
             scrobble_warned: false,
             about: About::default(),
             themes,
+            keys: Keymap::default(),
+            palette: None,
             now,
             started: now,
         }
@@ -192,6 +202,7 @@ impl Shell {
     /// Starts from what was remembered, before anything plays.
     fn recall(&mut self, mut memory: Memory) {
         let queue = std::mem::take(&mut memory.queue);
+        self.keys = std::mem::take(&mut memory.keys);
         let settings = &memory.settings;
         self.state.apply(settings);
         self.player.set_volume(settings.volume);
@@ -568,6 +579,8 @@ impl Shell {
             waveform: waveform.as_deref(),
             about: &self.about,
             theme: self.themes.get(self.state.theme_name()),
+            keys: &self.keys,
+            palette: self.palette.as_ref(),
         };
         let mut hits = ui::Hits::default();
         terminal
@@ -580,13 +593,12 @@ impl Shell {
     fn input(&mut self, event: Event) -> bool {
         match event {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
-                let mut action = keys::action(k, self.state.typing, self.state.help);
-                // In the settings panel Space changes the row, as Enter does.
-                if let (Some(row), Some(Action::PlayPause)) = (self.state.settings_panel, action) {
-                    action = Some(Action::SettingsActivate(row));
+                if self.palette.is_some() {
+                    return self.palette_key(k);
                 }
+                let action = self.keys.action(k, self.state.typing, self.state.help);
                 if let Some(a) = action {
-                    self.dispatch(Msg::Action(a));
+                    self.press(a);
                 }
                 action.is_some()
             }
@@ -598,7 +610,70 @@ impl Shell {
         }
     }
 
+    /// Does what the key of `action` does.
+    fn press(&mut self, mut action: Action) {
+        // In the settings panel Space changes the row, as Enter does.
+        if let (Some(row), Action::PlayPause) = (self.state.settings_panel, action) {
+            action = Action::SettingsActivate(row);
+        }
+        self.dispatch(Msg::Action(action));
+        if action == Action::CommandPalette {
+            self.palette = Some(palette::Palette::default());
+        }
+    }
+
+    /// The commands matching what is typed in the palette.
+    fn commands(&self) -> Vec<palette::Entry> {
+        let entries = palette::entries(&self.state, &self.keys, &self.scenery, self.hits.stage);
+        let query = self.palette.as_ref().map_or("", |p| p.query.as_str());
+        palette::matches(entries, query)
+    }
+
+    fn palette_key(&mut self, key: KeyEvent) -> bool {
+        // Keys that type nothing keep their meaning if they open the palette
+        // or quit.
+        let shortcut = matches!(key.code, KeyCode::F(_))
+            || key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let bound = shortcut
+            .then(|| self.keys.action(key, false, false))
+            .flatten();
+        match bound {
+            Some(Action::CommandPalette) => self.palette = None,
+            Some(Action::Quit) => self.press(Action::Quit),
+            _ => {
+                let found = self.commands();
+                if let Some(palette) = &mut self.palette {
+                    let outcome = palette.key(key, &found);
+                    self.finish(outcome);
+                }
+            }
+        }
+        true
+    }
+
+    /// Closes the palette or runs a command, as the outcome says.
+    fn finish(&mut self, outcome: palette::Outcome) {
+        match outcome {
+            palette::Outcome::Stay => {}
+            palette::Outcome::Close => self.palette = None,
+            palette::Outcome::Run(action) => {
+                self.palette = None;
+                self.press(action);
+            }
+        }
+    }
+
     fn mouse(&mut self, m: MouseEvent) -> bool {
+        if self.palette.is_some() {
+            let found = self.commands();
+            if let Some(palette) = &mut self.palette {
+                let outcome = palette.mouse(m, &found, &self.hits);
+                self.finish(outcome);
+            }
+            return !matches!(m.kind, MouseEventKind::Moved);
+        }
         if self.state.help {
             return false;
         }

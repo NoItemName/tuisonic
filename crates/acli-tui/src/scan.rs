@@ -12,6 +12,7 @@ use ratatui::{
 };
 
 use crate::{
+    keys::Keymap,
     theme::Theme,
     ui::{Hits, panel, selected},
 };
@@ -37,10 +38,12 @@ pub(crate) fn progress(state: &State) -> Option<String> {
 }
 
 /// Fills the list of an empty library.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn empty(
     f: &mut Frame,
     area: Rect,
     state: &State,
+    keys: &Keymap,
     vacancy: Vacancy,
     accent: Color,
     theme: Theme,
@@ -50,7 +53,7 @@ pub(crate) fn empty(
     let message = match (progress(state), vacancy) {
         (Some(progress), _) => progress,
         (None, Vacancy::Library) => Text::LibraryEmpty.get(lang).into(),
-        (None, Vacancy::Hidden) => Text::NothingShown.get(lang).into(),
+        (None, Vacancy::Hidden) => keys.fill(Text::NothingShown, lang),
         (None, Vacancy::Checking) => Text::Loading.get(lang).into(),
     };
     let message = Paragraph::new(message)
@@ -59,8 +62,8 @@ pub(crate) fn empty(
         .centered();
     f.render_widget(message, area);
     if vacancy == Vacancy::Library && state.scan.is_none() {
-        let label = Text::ScanButton.get(lang);
-        let button = centred(area, area.y + 2, label);
+        let label = keys.fill(Text::ScanButton, lang);
+        let button = centred(area, area.y + 2, &label);
         f.render_widget(Paragraph::new(label).style(Style::new().fg(accent)), button);
         hits.scan = button;
     }
@@ -71,6 +74,7 @@ pub(crate) fn question(
     f: &mut Frame,
     area: Rect,
     state: &State,
+    keys: &Keymap,
     accent: Color,
     theme: Theme,
     hits: &mut Hits,
@@ -99,9 +103,10 @@ pub(crate) fn question(
         .wrap(Wrap { trim: true })
         .centered();
     f.render_widget(text, inner);
-    let (yes, no) = (Text::ScanYes.get(lang), Text::ScanNo.get(lang));
-    hits.confirm = centred(inner, inner.y + 2, yes);
-    hits.cancel = centred(inner, inner.y + 4, no);
+    let yes = keys.fill(Text::ScanYes, lang);
+    let no = keys.fill(Text::ScanDecline, lang);
+    hits.confirm = centred(inner, inner.y + 2, &yes);
+    hits.cancel = centred(inner, inner.y + 4, &no);
     let style = selected(true, accent, theme);
     f.render_widget(Paragraph::new(yes).style(style), hits.confirm);
     f.render_widget(Paragraph::new(no), hits.cancel);

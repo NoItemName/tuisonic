@@ -265,14 +265,14 @@ fn the_help_lists_every_key_at_every_size() {
         let screen = ui.screen();
         for binding in keys::BINDINGS {
             let label = binding.label(Lang::Es);
-            let help = binding.help.get(Lang::Es);
+            let help = Keymap::default().fill(binding.help, Lang::Es);
             let entry = screen.lines().any(|line| {
                 line.split('│')
                     .any(|_| line.contains(&format!(" {label:<10}")))
             });
             assert!(entry, "{w}x{h}: {label} missing\n{screen}");
             if w >= 100 && h >= 24 {
-                assert!(screen.contains(help), "{help}\n{screen}");
+                assert!(screen.contains(&help), "{help}\n{screen}");
             }
         }
         assert!(screen.contains("Ayuda — Esc cierra"));
@@ -305,8 +305,8 @@ fn the_interface_speaks_english_when_asked_to() {
     ui.keys("?");
     let help = ui.screen();
     for binding in keys::BINDINGS {
-        let text = binding.help.get(Lang::En);
-        assert!(help.contains(text), "{text}\n{help}");
+        let text = Keymap::default().fill(binding.help, Lang::En);
+        assert!(help.contains(&text), "{text}\n{help}");
     }
     assert!(help.contains("Help — Esc closes"));
     ui.keys("?m");

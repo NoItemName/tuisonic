@@ -161,6 +161,7 @@ con `es`, inglés en cualquier otro caso.
 | `F` `V` | Pantalla completa |
 | `y` | Mostrar u ocultar la letra en la pantalla completa (o el botón «Letra») |
 | `o` | Ajustes (también con un clic en «⚙ ajustes»): `Enter`, `Espacio` o clic cambian la opción |
+| `Ctrl+P` | Paleta de comandos |
 | `?` `q` | Ayuda / salir |
 
 `NO_MOTION=1` arranca con las animaciones apagadas. En modo «reducidas» no
@@ -169,6 +170,49 @@ aparecen los relámpagos. La ayuda (`?`) muestra la lista completa.
 Las letras con tiempos (servidores OpenSubsonic con `songLyrics`) resaltan la
 línea actual y se desplazan solas; un clic en una línea salta ahí. Las demás se
 piden con `getLyrics` y se desplazan con `j` `k`, `RePág`, `AvPág` o la rueda.
+
+### Paleta de comandos
+
+`Ctrl+P` lista lo que se puede hacer en ese momento, con su atajo, además de
+las secciones, los temas y las escenas. Al escribir se filtra, sin distinguir
+mayúsculas ni tildes; `↑` `↓` o `Tab` eligen, `Enter` o un clic ejecutan, y
+`Esc`, `Ctrl+P` o un clic afuera la cierran. Mientras se escribe en el buscador
+no se abre.
+
+### Cambiar los atajos
+
+La tabla `[keys]` de `config.toml` asigna a cada acción una tecla o una lista.
+Las teclas nuevas reemplazan a todas las de esa acción, una lista vacía la deja
+sin atajo y lo que no se menciona queda como está. Se lee al arrancar.
+
+```toml
+[keys]
+next = ["n", "Ctrl+n"]
+previous = "F7"
+full_screen = "Alt+Enter"
+shuffle = []
+```
+
+Las acciones son `up`, `down`, `top`, `bottom`, `page_up`, `page_down`,
+`back`, `enter`, `focus_next`, `focus_prev`, `go_artists`, `go_albums`,
+`go_random`, `go_playlists`, `go_queue`, `play_pause`, `next`, `previous`,
+`seek_back`, `seek_forward`, `volume_down`, `volume_up`, `shuffle`, `repeat`,
+`append`, `play_next`, `remove`, `search`, `toggle_library`, `toggle_stage`,
+`ambient`, `gallery`, `shuffle_art`, `visualiser`, `full_screen`, `motion`,
+`toggle_cover`, `lyrics`, `toggle_browse`, `scan_library`, `settings`, `command_palette`,
+`help` y `quit`.
+
+Una tecla es un carácter (`x`, `X`, `?`) o `Space`, `Enter`, `Esc`, `Tab`,
+`Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Up`,
+`Down`, `Left`, `Right` o `F1` a `F12`, con `Ctrl+`, `Alt+` o `Shift+` delante
+si hace falta. Con `Ctrl` no se distinguen mayúsculas. Algunas combinaciones
+las resuelve la terminal o el escritorio y no llegan, o llegan como otra tecla
+(`Ctrl+i` es `Tab`, `Ctrl+m` es `Enter`).
+
+Una acción o tecla desconocida, o una tecla en dos acciones (también contra un
+atajo original), impide arrancar y el mensaje dice cuáles. `Ctrl+C` siempre
+sale y no se puede asignar a otra cosa. Las teclas del buscador, de la pantalla
+de inicio de sesión y `Esc` para cerrar la ayuda y la paleta no cambian.
 
 ## Arte personal
 

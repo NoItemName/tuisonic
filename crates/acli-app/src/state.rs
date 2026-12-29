@@ -228,6 +228,8 @@ pub enum Action {
     ScanLibrary,
     /// Toggle help.
     Help,
+    /// Show the command palette, which the interface draws; panels close.
+    CommandPalette,
     /// Open the settings panel, or close it if it is open.
     OpenSettings,
     /// Close the settings panel.

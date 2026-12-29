@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use acli_app::{Action, Focus, Items, Load, Motion, Repeat, Row, Section, State, Viz};
 use acli_domain::{Lang, PlayState, Song, Text, Waveform, album_count, song_count};
+use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Position, Rect},
@@ -15,7 +16,10 @@ use ratatui::{
 use crate::{
     About, art,
     cover::Graphics,
-    keys, lyrics, panel as settings, scan,
+    keys::Keymap,
+    lyrics,
+    palette::{self, Palette},
+    panel as settings, scan,
     stage::{KINDS, Scenery},
     theme::Theme,
     viz::Analyser,
@@ -72,6 +76,12 @@ pub(crate) struct Hits {
     pub(crate) lyrics: Rect,
     /// When the line on each of those rows is sung.
     pub(crate) lyric_times: Vec<Option<Duration>>,
+    /// The whole command palette, while open.
+    pub(crate) palette: Rect,
+    /// Its rows of commands.
+    pub(crate) palette_rows: Rect,
+    /// Index of the first visible command.
+    pub(crate) palette_scroll: usize,
 }
 
 impl Hits {
@@ -104,6 +114,10 @@ pub(crate) struct View<'a> {
     pub(crate) about: &'a About,
     /// Colours the interface is drawn with.
     pub(crate) theme: Theme,
+    /// The keys in use, which the texts name.
+    pub(crate) keys: &'a Keymap,
+    /// The command palette, while open.
+    pub(crate) palette: Option<&'a Palette>,
 }
 
 impl View<'_> {
@@ -288,7 +302,7 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
             ])
             .areas(body);
             if !side.is_empty() {
-                sidebar(f, side, state, accent, theme, &mut hits);
+                sidebar(f, side, state, view.keys, accent, theme, &mut hits);
             }
             centre(
                 f,
@@ -304,7 +318,7 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
                 now_playing(f, now_area, state, view, accent, theme, &mut hits);
             }
         } else if state.focus == Focus::Sidebar && !state.hide_sidebar {
-            sidebar(f, body, state, accent, theme, &mut hits);
+            sidebar(f, body, state, view.keys, accent, theme, &mut hits);
         } else {
             centre(f, body, area.height, state, view, accent, theme, &mut hits);
         }
@@ -331,14 +345,21 @@ fn overlays(
     if state.gallery.is_some() {
         gallery(f, area, state, view, accent, theme, hits);
     }
-    scan::question(f, area, state, accent, theme, hits);
+    scan::question(f, area, state, view.keys, accent, theme, hits);
     if state.help {
-        help(f, area, state, accent, theme);
-    } else if state.gallery.is_none()
+        help(f, area, state, view.keys, accent, theme);
+    }
+    if let Some(open) = view.palette {
+        let entries = palette::entries(state, view.keys, view.scenery, hits.stage);
+        let found = palette::matches(entries, &open.query);
+        palette::draw(f, area, state, open, &found, view.keys, accent, theme, hits);
+    }
+    if !state.help
+        && state.gallery.is_none()
         && view.cover_area.is_some_and(|c| {
             toasted
                 .iter()
-                .chain([&hits.settings, &hits.question])
+                .chain([&hits.settings, &hits.question, &hits.palette])
                 .all(|t| !t.intersects(c))
         })
     {
@@ -376,7 +397,7 @@ fn centre(
         };
         Layout::vertical([Constraint::Min(0), Constraint::Length(rows)]).areas(area)
     };
-    list(f, rest, state, accent, theme, hits);
+    list(f, rest, state, view.keys, accent, theme, hits);
     if !stage.is_empty() {
         let inner = panel(
             f,
@@ -451,7 +472,7 @@ fn gallery(
         Block::new().style(Style::new().bg(theme.bg).fg(theme.fg)),
         popup,
     );
-    let title = Text::GalleryTitle.get(state.lang).into();
+    let title = view.keys.fill(Text::GalleryTitle, state.lang);
     let inner = panel(f, popup, title, true, accent, theme);
     let [tabs, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
     let mut x = tabs.x + 1;
@@ -562,7 +583,15 @@ fn search_box(
     f.render_widget(Paragraph::new(Line::from(spans)), inner);
 }
 
-fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, theme: Theme, hits: &mut Hits) {
+fn sidebar(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    keys: &Keymap,
+    accent: Color,
+    theme: Theme,
+    hits: &mut Hits,
+) {
     let focused = state.focus == Focus::Sidebar;
     let inner = panel(
         f,
@@ -584,12 +613,18 @@ fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, theme: Theme
             ..inner
         };
         let on = *s == state.section;
-        let mut label = format!(
-            "{} {} {}",
-            if on { "▸" } else { " " },
-            i + 1,
-            state.section_title(*s)
-        );
+        // The number is the key that goes there.
+        let usual = KeyCode::Char(char::from(b'1' + i as u8));
+        let key = keys.hint(Action::Go(*s), usual, state.lang);
+        let entry = |key: &str| {
+            let mark = if on { "▸" } else { " " };
+            format!("{mark} {key} {}", state.section_title(*s))
+        };
+        let mut label = entry(key.as_deref().unwrap_or(" "));
+        // A long key name would cut the section's: the help has it.
+        if Line::raw(label.as_str()).width() > usize::from(inner.width) {
+            label = entry(" ");
+        }
         if *s == Section::Queue && !state.queue.entries.is_empty() {
             label = format!("{label} ({})", state.queue.entries.len());
         }
@@ -614,6 +649,7 @@ fn list(
     f: &mut Frame,
     area: Rect,
     state: &mut State,
+    keys: &Keymap,
     accent: Color,
     theme: Theme,
     hits: &mut Hits,
@@ -646,7 +682,8 @@ fn list(
     if state.section == Section::Queue {
         let len = state.queue.entries.len();
         if len == 0 {
-            text(f, inner, Text::QueueEmpty.get(state.lang), theme.dim, true);
+            let empty = keys.fill(Text::QueueEmpty, state.lang);
+            text(f, inner, empty, theme.dim, true);
             return;
         }
         state.queue_scroll = follow(state.queue_scroll, state.queue_cursor, rows, len);
@@ -679,7 +716,7 @@ fn list(
 
     let lang = state.lang;
     if let Some(vacancy) = state.vacancy() {
-        return scan::empty(f, inner, state, vacancy, accent, theme, hits);
+        return scan::empty(f, inner, state, keys, vacancy, accent, theme, hits);
     }
     let Some(page) = state.stacks[state.section.index()].last_mut() else {
         return;
@@ -688,7 +725,7 @@ fn list(
         Load::Ready(items) => items,
         Load::Loading => return text(f, inner, Text::Loading.get(lang), theme.dim, true),
         Load::Failed(e) => {
-            let message = format!("✖ {e}\n{}", Text::RetryHint.get(lang));
+            let message = format!("✖ {e}\n{}", keys.fill(Text::RetryHint, lang));
             return text(f, inner, message, theme.error, true);
         }
     };
@@ -944,7 +981,7 @@ fn full_screen(
     let inner = panel(
         f,
         framed,
-        Text::NowPlayingClose.get(state.lang).into(),
+        view.keys.fill(Text::NowPlayingClose, state.lang),
         true,
         accent,
         theme,
@@ -966,14 +1003,14 @@ fn full_screen(
         } else {
             Text::ShowLyrics
         };
-        let label = label.get(state.lang);
-        let width = (Line::raw(label).width() as u16).min(button.width);
+        let label = view.keys.fill(label, state.lang);
+        let width = (Line::raw(label.as_str()).width() as u16).min(button.width);
         hits.lyrics_button = Rect {
             x: button.x + (button.width - width) / 2,
             width,
             ..button
         };
-        text(f, hits.lyrics_button, label, theme.dim, false);
+        text(f, hits.lyrics_button, &label, theme.dim, false);
     }
     f.render_widget(
         Paragraph::new(details(state, accent, theme, info.width)).centered(),
@@ -1099,11 +1136,18 @@ fn options_row(
 ) {
     let song = current_song(state);
     let button = Text::SettingsButton.get(state.lang);
+    // Nothing to announce when help has no key.
+    let help_hint = view
+        .keys
+        .hint(Action::Help, KeyCode::Char('?'), state.lang)
+        .map_or(String::new(), |_| {
+            view.keys.fill(Text::HelpHint, state.lang)
+        });
     let [left, spectrum, gear, hint] = Layout::horizontal([
         Constraint::Min(0),
         Constraint::Length(if screen >= 90 { 24 } else { 12 }),
         Constraint::Length(Line::raw(button).width() as u16),
-        Constraint::Length(9),
+        Constraint::Length((Line::raw(help_hint.as_str()).width() as u16 + 1).max(9)),
     ])
     .areas(options);
     hits.settings_button = gear;
@@ -1152,7 +1196,7 @@ fn options_row(
     view.analyser
         .draw(f.buffer_mut(), spectrum, mini, accent, theme.fg);
     text(f, gear, button, theme.dim, false);
-    text(f, hint, Text::HelpHint.get(state.lang), theme.dim, false);
+    text(f, hint, help_hint, theme.dim, false);
 }
 
 /// Where a label of `width` columns starts, `at` columns into `row`, clipped to it.
@@ -1196,11 +1240,12 @@ fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color, theme: Theme)
     used
 }
 
-fn help(f: &mut Frame, area: Rect, state: &State, accent: Color, theme: Theme) {
+fn help(f: &mut Frame, area: Rect, state: &State, keys: &Keymap, accent: Color, theme: Theme) {
+    let bound = keys.bound();
     // As many columns as it takes for every key to be listed.
     let rows = usize::from(area.height.saturating_sub(2)).max(1);
-    let columns = keys::BINDINGS.len().div_ceil(rows).max(1);
-    let per = keys::BINDINGS.len().div_ceil(columns);
+    let columns = bound.len().div_ceil(rows).max(1);
+    let per = bound.len().div_ceil(columns);
     let width = (44 * columns as u16 + 2).min(area.width);
     let height = (per as u16 + 2).min(area.height);
     let popup = Rect {
@@ -1223,20 +1268,22 @@ fn help(f: &mut Frame, area: Rect, state: &State, accent: Color, theme: Theme) {
         theme,
     );
     let areas = Layout::horizontal(vec![Constraint::Fill(1); columns]).split(inner);
-    for (chunk, column) in keys::BINDINGS.chunks(per).zip(areas.iter()) {
+    for (chunk, column) in bound.chunks(per).zip(areas.iter()) {
         // A column of space between the texts.
         let room = column.width.saturating_sub(1);
         let lines: Vec<Line> = chunk
             .iter()
             .map(|b| {
+                let mut label = format!(" {:<10}", b.label(state.lang));
+                // A long list of keys still needs a gap before its text.
+                if !label.ends_with(' ') {
+                    label.push(' ');
+                }
                 let mut spans = vec![
-                    Span::styled(
-                        format!(" {:<10}", b.label(state.lang)),
-                        Style::new().fg(accent),
-                    ),
-                    Span::raw(b.help.get(state.lang)),
+                    Span::styled(label, Style::new().fg(accent)),
+                    Span::raw(keys.fill(b.binding.help, state.lang)),
                 ];
-                if b.action == Action::ToggleSidebar {
+                if b.binding.action == Action::ToggleSidebar {
                     let on = if state.hide_sidebar {
                         Text::SidebarHidden
                     } else {

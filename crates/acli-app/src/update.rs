@@ -6,7 +6,7 @@ use acli_domain::{
 
 use crate::{
     ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, RemoteSearch,
-    Repeat, Request, Row, Section, Setting, State, Toast, Viz, listen, lyrics, scan,
+    Repeat, Request, Row, Scan, Section, Setting, State, Toast, Vacancy, Viz, listen, lyrics, scan,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -561,6 +561,60 @@ fn ambient_allows(action: Action) -> bool {
     )
 }
 
+impl State {
+    /// Whether the key of `action` would do something on the base view, with no
+    /// panel, gallery or question over it. The command palette lists only those.
+    pub fn usable(&self, action: Action) -> bool {
+        // The full screen view hides the list and the panels.
+        let hidden_by_full = matches!(
+            action,
+            Action::Up
+                | Action::Down
+                | Action::Top
+                | Action::Bottom
+                | Action::PageUp
+                | Action::PageDown
+                | Action::Enter
+                | Action::FocusNext
+                | Action::FocusPrev
+                | Action::Search
+                | Action::Append
+                | Action::PlayNext
+                | Action::Remove
+                | Action::ToggleSidebar
+                | Action::ToggleStage
+                | Action::ScanLibrary
+        );
+        if self.ambient && !ambient_allows(action) || self.full && hidden_by_full {
+            return false;
+        }
+        let queued = !self.queue.entries.is_empty();
+        match action {
+            Action::PlayPause | Action::Next | Action::Previous => queued,
+            Action::SeekBack | Action::SeekForward => self.status.state != PlayState::Stopped,
+            Action::Remove => self.section == Section::Queue && queued,
+            Action::Append | Action::PlayNext => {
+                self.section != Section::Queue
+                    && self.page().is_some_and(|page| {
+                        matches!(&page.content, Load::Ready(items) if matches!(
+                            items.row(page.cursor),
+                            Some(Row::Song(_) | Row::Album(_) | Row::Playlist(_) | Row::Folder(_))
+                        ))
+                    })
+            }
+            Action::ScanLibrary => self.scan.is_none() && self.vacancy() == Some(Vacancy::Library),
+            Action::Back => {
+                let deeper = self.stacks[self.section.index()].len() > 1;
+                self.ambient
+                    || self.full
+                    || self.focus == Focus::Now
+                    || self.focus == Focus::List && (deeper || !self.hide_sidebar)
+            }
+            _ => true,
+        }
+    }
+}
+
 /// Handles what belongs to the open gallery; returns whether it did.
 fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
     let Some(g) = &mut state.gallery else {
@@ -1053,6 +1107,15 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         }
         Action::ScanLibrary => scan::offer(state),
         Action::Help => state.help = !state.help,
+        // Nothing stays between the palette and the view it acts on.
+        Action::CommandPalette => {
+            state.help = false;
+            state.settings_panel = None;
+            state.gallery = None;
+            if state.scan == Some(Scan::Asking) {
+                state.scan = None;
+            }
+        }
         Action::OpenSettings => {
             state.help = false;
             state.ambient = false;

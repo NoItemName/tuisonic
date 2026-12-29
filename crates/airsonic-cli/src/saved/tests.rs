@@ -191,3 +191,16 @@ fn the_shown_server_has_no_credentials() {
     assert_eq!(shorten(Path::new("/home/ana/a.toml"), home), "~/a.toml");
     assert_eq!(shorten(Path::new("/etc/a.toml"), home), "/etc/a.toml");
 }
+
+#[test]
+fn a_wrong_keys_table_is_told_in_the_language() {
+    let mut config = Config::default();
+    assert!(keymap(&config, Lang::Es).is_ok());
+    config.keys.insert("next".into(), vec!["p".into()]);
+    for (lang, said) in [(Lang::Es, "está asignada"), (Lang::En, "is bound to both")] {
+        let Err(error) = keymap(&config, lang) else {
+            panic!("`p` is taken");
+        };
+        assert!(error.to_string().contains(said), "{error}");
+    }
+}

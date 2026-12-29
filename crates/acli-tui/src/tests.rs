@@ -3,6 +3,7 @@
 
 mod covers;
 mod mouse;
+mod palette;
 mod render;
 mod scan;
 mod session;

@@ -317,6 +317,7 @@ fn main() -> std::io::Result<()> {
         about: Default::default(),
         themes: Vec::new(),
         warnings: Vec::new(),
+        keys: Default::default(),
         save: Box::new(|_| {}),
         queue: Default::default(),
     };
