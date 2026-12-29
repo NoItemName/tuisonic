@@ -400,6 +400,12 @@ Las licencias de las dependencias van en `THIRD_PARTY_LICENSES`. Para generarlo
 o regenerarlo, con `cargo-about` instalado:
 `cargo about generate --fail -o THIRD_PARTY_LICENSES about.hbs`.
 
+Gracias a quienes mantienen estas bibliotecas y a toda la comunidad del
+software libre: sin ese trabajo compartido, este programa no existiría. También
+gracias a los proyectos Subsonic, Airsonic, airsonic-rs y OpenSubsonic, cuya API
+hace posible hablar con el servidor, y a quienes prueban el programa y reportan
+lo que falla.
+
 ## Licencia
 
 Copyright (C) 2026 NoItemName
