@@ -32,7 +32,7 @@ impl ServerProfile {
             return Some("timeOffset");
         }
         // Its own parameter: it ignores `timeOffset` and declares nothing.
-        (self.server_type.as_deref() == Some("airsonic-rs")).then_some("offsetSeconds")
+        (self.server_type.as_deref() == Some("rusonic")).then_some("offsetSeconds")
     }
 
     /// Whether `getLyricsBySongId` is there; otherwise `getLyrics`.
@@ -53,8 +53,8 @@ impl ServerProfile {
     /// Whether `scrobble` with `submission=false` only announces what is
     /// playing.
     pub fn now_playing(&self) -> bool {
-        // Airsonic, which is not OpenSubsonic, and airsonic-rs count it as a play.
-        self.open_subsonic && self.server_type.as_deref() != Some("airsonic-rs")
+        // Airsonic, which is not OpenSubsonic, and rusonic count it as a play.
+        self.open_subsonic && self.server_type.as_deref() != Some("rusonic")
     }
 
     /// Whether the queue can be saved on the server.
@@ -65,10 +65,10 @@ impl ServerProfile {
     /// The longest address worth sending. Anything past it is sent as a form
     /// or not at all.
     pub fn max_url(&self) -> usize {
-        // airsonic-rs takes nothing but GET, and its HTTP library reads
+        // rusonic takes nothing but GET, and its HTTP library reads
         // addresses up to 64 KiB; elsewhere the usual 8 KiB of a server or proxy.
         match self.server_type.as_deref() {
-            Some("airsonic-rs" | "rusonic") => 60_000,
+            Some("rusonic") => 60_000,
             _ => 8_000,
         }
     }

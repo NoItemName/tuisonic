@@ -98,7 +98,7 @@ fn album(v: &Value) -> Option<Album> {
 fn song(v: &Value) -> Option<Song> {
     let id = string(v, "id")?;
     let album_id = string(v, "albumId").map(AlbumId);
-    // Servers that send neither (airsonic-rs) serve the cover under the song id.
+    // Servers that send neither (rusonic) serve the cover under the song id.
     let cover = string(v, "coverArt")
         .or_else(|| album_id.is_none().then(|| id.clone()))
         .map(CoverId);

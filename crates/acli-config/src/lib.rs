@@ -9,7 +9,7 @@ mod preferences;
 mod themes;
 
 pub use config::{Config, Playback, Server};
-pub use dirs::{data_dir, state_dir};
+pub use dirs::{data_dir, migrate_legacy_dirs, state_dir};
 pub use error::ConfigError;
 pub use password::{find_password, forget_password, store_password};
 pub use preferences::Preferences;

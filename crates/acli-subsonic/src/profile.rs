@@ -71,7 +71,7 @@ pub(crate) async fn read(http: &Http, ping: &Value) -> ServerProfile {
     if profile.server_type.is_none()
         && let Some(version) = http.health().await
     {
-        profile.server_type = Some("airsonic-rs".to_owned());
+        profile.server_type = Some("rusonic".to_owned());
         profile.server_version = Some(version);
     }
     profile

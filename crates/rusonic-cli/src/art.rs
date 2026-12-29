@@ -1,4 +1,4 @@
-//! `airsonic-cli art`: lists, checks and previews the pixel art. Like `mcp`,
+//! `rusonic-cli art`: lists, checks and previews the pixel art. Like `mcp`,
 //! it needs no server, no password and no sound.
 
 use std::io::{self, Write};

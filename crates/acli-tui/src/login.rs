@@ -466,7 +466,7 @@ fn draw(f: &mut Frame, form: &Form, theme: Theme, spin: usize) -> Hits {
     }
     let accent = theme.accent;
     let popup = centred(area, WIDTH.min(area.width - 4), HEIGHT);
-    let title = format!("airsonic-cli · {}", Text::LoginTitle.get(lang));
+    let title = format!("rusonic-cli · {}", Text::LoginTitle.get(lang));
     let inner = panel(f, popup, title, true, accent, theme);
     let line = |y: u16| Rect {
         x: inner.x + 1,

@@ -15,7 +15,7 @@ use url::{Host, Url};
 use crate::decode;
 
 const API_VERSION: &str = "1.13.0";
-const CLIENT_NAME: &str = "airsonic-cli";
+const CLIENT_NAME: &str = "rusonic-cli";
 /// The optional `/health` probe must not hold up the start.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(1);
 /// Subsonic error code: token authentication is not supported for this user.
@@ -146,7 +146,7 @@ impl Http {
         answer(response, &secrets).await
     }
 
-    /// The version `/health` reports, an endpoint of airsonic-rs alone. It is
+    /// The version `/health` reports, an endpoint of rusonic alone. It is
     /// asked without credentials and briefly, and any surprise means no.
     pub(crate) async fn health(&self) -> Option<String> {
         let mut url = self.base.clone();

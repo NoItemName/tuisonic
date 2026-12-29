@@ -1,5 +1,5 @@
 name = "Campamento junto al lago"
-author = "airsonic-cli"
+author = "rusonic-cli"
 license = "GPL-3.0-or-later"
 tags = ["noche", "naturaleza"]
 effects = ["stars", "fireflies"]

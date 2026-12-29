@@ -36,7 +36,7 @@ pub fn failed(code: i32, message: &str) -> ResponseTemplate {
     )
 }
 
-/// An XML envelope, as airsonic-rs answers whatever `f` says.
+/// An XML envelope, as rusonic answers whatever `f` says.
 pub fn xml(inner: &str) -> ResponseTemplate {
     body(
         "text/xml; charset=utf-8",

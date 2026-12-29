@@ -8,29 +8,31 @@ use crate::config::{Server, non_empty, non_empty_env};
 use crate::error::ConfigError;
 
 const ENV_PASSWORD: &str = "AIRSONIC_PASSWORD";
-const KEYRING_SERVICE: &str = "airsonic-cli";
+const KEYRING_SERVICE: &str = "rusonic-cli";
+/// The service name before the rename; entries under it are copied over on first use.
+const LEGACY_KEYRING_SERVICE: &str = "airsonic-cli";
 
 /// The system keyring behind a seam, so tests never touch the real one.
 pub(crate) trait Vault {
-    fn get(&self, account: &str) -> keyring::Result<String>;
-    fn set(&self, account: &str, password: &str) -> keyring::Result<()>;
-    fn delete(&self, account: &str) -> keyring::Result<()>;
+    fn get(&self, service: &str, account: &str) -> keyring::Result<String>;
+    fn set(&self, service: &str, account: &str, password: &str) -> keyring::Result<()>;
+    fn delete(&self, service: &str, account: &str) -> keyring::Result<()>;
 }
 
 /// The keyring of the operating system.
 struct SystemKeyring;
 
 impl Vault for SystemKeyring {
-    fn get(&self, account: &str) -> keyring::Result<String> {
-        keyring::Entry::new(KEYRING_SERVICE, account)?.get_password()
+    fn get(&self, service: &str, account: &str) -> keyring::Result<String> {
+        keyring::Entry::new(service, account)?.get_password()
     }
 
-    fn set(&self, account: &str, password: &str) -> keyring::Result<()> {
-        keyring::Entry::new(KEYRING_SERVICE, account)?.set_password(password)
+    fn set(&self, service: &str, account: &str, password: &str) -> keyring::Result<()> {
+        keyring::Entry::new(service, account)?.set_password(password)
     }
 
-    fn delete(&self, account: &str) -> keyring::Result<()> {
-        keyring::Entry::new(KEYRING_SERVICE, account)?.delete_credential()
+    fn delete(&self, service: &str, account: &str) -> keyring::Result<()> {
+        keyring::Entry::new(service, account)?.delete_credential()
     }
 }
 
@@ -52,7 +54,19 @@ pub(crate) fn find_password_with(
     if let Some(command) = server.password_command.as_deref().filter(|c| !c.is_empty()) {
         return run_password_command(command).map(Some);
     }
-    Ok(vault.get(&account(server)).ok().map(SecretString::from))
+    Ok(stored(vault, &account(server)).map(SecretString::from))
+}
+
+/// The keyring password for `account`. When only the entry of the old service
+/// name exists, it is copied to the new one; the old entry is kept.
+fn stored(vault: &dyn Vault, account: &str) -> Option<String> {
+    if let Ok(password) = vault.get(KEYRING_SERVICE, account) {
+        return Some(password);
+    }
+    let password = vault.get(LEGACY_KEYRING_SERVICE, account).ok()?;
+    // A failed copy changes nothing: the next run finds the old entry again.
+    let _ = vault.set(KEYRING_SERVICE, account, &password);
+    Some(password)
 }
 
 /// Stores the password in the system keyring for this server.
@@ -65,20 +79,24 @@ pub(crate) fn store_with(
     server: &Server,
     password: &SecretString,
 ) -> Result<(), ConfigError> {
-    vault.set(&account(server), password.expose_secret())?;
+    vault.set(KEYRING_SERVICE, &account(server), password.expose_secret())?;
     Ok(())
 }
 
 /// Removes the keyring password for this server; a missing entry is not an error.
+/// The entry under the old service name goes too, so that it is not copied back.
 pub fn forget_password(server: &Server) -> Result<(), ConfigError> {
     forget_with(&SystemKeyring, server)
 }
 
 pub(crate) fn forget_with(vault: &dyn Vault, server: &Server) -> Result<(), ConfigError> {
-    match vault.delete(&account(server)) {
+    let account = account(server);
+    let removed = match vault.delete(KEYRING_SERVICE, &account) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(err) => Err(err.into()),
-    }
+    };
+    let _ = vault.delete(LEGACY_KEYRING_SERVICE, &account);
+    removed
 }
 
 fn account(server: &Server) -> String {

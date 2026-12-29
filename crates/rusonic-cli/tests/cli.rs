@@ -1,4 +1,4 @@
-//! Integration tests for the `airsonic-cli` binary. Every run gets its own empty
+//! Integration tests for the `rusonic-cli` binary. Every run gets its own empty
 //! home and a session bus that does not exist, so neither the user's files nor
 //! the keyring are reached, and none gets as far as opening the sound card.
 #![allow(clippy::unwrap_used)]
@@ -16,7 +16,7 @@ use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn command(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_airsonic-cli"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rusonic-cli"));
     command.env_clear();
     // Expectations are in Spanish, whatever the machine speaks.
     command.env("LANG", "es_AR.UTF-8");
@@ -56,7 +56,7 @@ fn text(bytes: &[u8]) -> String {
 
 fn with_config(url: &str) -> TempDir {
     let home = TempDir::new().unwrap();
-    let dir = home.path().join("airsonic-cli");
+    let dir = home.path().join("rusonic-cli");
     fs::create_dir(&dir).unwrap();
     let config = format!("[server]\nurl = \"{url}\"\nusername = \"ana\"\n");
     fs::write(dir.join("config.toml"), config).unwrap();
@@ -73,7 +73,7 @@ fn version_flag_prints_package_version() {
     assert!(output.status.success());
     assert_eq!(
         text(&output.stdout).trim(),
-        format!("airsonic-cli {}", env!("CARGO_PKG_VERSION"))
+        format!("rusonic-cli {}", env!("CARGO_PKG_VERSION"))
     );
 }
 
@@ -105,7 +105,7 @@ fn login_without_a_terminal_refuses_to_read_the_password() {
     assert!(text(&output.stdout).contains("Usuario: "));
     assert!(text(&output.stderr).contains("AIRSONIC_PASSWORD"));
     assert!(!text(&output.stdout).contains("sesame"));
-    assert!(!home.path().join("airsonic-cli").exists());
+    assert!(!home.path().join("rusonic-cli").exists());
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn a_configured_server_that_is_down_is_reported_before_playing() {
 #[test]
 fn a_password_in_the_config_file_is_rejected_without_printing_it() {
     let home = with_config("http://127.0.0.1:1");
-    let path = home.path().join("airsonic-cli/config.toml");
+    let path = home.path().join("rusonic-cli/config.toml");
     let mut config = fs::read_to_string(&path).unwrap();
     config.push_str("password = \"sesame\"\n"); // secret-scan:allow
     fs::write(&path, config).unwrap();
@@ -261,7 +261,7 @@ fn interact(home: &Path, arguments: &str, answers: &[(&str, &str)]) -> (bool, St
     like.env("ALSA_CONFIG_PATH", alsa).env("TERM", "xterm");
     let line = format!(
         "stty cols 120 rows 40 && exec '{}' {arguments}",
-        env!("CARGO_BIN_EXE_airsonic-cli")
+        env!("CARGO_BIN_EXE_rusonic-cli")
     );
     let mut all = vec![PLAIN_TERMINAL];
     all.extend_from_slice(answers);
@@ -321,7 +321,7 @@ fn the_interface_opens_remembers_a_choice_and_quits() {
         .then_some("dbus-run-session");
     let line = format!(
         "stty cols 120 rows 40 && exec '{}'",
-        env!("CARGO_BIN_EXE_airsonic-cli")
+        env!("CARGO_BIN_EXE_rusonic-cli")
     );
 
     // First answer the questions about what the terminal can do, as a plain one
@@ -334,7 +334,7 @@ fn the_interface_opens_remembers_a_choice_and_quits() {
 
     assert!(success, "{screen}");
     assert!(!screen.contains("sesame"));
-    let saved = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
+    let saved = fs::read_to_string(home.path().join("rusonic-cli/config.toml")).unwrap();
     assert!(saved.contains("[state]"), "{saved}");
     assert!(saved.contains("shuffle = true"), "{saved}");
     assert!(saved.contains("[server]"), "{saved}");
@@ -355,7 +355,7 @@ fn a_real_login_writes_the_server_but_never_the_password() {
     assert!(success, "{screen}");
     assert!(screen.contains("No hay un llavero disponible"), "{screen}");
     assert!(!screen.contains("sesame"), "echoed: {screen}");
-    let config = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
+    let config = fs::read_to_string(home.path().join("rusonic-cli/config.toml")).unwrap();
     assert!(config.contains(&server.uri()) && config.contains("\"ana\""));
     assert!(!config.contains("sesame") && !config.contains("password"));
 
@@ -365,7 +365,7 @@ fn a_real_login_writes_the_server_but_never_the_password() {
     assert!(screen.contains(&server.uri()), "{screen}");
     assert!(!screen.contains("sesame"), "echoed: {screen}");
     // Only `[state]` moves: quitting toggled shuffle once more.
-    let again = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
+    let again = fs::read_to_string(home.path().join("rusonic-cli/config.toml")).unwrap();
     let before_state = |text: &str| text.split("[state]").next().map(str::to_owned);
     assert_eq!(before_state(&again), before_state(&config));
 }
@@ -384,7 +384,7 @@ fn control_c_at_the_password_cancels_the_login() {
     assert!(!success);
     assert!(screen.contains("Error: cancelado"), "{screen}");
     assert!(!screen.contains("sesa"), "echoed: {screen}");
-    assert!(!home.path().join("airsonic-cli").exists());
+    assert!(!home.path().join("rusonic-cli").exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -409,7 +409,7 @@ fn the_first_start_retries_a_wrong_password_and_goes_on_to_the_library() {
 
     assert!(success, "{screen}");
     assert!(!screen.contains("sesame") && !screen.contains("wrong"));
-    let config = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
+    let config = fs::read_to_string(home.path().join("rusonic-cli/config.toml")).unwrap();
     assert!(config.contains(&server.uri()) && !config.contains("sesame"));
 }
 
@@ -422,7 +422,7 @@ fn a_rejected_password_opens_the_view_with_the_account_filled_in() {
     let (_runtime, server) = strict_server();
     // A password command that prints the wrong one.
     let home = with_config(&server.uri());
-    let file = home.path().join("airsonic-cli/config.toml");
+    let file = home.path().join("rusonic-cli/config.toml");
     let mut config = fs::read_to_string(&file).unwrap();
     config.push_str("password_command = [\"echo\", \"stale\"]\n"); // secret-scan:allow
     fs::write(&file, &config).unwrap();
@@ -457,7 +457,7 @@ fn escape_leaves_the_first_start_without_saving_anything() {
     for reset in ["\u{1b}[?1049l", "\u{1b}[?2004l", "\u{1b}[?1000l"] {
         assert!(screen.contains(reset), "{reset:?}: {screen:?}");
     }
-    assert!(!home.path().join("airsonic-cli").exists());
+    assert!(!home.path().join("rusonic-cli").exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -505,7 +505,7 @@ fn mcp_says_so_when_the_interface_is_not_open() {
 
     assert!(output.status.success());
     let out = text(&output.stdout);
-    assert!(out.contains("airsonic-cli no está abierto"), "{out}");
+    assert!(out.contains("rusonic-cli no está abierto"), "{out}");
     assert!(out.contains(r#""isError":true"#), "{out}");
 }
 
@@ -515,7 +515,7 @@ fn mcp_forwards_calls_to_the_socket_of_the_interface() {
     use std::os::unix::net::UnixListener;
 
     let home = TempDir::new().unwrap();
-    let listener = UnixListener::bind(home.path().join("airsonic-cli.sock")).unwrap();
+    let listener = UnixListener::bind(home.path().join("rusonic-cli.sock")).unwrap();
     let interface = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut line = String::new();
@@ -583,7 +583,7 @@ fn art_check_of_a_clean_folder_succeeds() {
 #[test]
 fn art_check_of_the_users_folder_fails_on_a_broken_file() {
     let home = TempDir::new().unwrap();
-    let broken = home.path().join("airsonic-cli/sprites/roto");
+    let broken = home.path().join("rusonic-cli/sprites/roto");
     fs::create_dir_all(&broken).unwrap();
     fs::write(broken.join("idle.png"), b"not a png").unwrap();
     let mut art = command(home.path());

@@ -3,7 +3,10 @@ use std::sync::Mutex;
 
 use secrecy::{ExposeSecret, SecretString};
 
-use super::{Vault, find_password_with, forget_with, run_password_command, store_with};
+use super::{
+    KEYRING_SERVICE, LEGACY_KEYRING_SERVICE, Vault, find_password_with, forget_with,
+    run_password_command, store_with,
+};
 use crate::config::Server;
 use crate::error::ConfigError;
 
@@ -14,14 +17,23 @@ struct MemoryVault {
     broken: bool,
 }
 
+fn key(service: &str, account: &str) -> String {
+    format!("{service}/{account}")
+}
+
 impl MemoryVault {
+    /// A vault holding `password` under the current service name.
     fn with(account: &str, password: &str) -> Self {
+        Self::with_service(KEYRING_SERVICE, account, password)
+    }
+
+    fn with_service(service: &str, account: &str, password: &str) -> Self {
         let vault = Self::default();
         vault
             .items
             .lock()
             .expect("lock")
-            .insert(account.into(), password.into());
+            .insert(key(service, account), password.into());
         vault
     }
 
@@ -40,37 +52,37 @@ impl MemoryVault {
 }
 
 impl Vault for MemoryVault {
-    fn get(&self, account: &str) -> keyring::Result<String> {
+    fn get(&self, service: &str, account: &str) -> keyring::Result<String> {
         if self.broken {
             return Err(keyring::Error::NoDefaultStore);
         }
         self.items
             .lock()
             .expect("lock")
-            .get(account)
+            .get(&key(service, account))
             .cloned()
             .ok_or(keyring::Error::NoEntry)
     }
 
-    fn set(&self, account: &str, password: &str) -> keyring::Result<()> {
+    fn set(&self, service: &str, account: &str, password: &str) -> keyring::Result<()> {
         if self.broken {
             return Err(keyring::Error::NoDefaultStore);
         }
         self.items
             .lock()
             .expect("lock")
-            .insert(account.into(), password.into());
+            .insert(key(service, account), password.into());
         Ok(())
     }
 
-    fn delete(&self, account: &str) -> keyring::Result<()> {
+    fn delete(&self, service: &str, account: &str) -> keyring::Result<()> {
         if self.broken {
             return Err(keyring::Error::NoDefaultStore);
         }
         self.items
             .lock()
             .expect("lock")
-            .remove(account)
+            .remove(&key(service, account))
             .map(|_| ())
             .ok_or(keyring::Error::NoEntry)
     }
@@ -178,7 +190,7 @@ fn store_then_find_uses_one_account_per_server() {
     store_with(&vault, &server(), &secret).expect("store");
     assert_eq!(
         vault.keys(),
-        vec!["ana@https://music.example.test".to_owned()]
+        vec![key(KEYRING_SERVICE, "ana@https://music.example.test")]
     );
     let found = find_password_with(&server(), no_env, &vault).expect("find");
     assert_eq!(exposed(found).as_deref(), Some("sesame"));
@@ -208,6 +220,49 @@ fn forget_removes_the_entry_and_tolerates_a_missing_one() {
     forget_with(&vault, &server()).expect("removes");
     assert!(vault.keys().is_empty());
     forget_with(&vault, &server()).expect("missing entry is fine");
+}
+
+#[test]
+fn an_entry_under_the_old_service_name_is_copied_and_kept() {
+    let account = "ana@https://music.example.test";
+    let vault = MemoryVault::with_service(LEGACY_KEYRING_SERVICE, account, "old-secret");
+    let found = find_password_with(&server(), no_env, &vault).expect("find");
+    assert_eq!(exposed(found).as_deref(), Some("old-secret"));
+    assert_eq!(
+        vault.keys(),
+        vec![
+            key(LEGACY_KEYRING_SERVICE, account),
+            key(KEYRING_SERVICE, account),
+        ]
+    );
+    // The next lookup reads the copy under the new name.
+    let again = find_password_with(&server(), no_env, &vault).expect("find");
+    assert_eq!(exposed(again).as_deref(), Some("old-secret"));
+}
+
+#[test]
+fn the_new_service_name_wins_over_the_old_one() {
+    let account = "ana@https://music.example.test";
+    let vault = MemoryVault::with("ana@https://music.example.test", "new-secret");
+    vault
+        .set(LEGACY_KEYRING_SERVICE, account, "old-secret")
+        .expect("set");
+    let found = find_password_with(&server(), no_env, &vault).expect("find");
+    assert_eq!(exposed(found).as_deref(), Some("new-secret"));
+}
+
+#[test]
+fn a_broken_keyring_finds_no_legacy_password_either() {
+    let found = find_password_with(&server(), no_env, &MemoryVault::broken());
+    assert!(matches!(found, Ok(None)));
+}
+
+#[test]
+fn forget_also_removes_the_old_service_entry() {
+    let account = "ana@https://music.example.test";
+    let vault = MemoryVault::with_service(LEGACY_KEYRING_SERVICE, account, "old-secret");
+    forget_with(&vault, &server()).expect("removes");
+    assert!(vault.keys().is_empty());
 }
 
 #[test]

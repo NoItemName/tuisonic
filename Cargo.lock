@@ -130,26 +130,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "airsonic-cli"
-version = "0.1.0"
-dependencies = [
- "acli-app",
- "acli-art",
- "acli-config",
- "acli-desktop",
- "acli-domain",
- "acli-player",
- "acli-subsonic",
- "acli-tui",
- "clap",
- "secrecy",
- "serde_json",
- "tempfile",
- "tokio",
- "wiremock",
-]
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3217,6 +3197,26 @@ dependencies = [
  "realfft",
  "visibility",
  "windowfunctions",
+]
+
+[[package]]
+name = "rusonic-cli"
+version = "0.1.0"
+dependencies = [
+ "acli-app",
+ "acli-art",
+ "acli-config",
+ "acli-desktop",
+ "acli-domain",
+ "acli-player",
+ "acli-subsonic",
+ "acli-tui",
+ "clap",
+ "secrecy",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]

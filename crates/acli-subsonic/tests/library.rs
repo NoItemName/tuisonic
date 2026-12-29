@@ -1,5 +1,5 @@
 //! What each request asks for and how answers become models, for a standard
-//! server (JSON) and for airsonic-rs (XML only, several endpoints missing).
+//! server (JSON) and for rusonic (XML only, several endpoints missing).
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -203,8 +203,8 @@ async fn standard_search_and_random_songs() {
     );
 }
 
-/// airsonic-rs redirects whatever it does not implement and answers in XML.
-async fn airsonic_rs() -> MockServer {
+/// rusonic redirects whatever it does not implement and answers in XML.
+async fn rusonic() -> MockServer {
     let server = MockServer::start().await;
     for missing in ["getArtists", "search3", "getRandomSongs"] {
         on(
@@ -262,8 +262,8 @@ async fn airsonic_rs() -> MockServer {
 }
 
 #[tokio::test]
-async fn airsonic_rs_missing_endpoints_are_replaced_and_remembered() {
-    let server = airsonic_rs().await;
+async fn rusonic_missing_endpoints_are_replaced_and_remembered() {
+    let server = rusonic().await;
     let source = source(&server);
 
     for _ in 0..2 {
@@ -283,8 +283,8 @@ async fn airsonic_rs_missing_endpoints_are_replaced_and_remembered() {
 }
 
 #[tokio::test]
-async fn airsonic_rs_albums_keep_one_row_per_artist() {
-    let server = airsonic_rs().await;
+async fn rusonic_albums_keep_one_row_per_artist() {
+    let server = rusonic().await;
     let albums = source(&server)
         .albums(AlbumOrder::Newest, 0, 10)
         .await
@@ -305,8 +305,8 @@ async fn airsonic_rs_albums_keep_one_row_per_artist() {
 }
 
 #[tokio::test]
-async fn airsonic_rs_random_songs_come_from_whole_albums() {
-    let server = airsonic_rs().await;
+async fn rusonic_random_songs_come_from_whole_albums() {
+    let server = rusonic().await;
     let source = source(&server);
 
     let songs = source.random_songs(50).await.unwrap();

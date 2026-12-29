@@ -154,7 +154,7 @@ async fn every_request_is_signed_with_a_fresh_salt() {
         );
         assert_eq!(value(q, "u"), Some("ana"));
         assert_eq!(value(q, "v"), Some("1.13.0"));
-        assert_eq!(value(q, "c"), Some("airsonic-cli"));
+        assert_eq!(value(q, "c"), Some("rusonic-cli"));
         assert_eq!(value(q, "f"), Some("json"));
         assert_eq!(value(q, "p"), None);
     }

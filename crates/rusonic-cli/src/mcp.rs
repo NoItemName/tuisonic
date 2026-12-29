@@ -56,7 +56,7 @@ fn handle(line: &[u8], lang: Lang, run: &mut impl FnMut(&str, &Value) -> Reply) 
         "initialize" => json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "airsonic-cli", "version": env!("CARGO_PKG_VERSION")},
+            "serverInfo": {"name": "rusonic-cli", "version": env!("CARGO_PKG_VERSION")},
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools(lang)}),

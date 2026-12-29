@@ -148,7 +148,7 @@ fn what_the_server_cannot_take_is_not_sent() {
         ),
         (
             ServerProfile {
-                server_type: Some("airsonic-rs".into()),
+                server_type: Some("rusonic".into()),
                 open_subsonic: true,
                 ..ServerProfile::default()
             },

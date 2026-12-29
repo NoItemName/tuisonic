@@ -83,12 +83,12 @@ fn every_error_says_what_went_wrong_without_secrets() {
 fn the_file_lives_in_the_app_folder_under_the_config_dir() {
     // Only computes the path; nothing is read or written.
     let path = Config::path().expect("home directory");
-    assert!(path.ends_with("airsonic-cli/config.toml"), "{path:?}");
+    assert!(path.ends_with("rusonic-cli/config.toml"), "{path:?}");
 }
 
 #[test]
 fn an_unset_variable_is_not_a_value() {
-    assert_eq!(super::non_empty_env("AIRSONIC_CLI_TEST_NEVER_SET"), None);
+    assert_eq!(super::non_empty_env("RUSONIC_CLI_TEST_NEVER_SET"), None);
 }
 
 #[test]

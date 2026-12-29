@@ -1,4 +1,4 @@
-//! Entry point of the `airsonic-cli` binary: command line and wiring.
+//! Entry point of the `rusonic-cli` binary: command line and wiring.
 //!
 //! Only what needs real hardware or a real terminal lives here.
 
@@ -71,6 +71,8 @@ fn command_line(lang: Lang) -> Cli {
 }
 
 fn main() -> ExitCode {
+    // Before anything reads the config, state or data folders.
+    acli_config::migrate_legacy_dirs();
     // A broken configuration is reported later, by whoever needs it.
     let configured = Config::load().ok().and_then(|config| config.language());
     let env = |name: &str| std::env::var(name).ok();

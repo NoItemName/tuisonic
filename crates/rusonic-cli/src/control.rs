@@ -23,7 +23,7 @@ use acli_domain::{
 use acli_tui::Remote;
 use serde_json::{Value, json};
 
-const SOCKET: &str = "airsonic-cli.sock";
+const SOCKET: &str = "rusonic-cli.sock";
 /// Longest line read from the other side.
 const MAX_LINE: u64 = 64 * 1024;
 /// Longest search, in characters.

@@ -51,9 +51,10 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    /// `<state dir>/airsonic-cli/preferences.toml`, only read to migrate it.
+    /// `<old state dir>/airsonic-cli/preferences.toml`, read from the old folder
+    /// so that it is found whether or not the folder was copied already.
     fn legacy_path() -> Result<PathBuf, ConfigError> {
-        let dir = dirs::state_dir().ok_or(ConfigError::NoConfigDir)?;
+        let dir = dirs::legacy_state_dir().ok_or(ConfigError::NoConfigDir)?;
         Ok(dir.join(LEGACY_FILE_NAME))
     }
 

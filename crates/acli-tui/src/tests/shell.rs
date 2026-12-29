@@ -393,7 +393,7 @@ fn memory(settings: Settings, still: bool) -> (Memory, Saved) {
         still,
         art: None,
         about: About {
-            config_file: "~/.config/airsonic-cli/config.toml".into(),
+            config_file: "~/.config/rusonic-cli/config.toml".into(),
             server: "https://musica.example".into(),
         },
         themes: Vec::new(),

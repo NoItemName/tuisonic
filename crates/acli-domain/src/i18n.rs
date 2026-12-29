@@ -275,8 +275,8 @@ texts! {
         "do not put a user name or password in the server address";
     Connected => "Conectado.", "Connected.";
     // Control by an agent (MCP).
-    NotRunning => "airsonic-cli no está abierto", "airsonic-cli is not open";
-    NoAnswer => "airsonic-cli no respondió", "airsonic-cli did not answer";
+    NotRunning => "rusonic-cli no está abierto", "rusonic-cli is not open";
+    NoAnswer => "rusonic-cli no respondió", "rusonic-cli did not answer";
     NoControl => "aviso: no se pudo abrir el control para agentes (MCP)",
         "warning: the control for agents (MCP) could not be opened";
     BadArguments => "argumentos inválidos", "invalid arguments";

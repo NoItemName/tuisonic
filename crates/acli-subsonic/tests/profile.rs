@@ -90,7 +90,7 @@ async fn failing_extensions_do_not_stop_the_start() {
 }
 
 #[tokio::test]
-async fn health_recognises_airsonic_rs() {
+async fn health_recognises_rusonic() {
     let server = MockServer::start().await;
     on(&server, "ping", xml("")).await;
     let health = body("application/json", r#"{"status":"ok","version":"0.3.0"}"#);
@@ -106,7 +106,7 @@ async fn health_recognises_airsonic_rs() {
     let source = source_at(&format!("{}/music/", server.uri()));
     source.ping().await.unwrap();
     let profile = source.profile();
-    assert_eq!(profile.server_type.as_deref(), Some("airsonic-rs"));
+    assert_eq!(profile.server_type.as_deref(), Some("rusonic"));
     assert_eq!(profile.server_version.as_deref(), Some("0.3.0"));
     assert_eq!(profile.transcode_offset_param(), Some("offsetSeconds"));
     // Asked without credentials.

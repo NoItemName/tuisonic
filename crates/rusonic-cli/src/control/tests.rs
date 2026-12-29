@@ -811,7 +811,7 @@ fn pump(control: &mut Control, state: &mut State, client: &thread::JoinHandle<Re
 fn a_call_goes_through_the_socket_and_the_socket_goes_away() {
     let dir = TempDir::new().unwrap();
     let places = places(None, Some(dir.path().join("estado")));
-    let not_open = Reply::error("airsonic-cli no está abierto");
+    let not_open = Reply::error("rusonic-cli no está abierto");
     assert_eq!(forward(&places, "next", &json!({}), Lang::Es), not_open);
 
     let mut control = Control::open(&places).unwrap().unwrap();
@@ -868,7 +868,7 @@ fn an_interface_that_says_nothing_is_reported() {
         BufReader::new(&stream).read_line(&mut line).unwrap();
     });
     let reply = forward(&places, "next", &json!({}), Lang::En);
-    assert_eq!(reply, Reply::error("airsonic-cli did not answer"));
+    assert_eq!(reply, Reply::error("rusonic-cli did not answer"));
     server.join().unwrap();
 }
 

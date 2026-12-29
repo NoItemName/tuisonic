@@ -28,7 +28,7 @@ struct List {
 /// What this server does differently.
 #[derive(Clone, Copy, Default)]
 struct Quirks {
-    /// airsonic-rs: says yes to `songIdToAdd` and `songIndexToRemove`.
+    /// rusonic: says yes to `songIdToAdd` and `songIndexToRemove`.
     ignores_edits: bool,
     /// Says yes to everything and does nothing.
     ignores_writes: bool,

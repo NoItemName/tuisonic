@@ -44,7 +44,7 @@ impl ThemeError {
     }
 }
 
-/// The themes in `<config dir>/airsonic-cli/themes`, in file name order, and
+/// The themes in `<config dir>/rusonic-cli/themes`, in file name order, and
 /// what was wrong with the files left out.
 pub fn load_themes() -> (Vec<ThemeSpec>, Vec<ThemeError>) {
     dirs::config_dir().map_or_else(Default::default, |dir| load_from(&dir.join("themes")))

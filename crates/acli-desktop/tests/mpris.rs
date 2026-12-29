@@ -161,7 +161,7 @@ fn next(commands: &Receiver<MediaCommand>) -> MediaCommand {
     commands.recv_timeout(Duration::from_secs(10)).unwrap()
 }
 
-const PLAYER: &str = "airsonic_cli";
+const PLAYER: &str = "rusonic_cli";
 
 fn now() -> NowPlaying<'static> {
     NowPlaying {

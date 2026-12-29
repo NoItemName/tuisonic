@@ -33,7 +33,7 @@ fn initialize_and_ping() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2024-11-05");
     assert_eq!(result["capabilities"], json!({"tools": {}}));
-    assert_eq!(result["serverInfo"]["name"], "airsonic-cli");
+    assert_eq!(result["serverInfo"]["name"], "rusonic-cli");
     assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     let response = one(r#"{"jsonrpc":"2.0","id":"a","method":"ping"}"#);
     assert_eq!(response, json!({"jsonrpc": "2.0", "id": "a", "result": {}}));

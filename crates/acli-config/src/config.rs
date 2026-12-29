@@ -142,7 +142,7 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// Path of the file: `<config dir>/airsonic-cli/config.toml` (`~/.config/...` on Linux).
+    /// Path of the file: `<config dir>/rusonic-cli/config.toml` (`~/.config/...` on Linux).
     pub fn path() -> Result<PathBuf, ConfigError> {
         let dir = dirs::config_dir().ok_or(ConfigError::NoConfigDir)?;
         Ok(dir.join(FILE_NAME))

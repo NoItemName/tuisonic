@@ -1,12 +1,12 @@
-# airsonic-cli
+# rusonic-cli
 
 Cliente de música para la terminal, escrito en Rust. Se conecta a
-`airsonic-rs` y a servidores compatibles con la API Subsonic. Reproduce el
+`rusonic` y a servidores compatibles con la API Subsonic. Reproduce el
 audio por sí mismo.
 
 ## Estado
 
-Usable, pero temprano. Se probó contra `airsonic-rs` y Airsonic (API 1.15.0).
+Usable, pero temprano. Se probó contra `rusonic` y Airsonic (API 1.15.0).
 Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Ver el
 [plan](docs/PLAN.md).
 
@@ -46,12 +46,12 @@ Debian o Ubuntu, `alsa-lib` en Arch), `pkg-config` y un compilador de C.
 cargo build --release
 ```
 
-El binario queda en `target/release/airsonic-cli`.
+El binario queda en `target/release/rusonic-cli`.
 
 ## Primer uso
 
 ```sh
-airsonic-cli
+rusonic-cli
 ```
 
 La primera vez se abre una pantalla para escribir el servidor
@@ -61,14 +61,14 @@ conexión en curso o sale; también se puede pegar y usar el mouse. Si algo fall
 (dirección inválida, sin red, contraseña rechazada), lo dice ahí mismo y se
 puede reintentar. Al conectar sigue directo a la biblioteca.
 
-La misma pantalla aparece con `airsonic-cli login`, para cambiar esos datos, y
+La misma pantalla aparece con `rusonic-cli login`, para cambiar esos datos, y
 al abrir el programa cuando falta la contraseña o el servidor la rechaza, con el
-servidor y el usuario ya escritos. `airsonic-cli logout` borra la contraseña
+servidor y el usuario ya escritos. `rusonic-cli logout` borra la contraseña
 guardada. La contraseña queda en el llavero del sistema; si no hay llavero vale
 solo para esa vez y no se guarda en ningún archivo. Sin una terminal
 interactiva (entrada o salida redirigida) los datos se piden por consola.
 
-La configuración vive en `~/.config/airsonic-cli/config.toml`:
+La configuración vive en `~/.config/rusonic-cli/config.toml`:
 
 ```toml
 [server]
@@ -76,6 +76,12 @@ url = "https://musica.example.com"
 username = "usuario"
 password_command = ["pass", "show", "airsonic"]
 ```
+
+Si usabas la versión anterior con el nombre `airsonic-cli`, al arrancar se copian
+sus carpetas de configuración, datos y estado a las de `rusonic-cli`; la
+contraseña guardada en el llavero se copia la primera vez que se usa. La carpeta
+antigua se queda donde estaba, y nunca se sobrescribe un archivo que ya exista en
+la nueva.
 
 La contraseña se busca en este orden: variable `AIRSONIC_PASSWORD`,
 `password_command`, llavero del sistema y, por último, la pantalla de inicio de
@@ -103,13 +109,13 @@ Con el scrobbling activado (acá o en el panel de ajustes), el programa avisa al
 servidor qué está sonando y, al escuchar la mitad de la canción o 4 minutos,
 la cuenta como reproducida. Solo cuenta lo que de verdad sonó: adelantar no
 suma, y las canciones de menos de 30 segundos no se envían. Lo que está sonando solo se
-avisa a servidores OpenSubsonic: Airsonic y `airsonic-rs` lo contarían como
+avisa a servidores OpenSubsonic: Airsonic y `rusonic` lo contarían como
 reproducción. Airsonic además cuenta por su cuenta cada pedido de audio, aun con
 el scrobbling apagado. Si el servidor lo rechaza, se avisa una vez y la música
 sigue.
 
 La cola se guarda en esta máquina, no en el servidor:
-`~/.local/state/airsonic-cli/queue.json` (permisos 0600), con las canciones, el
+`~/.local/state/rusonic-cli/queue.json` (permisos 0600), con las canciones, el
 tema actual, la posición y el orden de la mezcla, sin contraseñas ni direcciones
 firmadas. Los favoritos y puntajes que guarda pueden quedar viejos si se
 cambiaron desde otro cliente. Se escribe al cambiar la cola, cada 15 segundos mientras suena y al
@@ -125,7 +131,7 @@ propias claves, así que los comentarios se conservan. Si quedaba un
 El tema de colores se elige en el panel de ajustes (`o`) o con
 `theme = "nombre"` dentro de `[state]`. Vienen `mocha` (el de siempre), `latte`
 (claro) y `high-contrast`. Para agregar otros, poné archivos `.toml` en
-`~/.config/airsonic-cli/themes/`; se leen al arrancar, y uno con el nombre de un
+`~/.config/rusonic-cli/themes/`; se leen al arrancar, y uno con el nombre de un
 tema incluido lo reemplaza:
 
 ```toml
@@ -274,13 +280,13 @@ de inicio de sesión y `Esc` para cerrar la ayuda y la paleta no cambian.
 
 ## Arte personal
 
-Los personajes y escenas propios van en `~/.local/share/airsonic-cli/`
+Los personajes y escenas propios van en `~/.local/share/rusonic-cli/`
 (`sprites/` y `scenes/`). Formato en [docs/SPRITES.md](docs/SPRITES.md).
 
 ```sh
-airsonic-cli art list              # personajes y escenas, integrados y propios
-airsonic-cli art check [CARPETA]   # valida los PNG y sus datos; sin carpeta, la tuya
-airsonic-cli art preview NOMBRE    # dibuja el primer cuadro en la terminal
+rusonic-cli art list              # personajes y escenas, integrados y propios
+rusonic-cli art check [CARPETA]   # valida los PNG y sus datos; sin carpeta, la tuya
+rusonic-cli art preview NOMBRE    # dibuja el primer cuadro en la terminal
 ```
 
 `art check` sale con código distinto de 0 si hay problemas. Ninguno de los tres
@@ -288,12 +294,12 @@ pide servidor, contraseña ni audio.
 
 ## Control por D-Bus
 
-En Linux el programa se publica como `org.mpris.MediaPlayer2.airsonic_cli`:
+En Linux el programa se publica como `org.mpris.MediaPlayer2.rusonic_cli`:
 
 ```sh
-playerctl --player=airsonic_cli play-pause
-playerctl --player=airsonic_cli volume 0.05+
-playerctl --player=airsonic_cli volume 0.05-
+playerctl --player=rusonic_cli play-pause
+playerctl --player=rusonic_cli volume 0.05+
+playerctl --player=rusonic_cli volume 0.05-
 ```
 
 El volumen es el del programa, no el del sistema. Por D-Bus todavía no hay
@@ -301,12 +307,12 @@ carátula, mezcla ni repetición.
 
 ## Control por un agente (MCP)
 
-`airsonic-cli mcp` es un servidor MCP por stdio para que un agente controle el
+`rusonic-cli mcp` es un servidor MCP por stdio para que un agente controle el
 programa **mientras está abierto**: qué suena, pausa, siguiente y anterior,
 búsqueda, reproducir un resultado, volumen, tema y escena. En Claude Code:
 
 ```sh
-claude mcp add airsonic -- airsonic-cli mcp
+claude mcp add rusonic -- rusonic-cli mcp
 ```
 
 En opencode, en `~/.config/opencode/opencode.json` o en el `opencode.json` de un
@@ -316,9 +322,9 @@ proyecto:
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "airsonic": {
+    "rusonic": {
       "type": "local",
-      "command": ["airsonic-cli", "mcp"],
+      "command": ["rusonic-cli", "mcp"],
       "enabled": true,
       "timeout": 50000
     }
@@ -346,8 +352,8 @@ se pudo confirmar, lo dice y la marca como error; el pedido puede haberse
 aplicado igual, o aplicarse más tarde.
 
 Habla con la interfaz por un socket Unix privado (permisos 0600),
-`$XDG_RUNTIME_DIR/airsonic-cli.sock`, o dentro de
-`~/.local/state/airsonic-cli/` si no hay carpeta de ejecución. Si hay dos
+`$XDG_RUNTIME_DIR/rusonic-cli.sock`, o dentro de
+`~/.local/state/rusonic-cli/` si no hay carpeta de ejecución. Si hay dos
 instancias abiertas, responde la primera.
 
 ## Desarrollo
@@ -381,7 +387,7 @@ cargo deny check   # requiere cargo-deny
 
 ## Créditos
 
-airsonic-cli se apoya en el trabajo de otras personas. Entre las bibliotecas
+rusonic-cli se apoya en el trabajo de otras personas. Entre las bibliotecas
 que usa están:
 
 | Biblioteca | Para qué | Licencia |
@@ -402,7 +408,7 @@ o regenerarlo, con `cargo-about` instalado:
 
 Gracias a quienes mantienen estas bibliotecas y a toda la comunidad del
 software libre: sin ese trabajo compartido, este programa no existiría. También
-gracias a los proyectos Subsonic, Airsonic, airsonic-rs y OpenSubsonic, cuya API
+gracias a los proyectos Subsonic, Airsonic, rusonic y OpenSubsonic, cuya API
 hace posible hablar con el servidor, y a quienes prueban el programa y reportan
 lo que falla.
 

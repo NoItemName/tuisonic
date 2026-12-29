@@ -75,7 +75,7 @@ pub enum ConfigError {
     InvalidKeys(String),
     /// A password was written in the configuration file.
     #[error(
-        "passwords must not be stored in config.toml; use one of: `airsonic-cli login` (system keyring), \
+        "passwords must not be stored in config.toml; use one of: `rusonic-cli login` (system keyring), \
          `password_command` in the [server] table, or the AIRSONIC_PASSWORD environment variable"
     )]
     PasswordInConfig,
@@ -163,7 +163,7 @@ impl ConfigError {
             ),
             Self::PasswordInConfig => {
                 "no guardes contraseñas en config.toml; usá una de estas opciones: \
-                 `airsonic-cli login` (llavero del sistema), `password_command` en la tabla \
+                 `rusonic-cli login` (llavero del sistema), `password_command` en la tabla \
                  [server] o la variable de entorno AIRSONIC_PASSWORD"
                     .to_owned()
             }

@@ -25,7 +25,7 @@ use zbus::{
 use crate::{MediaCommand, NowPlaying, Status};
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
-const NAME: &str = "org.mpris.MediaPlayer2.airsonic_cli";
+const NAME: &str = "org.mpris.MediaPlayer2.rusonic_cli";
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
 /// The first wait before connecting again; it doubles up to [`SLOWEST_RETRY`].
 const RETRY: Duration = Duration::from_secs(1);
@@ -84,7 +84,7 @@ fn micros(time: Duration) -> Option<i64> {
 
 fn track_path(track: Option<u64>) -> ObjectPath<'static> {
     track
-        .and_then(|t| ObjectPath::try_from(format!("/org/airsonic_cli/track/{t}")).ok())
+        .and_then(|t| ObjectPath::try_from(format!("/org/rusonic_cli/track/{t}")).ok())
         .unwrap_or_else(|| ObjectPath::from_static_str_unchecked(NO_TRACK))
 }
 
@@ -174,7 +174,7 @@ impl Root {
 
     #[zbus(property)]
     fn identity(&self) -> &str {
-        "airsonic-cli"
+        "rusonic-cli"
     }
 
     #[zbus(property)]
