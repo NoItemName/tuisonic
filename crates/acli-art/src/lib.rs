@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use acli_domain::Lang;
-use ratatui::{buffer::Buffer, layout::Rect};
+use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 
 mod canvas;
 mod draw;
@@ -274,6 +274,89 @@ impl Stage {
             Kind::Scene => &self.scene,
         }
     }
+}
+
+/// What `check` found in a folder of personal art.
+#[derive(Debug, Default)]
+pub struct Check {
+    /// The characters and scenes that loaded.
+    pub entries: Vec<Entry>,
+    /// One line per file that was skipped or is invalid.
+    pub warnings: Vec<String>,
+}
+
+/// Validates the personal art in `root`, a folder holding `sprites/` and
+/// `scenes/`. The built-in art is not read.
+pub fn check(root: &Path, lang: Lang) -> Check {
+    let mut library = Library::check(root, lang);
+    let warnings = std::mem::take(&mut library.warnings);
+    Check {
+        entries: library.entries(),
+        warnings,
+    }
+}
+
+/// The first frame of the item called `name`, drawn `size` cells big as text
+/// with colours. A character wins over a scene with the same name. The other
+/// kind stays on its first item, so the output does not change between runs.
+/// `None` if there is no item with that name.
+pub fn preview(stage: &mut Stage, name: &str, (width, height): (u16, u16)) -> Option<String> {
+    let kind = [Kind::Character, Kind::Scene].into_iter().find(|&kind| {
+        stage
+            .entries()
+            .iter()
+            .any(|e| e.kind == kind && e.name == name)
+    })?;
+    let other = match kind {
+        Kind::Character => Kind::Scene,
+        Kind::Scene => Kind::Character,
+    };
+    let first = stage
+        .entries()
+        .iter()
+        .find(|e| e.kind == other)
+        .map(|e| e.name.clone());
+    stage.select(kind, Some(name));
+    stage.select(other, first.as_deref());
+    let area = Rect::new(0, 0, width, height);
+    let mut buf = Buffer::empty(area);
+    stage.render(
+        &mut buf,
+        area,
+        area,
+        Mood::Idle,
+        &Audio::default(),
+        Duration::ZERO,
+    );
+    Some(ansi(&buf))
+}
+
+/// `buf` as terminal text: one line per row, each cell a character with its
+/// colours as escape codes. Colours that are not RGB use the terminal's own.
+pub fn ansi(buf: &Buffer) -> String {
+    let mut text = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            let Some(cell) = buf.cell((x, y)) else {
+                continue;
+            };
+            push_colour(&mut text, 38, cell.fg);
+            push_colour(&mut text, 48, cell.bg);
+            text.push_str(cell.symbol());
+        }
+        text.push_str("\x1b[0m\n");
+    }
+    text
+}
+
+/// Escape code for a foreground (`38`) or background (`48`) colour.
+fn push_colour(text: &mut String, layer: u8, colour: Color) {
+    let code = match colour {
+        Color::Rgb(r, g, b) => format!("{layer};2;{r};{g};{b}"),
+        // 39 and 49 are the terminal's default colours.
+        _ => (layer + 1).to_string(),
+    };
+    text.push_str(&format!("\x1b[{code}m"));
 }
 
 #[cfg(test)]

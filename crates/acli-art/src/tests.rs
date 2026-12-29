@@ -314,3 +314,47 @@ fn a_user_scene_pinned_by_name_is_drawn() {
             .any(|e| e.name == "mine" && e.personal)
     );
 }
+
+#[test]
+fn check_reads_only_the_folder_and_reports_what_is_broken() {
+    let root = temp();
+    solid(&root.path().join("sprites/dot.png"), 8, 8, RED);
+    file(&root.path().join("sprites/bad/idle.png"), b"not a png");
+    let checked = crate::check(root.path(), acli_domain::Lang::Es);
+    assert_eq!(checked.entries.len(), 1);
+    assert_eq!(checked.entries[0].name, "dot");
+    assert!(checked.entries[0].personal);
+    assert_eq!(checked.warnings.len(), 1);
+    assert!(checked.warnings[0].contains("bad"));
+    assert!(checked.warnings[0].contains("no es un PNG válido"));
+}
+
+#[test]
+fn check_of_a_missing_folder_has_nothing_to_report() {
+    let root = temp();
+    let checked = crate::check(&root.path().join("nope"), acli_domain::Lang::En);
+    assert!(checked.entries.is_empty());
+    assert!(checked.warnings.is_empty());
+}
+
+#[test]
+fn preview_draws_a_named_item_and_none_for_an_unknown_one() {
+    let mut stage = Stage::load(None, acli_domain::Lang::Es).0;
+    let text = crate::preview(&mut stage, "gato", (20, 6)).unwrap();
+    assert_eq!(text.lines().count(), 6);
+    assert!(text.contains("\x1b[38;2;"));
+    assert!(crate::preview(&mut stage, "nadie", (20, 6)).is_none());
+}
+
+#[test]
+fn ansi_uses_the_terminal_colours_for_the_others() {
+    let mut buf = Buffer::empty(Rect::new(0, 0, 2, 1));
+    buf[(0, 0)]
+        .set_symbol("▀")
+        .set_fg(Color::Rgb(1, 2, 3))
+        .set_bg(Color::Reset);
+    assert_eq!(
+        crate::ansi(&buf),
+        "\x1b[38;2;1;2;3m\x1b[49m▀\x1b[39m\x1b[49m \x1b[0m\n"
+    );
+}

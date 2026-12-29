@@ -158,11 +158,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         ["check", dir] => {
-            let (stage, warnings) = Stage::load(Some(Path::new(dir)), acli_domain::Lang::Es);
-            for warning in warnings {
+            let checked = acli_art::check(Path::new(dir), acli_domain::Lang::Es);
+            for warning in checked.warnings {
                 println!("aviso: {warning}");
             }
-            for e in stage.entries().iter().filter(|e| e.personal) {
+            for e in checked.entries.iter().filter(|e| e.personal) {
                 println!("personal: {:?} {}", e.kind, e.name);
             }
         }

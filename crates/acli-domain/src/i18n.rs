@@ -268,6 +268,15 @@ texts! {
     NameNotUtf8 => "el nombre no es UTF-8", "the name is not UTF-8";
     UnknownName => "nombre desconocido, no se usa", "unknown name, not used";
     RepeatedName => "nombre repetido, gana la carpeta", "repeated name, the folder wins";
+    // The `art` command.
+    ArtCharacters => "Personajes", "Characters";
+    ArtScenes => "Escenas", "Scenes";
+    BuiltIn => "integrado", "built-in";
+    Personal => "personal", "personal";
+    Warning => "aviso", "warning";
+    NoArtFolder => "no se encuentra la carpeta de arte del usuario",
+        "the user's art folder cannot be found";
+    NoSuchFolder => "no existe la carpeta", "the folder does not exist";
 }
 
 /// The title of built-in art where it differs from the one in its files,
@@ -495,6 +504,30 @@ pub fn bad_colour(lang: Lang, text: &str) -> String {
         "{}: {text:?}",
         lang.pick("color inválido", "invalid colour")
     )
+}
+
+/// Result of `art check` when nothing is wrong.
+pub fn art_check_ok(lang: Lang, characters: usize, scenes: usize) -> String {
+    match lang {
+        Lang::Es => format!("Sin problemas: {characters} personajes y {scenes} escenas"),
+        Lang::En => format!("No problems: {characters} characters and {scenes} scenes"),
+    }
+}
+
+/// Count of files with problems found by `art check`.
+pub fn art_problems(lang: Lang, n: usize) -> String {
+    match lang {
+        Lang::Es => format!("{n} archivo(s) con problemas"),
+        Lang::En => format!("{n} file(s) with problems"),
+    }
+}
+
+/// `art preview` with a name that is neither a character nor a scene.
+pub fn no_such_art(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Es => format!("no hay ningún personaje ni escena llamado «{name}»"),
+        Lang::En => format!("there is no character or scene named “{name}”"),
+    }
 }
 
 #[cfg(test)]

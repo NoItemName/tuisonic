@@ -1,0 +1,29 @@
+# Third-party licenses
+
+airsonic-cli is distributed under GPL-3.0-or-later. It is built with the
+third-party crates listed below. Each one keeps its own license, and the full
+text of each license follows the summary.
+
+Generated with `cargo about generate -o THIRD_PARTY_LICENSES about.hbs`. Do not
+edit by hand: regenerate it after changing the dependencies.
+
+## Summary
+
+{{#each overview}}
+- {{{name}}} ({{id}}): {{count}} crate(s)
+{{/each}}
+
+## Crates
+
+{{#each licenses}}
+### {{{name}}} ({{id}})
+
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.license}} ({{crate.license}}){{/if}}
+{{/each}}
+
+````text
+{{{text}}}
+````
+
+{{/each}}

@@ -133,6 +133,7 @@ name = "airsonic-cli"
 version = "0.1.0"
 dependencies = [
  "acli-app",
+ "acli-art",
  "acli-config",
  "acli-desktop",
  "acli-domain",

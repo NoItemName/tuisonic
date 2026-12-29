@@ -7,8 +7,7 @@ audio por sí mismo.
 ## Estado
 
 Usable, pero temprano. Se probó contra `airsonic-rs` y Airsonic (API 1.15.0).
-Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Las pruebas
-unitarias, el formato y los lints quedaron para más adelante. Ver el
+Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Ver el
 [plan](docs/PLAN.md).
 
 ## Qué hace
@@ -125,6 +124,15 @@ aparecen los relámpagos. La ayuda (`?`) muestra la lista completa.
 Los personajes y escenas propios van en `~/.local/share/airsonic-cli/`
 (`sprites/` y `scenes/`). Formato en [docs/SPRITES.md](docs/SPRITES.md).
 
+```sh
+airsonic-cli art list              # personajes y escenas, integrados y propios
+airsonic-cli art check [CARPETA]   # valida los PNG y sus datos; sin carpeta, la tuya
+airsonic-cli art preview NOMBRE    # dibuja el primer cuadro en la terminal
+```
+
+`art check` sale con código distinto de 0 si hay problemas. Ninguno de los tres
+pide servidor, contraseña ni audio.
+
 ## Control por D-Bus
 
 En Linux el programa se publica como `org.mpris.MediaPlayer2.airsonic_cli`:
@@ -217,7 +225,7 @@ cargo deny check   # requiere cargo-deny
   libopus.
 - Los cortes de red y el cambio de salida de audio se probaron con simulaciones,
   no con una red mala ni con auriculares reales.
-- Los comandos `doctor`, `servers`, `completions` y `art` todavía no existen.
+- Los comandos `doctor`, `servers` y `completions` todavía no existen.
 
 ## Créditos
 
@@ -235,6 +243,10 @@ que usa están:
 
 La lista completa está en `Cargo.lock`. El arte incluido indica su autor y su
 licencia en el `sprite.toml` o `scene.toml` de cada dibujo.
+
+Las licencias de las dependencias van en `THIRD_PARTY_LICENSES`. Para generarlo
+o regenerarlo, con `cargo-about` instalado:
+`cargo about generate --fail -o THIRD_PARTY_LICENSES about.hbs`.
 
 ## Licencia
 

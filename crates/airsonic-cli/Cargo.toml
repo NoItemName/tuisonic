@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 acli-app.workspace = true
+acli-art.workspace = true
 acli-config.workspace = true
 acli-desktop.workspace = true
 acli-domain.workspace = true

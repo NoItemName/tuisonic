@@ -445,3 +445,103 @@ fn mcp_forwards_calls_to_the_socket_of_the_interface() {
     assert!(out.contains(r#""text":"sonando""#), "{out}");
     assert!(interface.join().unwrap().contains("now_playing"));
 }
+
+/// A real character frame to copy into the art folders of the tests.
+fn sample_frame() -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sprites/gato/idle.png");
+    fs::read(path).unwrap()
+}
+
+#[test]
+fn art_lists_the_built_in_art_without_a_server_or_password() {
+    let home = TempDir::new().unwrap();
+    let mut art = command(home.path());
+    art.args(["art", "list"]);
+    let output = run(art, "");
+
+    assert!(output.status.success());
+    let out = text(&output.stdout);
+    assert!(out.contains("Personajes"), "{out}");
+    assert!(out.contains("  gato: Gato (integrado)"), "{out}");
+    assert!(!text(&output.stderr).contains("contraseña"));
+}
+
+#[test]
+fn art_lists_in_english_with_lang() {
+    let home = TempDir::new().unwrap();
+    let mut art = command(home.path());
+    art.args(["--lang", "en", "art", "list"]);
+    let output = run(art, "");
+
+    assert!(output.status.success());
+    assert!(text(&output.stdout).contains("  gato: Cat (built-in)"));
+}
+
+#[test]
+fn art_check_of_a_clean_folder_succeeds() {
+    let home = TempDir::new().unwrap();
+    let folder = home.path().join("mine");
+    fs::create_dir_all(folder.join("sprites/mio")).unwrap();
+    fs::write(folder.join("sprites/mio/idle.png"), sample_frame()).unwrap();
+    let mut art = command(home.path());
+    art.arg("art").arg("check").arg(&folder);
+    let output = run(art, "");
+
+    assert!(output.status.success());
+    assert_eq!(
+        text(&output.stdout),
+        "Sin problemas: 1 personajes y 0 escenas\n"
+    );
+}
+
+#[test]
+fn art_check_of_the_users_folder_fails_on_a_broken_file() {
+    let home = TempDir::new().unwrap();
+    let broken = home.path().join("airsonic-cli/sprites/roto");
+    fs::create_dir_all(&broken).unwrap();
+    fs::write(broken.join("idle.png"), b"not a png").unwrap();
+    let mut art = command(home.path());
+    art.args(["art", "check"]);
+    let output = run(art, "");
+
+    assert!(!output.status.success());
+    let out = text(&output.stdout);
+    assert!(out.contains("aviso: "), "{out}");
+    assert!(out.contains("roto"), "{out}");
+    assert!(text(&output.stderr).contains("1 archivo(s) con problemas"));
+}
+
+#[test]
+fn art_check_of_a_missing_folder_fails() {
+    let home = TempDir::new().unwrap();
+    let mut art = command(home.path());
+    art.args(["art", "check"]).arg(home.path().join("nope"));
+    let output = run(art, "");
+
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("no existe la carpeta"));
+}
+
+#[test]
+fn art_preview_draws_a_picture_in_colour() {
+    let home = TempDir::new().unwrap();
+    let mut art = command(home.path());
+    art.args(["art", "preview", "gato"]);
+    let output = run(art, "");
+
+    assert!(output.status.success());
+    let out = text(&output.stdout);
+    assert_eq!(out.lines().count(), 24);
+    assert!(out.contains("\x1b[38;2;"));
+}
+
+#[test]
+fn art_preview_of_an_unknown_name_fails() {
+    let home = TempDir::new().unwrap();
+    let mut art = command(home.path());
+    art.args(["art", "preview", "nadie"]);
+    let output = run(art, "");
+
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("nadie"));
+}

@@ -545,6 +545,16 @@ impl Library {
         library
     }
 
+    /// Loads only the personal folder `root`, to check it. No built-in art.
+    pub(crate) fn check(root: &Path, lang: Lang) -> Self {
+        let mut library = Self::default();
+        for (kind, folder) in [(Kind::Character, "sprites"), (Kind::Scene, "scenes")] {
+            let sources = disk_sources(&root.join(folder), kind, &mut library.warnings, lang);
+            library.add_all(kind, sources, true);
+        }
+        library
+    }
+
     /// Entries, characters first, sorted by title.
     pub(crate) fn entries(&self) -> Vec<Entry> {
         let mut entries: Vec<Entry> = self.entries.values().cloned().collect();

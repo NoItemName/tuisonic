@@ -143,8 +143,31 @@ editables del programa de dibujo (por ejemplo `.aseprite`) pueden ir en
 El programa lee la carpeta personal al arrancar. Un archivo que no es válido se
 omite y el programa muestra por qué, sin cerrarse.
 
-Para ver los dibujos como imágenes, sin abrir el programa, el ejemplo `render`
-escribe PNG de vista previa:
+Para revisar los dibujos sin abrir el programa, el comando `art`:
+
+```sh
+airsonic-cli art list              # personajes y escenas, integrados y propios
+airsonic-cli art check [CARPETA]   # valida los PNG y sus datos; sin carpeta, la tuya
+airsonic-cli art preview NOMBRE    # dibuja el primer cuadro en la terminal
+```
+
+`art check` valida lo que el programa necesita para cargar los dibujos: PNG
+válidos, tamaños, cuadros, `sprite.toml` y `scene.toml`. No mide las
+recomendaciones de colores o contraste. Muestra una línea por archivo con
+problemas y sale con código distinto de 0 si hay alguno. Ejemplo, con un PNG
+roto:
+
+```
+$ airsonic-cli art check ~/dibujos
+aviso: /home/ana/dibujos/sprites/roto/idle.png: no es un PNG válido
+Error: 1 archivo(s) con problemas
+```
+
+`art preview` dibuja con colores, en 80×24. Si un personaje y una escena se
+llaman igual, muestra el personaje.
+
+Para ver los dibujos como imágenes, el ejemplo `render` escribe PNG de vista
+previa:
 
 ```sh
 cargo run --release -p acli-art --example render -- sheets <carpeta>

@@ -2,6 +2,7 @@
 //!
 //! Only what needs real hardware or a real terminal lives here.
 
+mod art;
 mod control;
 mod desktop;
 mod error;
@@ -45,6 +46,11 @@ enum Command {
     Logout,
     /// Let an agent control the open interface (MCP server on stdio).
     Mcp,
+    /// List, check and preview the pixel art.
+    Art {
+        #[command(subcommand)]
+        action: art::Action,
+    },
 }
 
 /// `lang` is the one in effect without `--lang`, for the hint.
@@ -88,6 +94,11 @@ fn run(cli: Cli, lang: Lang) -> Result<()> {
             |tool, arguments| control::forward(&places, tool, arguments, lang),
         )?;
         return Ok(());
+    }
+    // Reads the art folder only: no server, password or sound either.
+    if let Some(Command::Art { action }) = &cli.command {
+        let mut out = std::io::stdout().lock();
+        return art::run(action, acli_config::data_dir(), lang, &mut out);
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
