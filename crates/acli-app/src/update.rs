@@ -754,6 +754,19 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
                 set_volume(state, v, fx);
             }
         }
+        Action::SetTheme(i) => {
+            if let Some(name) = state.themes.get(i) {
+                state.theme = Some(name.clone());
+            }
+        }
+        Action::SetScene(i) => {
+            if i < state.scenes.len() {
+                // An open gallery would keep previewing its own row.
+                state.gallery = None;
+                // Row 0 of the scenes tab is "at random".
+                fx.push(Effect::SelectArt(1, i + 1));
+            }
+        }
         Action::Next => {
             if let Some(i) = state.queue.step(1, true) {
                 play_index(state, i, fx);

@@ -255,6 +255,10 @@ pub enum Action {
     SeekTo(std::time::Duration),
     /// Set the volume, from 0.0 to 1.0.
     SetVolume(f32),
+    /// Choose the theme at this position of [`State::themes`].
+    SetTheme(usize),
+    /// Pin the scene at this position of [`State::scenes`].
+    SetScene(usize),
 }
 
 /// Data requested from the music source.
@@ -510,6 +514,8 @@ pub struct State {
     pub theme: Option<String>,
     /// Names of the themes there are; the first one is the default.
     pub themes: Vec<String>,
+    /// Names of the scenes the stage can show.
+    pub scenes: Vec<String>,
     /// Generation of the roots asked for by the settings panel, while pending.
     pub folders_fetch: Option<u64>,
     /// Pending messages.

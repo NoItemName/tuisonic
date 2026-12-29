@@ -76,6 +76,11 @@ impl Scenery {
             .collect()
     }
 
+    /// Names of the scenes, in the order of the gallery.
+    pub(crate) fn scene_names(&self) -> Vec<String> {
+        self.of(Kind::Scene).map(|e| e.name.clone()).collect()
+    }
+
     fn of(&self, kind: Kind) -> impl Iterator<Item = &acli_art::Entry> {
         self.stage.entries().iter().filter(move |e| e.kind == kind)
     }

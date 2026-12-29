@@ -815,3 +815,12 @@ fn settings_changes_are_saved_and_browse_only_when_chosen() {
     ui.key(KeyCode::Esc);
     assert_eq!(ui.shell.state.settings_panel, None);
 }
+
+#[test]
+fn a_scene_chosen_by_position_is_pinned() {
+    let mut ui = Ui::new(WIDE.0, WIDE.1);
+    let scenes = ui.shell.state.scenes.clone();
+    let last = scenes.len() - 1;
+    ui.shell.dispatch(Msg::Action(Action::SetScene(last)));
+    assert_eq!(ui.shell.scenery.pinned()[1].as_ref(), Some(&scenes[last]));
+}

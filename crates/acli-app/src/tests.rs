@@ -2352,3 +2352,21 @@ fn a_folder_is_queued_with_everything_under_it() {
     answer_all(&mut state, &fx);
     assert_eq!(state.queue.entries.len(), 2);
 }
+
+#[test]
+fn a_theme_or_a_scene_can_be_chosen_by_position() {
+    let mut state = State {
+        themes: vec!["mocha".into(), "latte".into()],
+        scenes: vec!["bosque".into(), "mar".into()],
+        ..State::default()
+    };
+    assert!(update(&mut state, Msg::Action(Action::SetTheme(1))).is_empty());
+    update(&mut state, Msg::Action(Action::SetTheme(9)));
+    assert_eq!(state.theme_name(), "latte");
+
+    update(&mut state, Msg::Action(Action::Gallery));
+    let effects = update(&mut state, Msg::Action(Action::SetScene(1)));
+    assert!(matches!(effects.as_slice(), [Effect::SelectArt(1, 2)]));
+    assert!(state.gallery.is_none());
+    assert!(update(&mut state, Msg::Action(Action::SetScene(2))).is_empty());
+}

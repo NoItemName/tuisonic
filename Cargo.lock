@@ -141,6 +141,7 @@ dependencies = [
  "acli-tui",
  "clap",
  "secrecy",
+ "serde_json",
  "tempfile",
  "tokio",
  "wiremock",

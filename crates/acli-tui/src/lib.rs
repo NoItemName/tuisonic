@@ -138,6 +138,7 @@ impl Shell {
         state.status = player.status();
         let themes = theme::Themes::default();
         state.themes = themes.names();
+        state.scenes = scenery.scene_names();
         if !warnings.is_empty() {
             update(&mut state, Msg::Notice(warnings.join(" · ")));
         }

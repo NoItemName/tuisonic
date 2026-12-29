@@ -189,6 +189,30 @@ texts! {
     CredentialsInUrl => "no pongas usuario ni contraseña en la dirección del servidor",
         "do not put a user name or password in the server address";
     Connected => "Conectado.", "Connected.";
+    // Control by an agent (MCP).
+    NotRunning => "airsonic-cli no está abierto", "airsonic-cli is not open";
+    NoAnswer => "airsonic-cli no respondió", "airsonic-cli did not answer";
+    NoControl => "aviso: no se pudo abrir el control para agentes (MCP)",
+        "warning: the control for agents (MCP) could not be opened";
+    BadArguments => "argumentos inválidos", "invalid arguments";
+    Done => "Listo", "Done";
+    NothingQueued => "no hay nada en la cola", "there is nothing in the queue";
+    QueryTooShort => "la búsqueda necesita al menos 2 caracteres",
+        "the search needs at least 2 characters";
+    NoStage => "no hay escenario: está oculto o sin escenas",
+        "there is no stage: it is hidden or has no scenes";
+    ToolNowPlaying => "Qué está sonando: título, artista, álbum, estado, posición, duración y volumen.",
+        "What is playing: title, artist, album, state, position, duration and volume.";
+    ToolPlayPause => "Pausa o reanuda la música.", "Pauses or resumes the music.";
+    ToolNext => "Pasa al tema siguiente.", "Skips to the next track.";
+    ToolPrevious => "Vuelve al tema anterior (o reinicia el actual).",
+        "Goes back to the previous track (or restarts this one).";
+    ToolSearch => "Busca en la biblioteca y muestra los resultados en pantalla.",
+        "Searches the library and shows the results on screen.";
+    ToolSetVolume => "Cambia el volumen, de 0 a 100.", "Sets the volume, from 0 to 100.";
+    ToolSetTheme => "Cambia el tema de colores.", "Changes the colour theme.";
+    ToolSetScene => "Cambia la escena de fondo del escenario.",
+        "Changes the background scene of the stage.";
     NoServer => "no hay ningún servidor configurado", "no server is configured";
     PasswordForgotten => "Contraseña olvidada.", "Password forgotten.";
     BadCredentials => "usuario o contraseña incorrectos", "wrong user name or password";
@@ -325,6 +349,24 @@ pub fn unknown_theme(lang: Lang, name: &str) -> String {
     match lang {
         Lang::Es => format!("aviso: no hay un tema llamado «{name}», se usa mocha"),
         Lang::En => format!("warning: there is no theme called \"{name}\", using mocha"),
+    }
+}
+
+/// An agent asked for a theme that does not exist.
+pub fn no_such_theme(lang: Lang, name: &str, valid: &[String]) -> String {
+    let valid = valid.join(", ");
+    match lang {
+        Lang::Es => format!("no hay un tema llamado «{name}». Los que hay: {valid}"),
+        Lang::En => format!("there is no theme called \"{name}\". Valid ones: {valid}"),
+    }
+}
+
+/// An agent asked for a scene that does not exist.
+pub fn no_such_scene(lang: Lang, name: &str, valid: &[String]) -> String {
+    let valid = valid.join(", ");
+    match lang {
+        Lang::Es => format!("no hay una escena llamada «{name}». Las que hay: {valid}"),
+        Lang::En => format!("there is no scene called \"{name}\". Valid ones: {valid}"),
     }
 }
 

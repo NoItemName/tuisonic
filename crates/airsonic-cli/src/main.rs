@@ -2,8 +2,10 @@
 //!
 //! Only what needs real hardware or a real terminal lives here.
 
+mod control;
 mod desktop;
 mod error;
+mod mcp;
 mod saved;
 mod session;
 
@@ -19,6 +21,7 @@ use acli_tui::Remote;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use secrecy::SecretString;
 
+use crate::control::{Control, Remotes};
 use crate::desktop::Desktop;
 use crate::error::{Result, bail, report};
 use crate::session::{Console, System};
@@ -40,6 +43,8 @@ enum Command {
     Login,
     /// Forget the stored password.
     Logout,
+    /// Let an agent control the open interface (MCP server on stdio).
+    Mcp,
 }
 
 /// `lang` is the one in effect without `--lang`, for the hint.
@@ -73,6 +78,17 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli, lang: Lang) -> Result<()> {
+    // Needs no server, password or sound: it only talks to the open interface.
+    if matches!(cli.command, Some(Command::Mcp)) {
+        let places = control::user_places();
+        mcp::serve(
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+            lang,
+            |tool, arguments| control::forward(&places, tool, arguments, lang),
+        )?;
+        return Ok(());
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -90,7 +106,7 @@ fn run(cli: Cli, lang: Lang) -> Result<()> {
             interface(source, &runtime, lang)
         }
         Some(Command::Logout) => session::logout(&System, &mut console),
-        None => {
+        _ => {
             let source = session::open(&System, &mut console, &runtime)?;
             interface(source, &runtime, lang)
         }
@@ -104,8 +120,15 @@ fn interface(
     lang: Lang,
 ) -> Result<()> {
     let (player, events) = NativePlayer::new()?;
-    let remote = MediaControls::start()
+    let desktop = MediaControls::start()
         .map(|(controls, commands)| Box::new(Desktop { controls, commands }) as Box<dyn Remote>);
+    let mut remotes: Vec<_> = desktop.into_iter().collect();
+    // Its socket is removed when the interface drops it.
+    let control = Control::open(&control::user_places());
+    let no_control = control.is_err();
+    if let Ok(Some(control)) = control {
+        remotes.push(Box::new(control));
+    }
     let (preferences, warning) = Preferences::load();
     if let Some(warning) = warning {
         eprintln!("{}", warning.message(lang));
@@ -123,12 +146,15 @@ fn interface(
     let (themes, problems) = acli_config::load_themes();
     memory.themes = themes;
     memory.warnings = problems.iter().map(|p| p.message(lang)).collect();
+    if no_control {
+        memory.warnings.push(Text::NoControl.get(lang).to_owned());
+    }
     acli_tui::run(
         source,
         Arc::new(player),
         events,
         runtime.handle().clone(),
-        remote,
+        Some(Box::new(Remotes(remotes))),
         memory,
         lang,
     )?;

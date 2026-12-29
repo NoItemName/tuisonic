@@ -138,6 +138,21 @@ playerctl --player=airsonic_cli volume 0.05-
 El volumen es el del programa, no el del sistema. Por D-Bus todavía no hay
 carátula, mezcla ni repetición.
 
+## Control por un agente (MCP)
+
+`airsonic-cli mcp` es un servidor MCP por stdio para que un agente controle el
+programa **mientras está abierto**: qué suena, pausa, siguiente y anterior,
+búsqueda, volumen, tema y escena. En Claude Code:
+
+```sh
+claude mcp add airsonic -- airsonic-cli mcp
+```
+
+Habla con la interfaz por un socket Unix privado (permisos 0600),
+`$XDG_RUNTIME_DIR/airsonic-cli.sock`, o dentro de
+`~/.local/state/airsonic-cli/` si no hay carpeta de ejecución. Si hay dos
+instancias abiertas, responde la primera.
+
 ## Desarrollo
 
 Cada clon activa una vez el hook que bloquea archivos de entorno y

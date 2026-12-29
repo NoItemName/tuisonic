@@ -108,7 +108,9 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::Stop
         | Action::SeekBy(_)
         | Action::SeekTo(_)
-        | Action::SetVolume(_) => false,
+        | Action::SetVolume(_)
+        | Action::SetTheme(_)
+        | Action::SetScene(_) => false,
     }
 }
 

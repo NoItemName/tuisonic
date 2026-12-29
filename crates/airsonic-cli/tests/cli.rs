@@ -404,3 +404,44 @@ fn without_a_sound_device_playing_fails_cleanly() {
     );
     assert!(!errors.contains("sesame"));
 }
+
+const MCP_CALL: &str = concat!(
+    r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"now_playing"}}"#,
+    "\n"
+);
+
+#[test]
+fn mcp_says_so_when_the_interface_is_not_open() {
+    let home = TempDir::new().unwrap();
+    let mut mcp = command(home.path());
+    mcp.arg("mcp");
+    let output = run(mcp, MCP_CALL);
+
+    assert!(output.status.success());
+    let out = text(&output.stdout);
+    assert!(out.contains("airsonic-cli no está abierto"), "{out}");
+    assert!(out.contains(r#""isError":true"#), "{out}");
+}
+
+#[test]
+fn mcp_forwards_calls_to_the_socket_of_the_interface() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+
+    let home = TempDir::new().unwrap();
+    let listener = UnixListener::bind(home.path().join("airsonic-cli.sock")).unwrap();
+    let interface = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        writeln!(stream, r#"{{"text":"sonando","isError":false}}"#).unwrap();
+        line
+    });
+    let mut mcp = command(home.path());
+    mcp.arg("mcp");
+    let output = run(mcp, MCP_CALL);
+
+    let out = text(&output.stdout);
+    assert!(out.contains(r#""text":"sonando""#), "{out}");
+    assert!(interface.join().unwrap().contains("now_playing"));
+}

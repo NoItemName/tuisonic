@@ -57,7 +57,7 @@ pub(crate) fn config_dir() -> Option<PathBuf> {
 }
 
 /// Directory of what is remembered between sessions.
-pub(crate) fn state_dir() -> Option<PathBuf> {
+pub fn state_dir() -> Option<PathBuf> {
     here(Kind::State)
 }
 
