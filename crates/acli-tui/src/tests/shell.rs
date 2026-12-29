@@ -1,8 +1,9 @@
 use std::{cell::RefCell, rc::Rc};
 
-use acli_app::{Motion, Section, Settings, Viz};
+use acli_app::{Motion, Section, Setting, Settings, Viz};
+use acli_domain::{Browse, ThemeSpec};
 use crossterm::event::{KeyEventKind, KeyEventState};
-use ratatui::backend::Backend;
+use ratatui::{backend::Backend, style::Color};
 
 use super::*;
 
@@ -83,7 +84,10 @@ fn empty_and_failed_searches_say_so() {
     ui.keys("x");
     ui.ms(400);
     ui.settle();
-    assert!(ui.text_in(ui.shell.hits.list).contains("✖ wrong user name"));
+    assert!(
+        ui.text_in(ui.shell.hits.list)
+            .contains("✖ usuario o contraseña")
+    );
     assert_eq!(ui.shell.mood(), Mood::Idle, "the server was reached");
 }
 
@@ -281,11 +285,10 @@ fn without_animations_playback_is_drawn_once_a_second() {
 }
 
 #[test]
-fn nothing_animates_without_the_focus() {
+fn animations_keep_running_without_the_focus() {
     let mut ui = ui();
     ui.send(Event::FocusLost);
-    let (turns, frames) = activity(&mut ui, 2000);
-    assert_eq!(frames, 0, "{turns}");
+    assert!(activity(&mut ui, 2000).1 > 15);
     ui.send(Event::FocusGained);
     assert!(activity(&mut ui, 1000).1 > 15);
 }
@@ -389,6 +392,12 @@ fn memory(settings: Settings, still: bool) -> (Memory, Saved) {
         settings,
         still,
         art: None,
+        about: About {
+            config_file: "~/.config/airsonic-cli/config.toml".into(),
+            server: "https://musica.example".into(),
+        },
+        themes: Vec::new(),
+        warnings: Vec::new(),
         save: Box::new(move |s| sink.borrow_mut().push(s.clone())),
     };
     (memory, saved)
@@ -587,4 +596,222 @@ fn remembered_art_is_pinned_and_unknown_names_stay_random() {
     ui.enter();
     ui.ms(1200);
     assert_eq!(saved.borrow()[1].scene, None);
+}
+
+#[test]
+fn the_browse_mode_is_toggled_and_saved() {
+    let (mut ui, saved) = recalled(Settings::default(), false);
+    ui.settle();
+    ui.keys("B");
+    ui.settle();
+    let screen = ui.screen();
+    assert!(screen.contains("Navegar por carpetas"), "{screen}");
+    assert!(screen.contains("1 Carpetas") && screen.contains("Carpeta/"));
+    ui.ms(1200);
+    assert_eq!(
+        saved.borrow().last().map(|s| (s.browse, s.chosen_browse)),
+        Some((Browse::Folders, Some(Browse::Folders)))
+    );
+
+    ui.keys("B");
+    ui.settle();
+    assert!(ui.screen().contains("Artista 0000"), "{}", ui.screen());
+    ui.ms(1200);
+    assert_eq!(saved.borrow().last().map(|s| s.browse), Some(Browse::Tags));
+}
+
+#[test]
+fn a_folder_is_entered_played_and_left() {
+    let settings = Settings {
+        browse: Browse::Folders,
+        ..Settings::default()
+    };
+    let (mut ui, _) = recalled(settings, false);
+    ui.settle();
+    ui.key(KeyCode::Enter);
+    ui.settle();
+    assert_eq!(ui.library.asked("index m0"), 1);
+    assert_eq!(ui.library.asked("directory d0"), 1);
+    let screen = ui.screen();
+    assert!(screen.contains("Carpetas › Carpeta"), "{screen}");
+    ui.key(KeyCode::Enter);
+    ui.settle();
+    assert_eq!(ui.player.count("play "), 1);
+    ui.key(KeyCode::Backspace);
+    ui.settle();
+    assert!(ui.screen().contains("Carpeta/"), "{}", ui.screen());
+}
+
+/// Starts browsing by folders on a server with `roots` music folders.
+fn by_folders(roots: u32) -> Ui {
+    let settings = Settings {
+        browse: Browse::Folders,
+        ..Settings::default()
+    };
+    let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+    ui.library.set().roots = roots;
+    ui.shell.recall(memory(settings, false).0);
+    ui.start();
+    ui.settle();
+    ui
+}
+
+#[test]
+fn the_roots_are_listed_only_when_there_are_several() {
+    let ui = by_folders(1);
+    assert_eq!(ui.library.asked("index m0"), 1);
+    assert!(ui.screen().contains("Carpeta/"), "{}", ui.screen());
+
+    let ui = by_folders(2);
+    assert_eq!(ui.library.asked("index"), 0);
+    assert!(ui.screen().contains("Música/"), "{}", ui.screen());
+}
+
+#[test]
+fn a_folder_is_queued_with_its_subfolders_in_order() {
+    let folder = |id: &str| Folder {
+        id: FolderId(id.into()),
+        name: id.into(),
+        artist: None,
+        cover: None,
+    };
+    let holding = |n: u32, folders: Vec<Folder>| Directory {
+        folders,
+        songs: vec![song(n)],
+    };
+    let mut ui = by_folders(1);
+    ui.library.set().tree.extend([
+        ("d0".into(), holding(10, vec![folder("a"), folder("b")])),
+        ("a".into(), holding(11, vec![folder("a1")])),
+        ("a1".into(), holding(12, Vec::new())),
+        ("b".into(), holding(13, Vec::new())),
+    ]);
+    ui.keys("a");
+    ui.settle();
+    let entries = &ui.shell.state.queue.entries;
+    let queued: Vec<_> = entries.iter().map(|e| e.song.id.0.as_str()).collect();
+    assert_eq!(queued, ["s10", "s11", "s12", "s13"]);
+}
+
+/// Whether the screen is painted with the background and text of `theme`.
+fn painted(ui: &Ui, theme: crate::theme::Theme) -> bool {
+    let cells = &ui.buffer().content;
+    cells.iter().any(|c| c.bg == theme.bg) && cells.iter().any(|c| c.fg == theme.fg)
+}
+
+#[test]
+fn the_new_themes_colour_the_screen() {
+    use crate::theme::{HIGH_CONTRAST, LATTE, MOCHA};
+    for (name, theme) in [("latte", LATTE), ("high-contrast", HIGH_CONTRAST)] {
+        let settings = Settings {
+            theme: Some(name.into()),
+            ..Settings::default()
+        };
+        let (mut ui, saved) = recalled(settings, false);
+        ui.play();
+        assert!(painted(&ui, theme) && !painted(&ui, MOCHA), "{name}");
+        ui.keys("o");
+        assert!(ui.screen().contains(name), "{}", ui.screen());
+        assert!(painted(&ui, theme), "{name}");
+        assert!(ui.shell.state.toasts.is_empty());
+        ui.ms(2000);
+        assert!(
+            saved
+                .borrow()
+                .iter()
+                .all(|s| s.theme.as_deref() == Some(name))
+        );
+    }
+}
+
+#[test]
+fn the_theme_is_changed_from_the_panel_and_saved() {
+    let (mut ui, saved) = recalled(Settings::default(), false);
+    ui.keys("o");
+    // The theme is the last of the settings.
+    for _ in 1..Setting::ALL.len() {
+        ui.key(KeyCode::Down);
+    }
+    assert!(painted(&ui, crate::theme::MOCHA));
+    ui.enter();
+    assert!(painted(&ui, crate::theme::LATTE), "{}", ui.screen());
+    ui.ms(1200);
+    assert_eq!(
+        saved.borrow().last().unwrap().theme.as_deref(),
+        Some("latte")
+    );
+    ui.keys(" ");
+    assert!(painted(&ui, crate::theme::HIGH_CONTRAST));
+}
+
+#[test]
+fn user_themes_are_used_and_problems_are_told() {
+    let spec = ThemeSpec {
+        name: "mía".into(),
+        bg: [1, 2, 3],
+        panel: [4, 5, 6],
+        fg: [7, 8, 9],
+        dim: [10, 11, 12],
+        error: [13, 14, 15],
+        accent: [16, 17, 18],
+    };
+    for (name, bg, warned) in [
+        ("mía", Color::Rgb(1, 2, 3), false),
+        ("perdido", crate::theme::MOCHA.bg, true),
+    ] {
+        let settings = Settings {
+            theme: Some(name.into()),
+            ..Settings::default()
+        };
+        let (mut memory, saved) = memory(settings, false);
+        memory.themes = vec![spec.clone()];
+        memory.warnings = vec!["archivo roto".into()];
+        let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+        ui.shell.recall(memory);
+        ui.start();
+        let screen = ui.screen();
+        assert!(screen.contains("archivo roto"), "{screen}");
+        assert_eq!(screen.contains("«perdido»"), warned, "{screen}");
+        assert!(ui.buffer().content.iter().any(|c| c.bg == bg));
+        // A name that is missing for now is not overwritten.
+        ui.ms(2000);
+        assert!(saved.borrow().is_empty());
+    }
+}
+
+#[test]
+fn settings_changes_are_saved_and_browse_only_when_chosen() {
+    let (mut ui, saved) = recalled(Settings::default(), true);
+    ui.keys("o");
+    let screen = ui.screen();
+    for fact in ["config.toml", "https://musica.example", "español"] {
+        assert!(screen.contains(fact), "{fact}: {screen}");
+    }
+    // Space changes the row and does not touch playback.
+    ui.keys(" ");
+    ui.ms(1200);
+    assert_eq!(saved.borrow()[0].volume, 0.1);
+    assert_eq!(saved.borrow()[0].chosen_browse, None);
+    assert_eq!(ui.player.count("play"), 0);
+
+    // The animations row replaces the level forced from outside.
+    for _ in 0..7 {
+        ui.key(KeyCode::Down);
+    }
+    ui.enter();
+    ui.ms(1200);
+    assert_eq!(saved.borrow().last().unwrap().motion, Motion::Full);
+
+    for _ in 0..3 {
+        ui.key(KeyCode::Down);
+    }
+    ui.enter();
+    ui.ms(1200);
+    assert_eq!(
+        saved.borrow().last().unwrap().chosen_browse,
+        Some(Browse::Folders)
+    );
+    assert_eq!(ui.shell.state.settings_panel, Some(10), "stays open");
+    ui.key(KeyCode::Esc);
+    assert_eq!(ui.shell.state.settings_panel, None);
 }

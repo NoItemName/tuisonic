@@ -37,3 +37,26 @@ fn bail_returns_the_formatted_message() {
     let error = fails("servidor").unwrap_err();
     assert_eq!(report(error.as_ref(), Lang::Es), "Error: no hay servidor");
 }
+
+#[test]
+fn the_report_translates_our_own_errors() {
+    let error: Error = Box::new(ConfigError::UnknownKey("theme".into()));
+    assert_eq!(
+        report(error.as_ref(), Lang::Es),
+        "Error: clave de configuración desconocida `theme`"
+    );
+    assert_eq!(
+        report(error.as_ref(), Lang::En),
+        "Error: unknown configuration key `theme`"
+    );
+    let error: Error = Box::new(SourceError::Unsupported);
+    assert_eq!(
+        report(error.as_ref(), Lang::Es),
+        "Error: este servidor no lo admite"
+    );
+    let error: Error = Box::new(PlayerError::Output("x".into()));
+    assert_eq!(
+        report(error.as_ref(), Lang::Es),
+        "Error: salida de audio: x"
+    );
+}

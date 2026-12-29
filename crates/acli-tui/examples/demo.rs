@@ -134,7 +134,7 @@ impl MusicSource for Library {
         });
         let mut png = Cursor::new(Vec::new());
         img.write_to(&mut png, image::ImageFormat::Png)
-            .map_err(|e| SourceError::Decode(e.to_string()))?;
+            .map_err(|e| SourceError::Decode(e.to_string().into()))?;
         Ok(png.into_inner())
     }
     fn stream_url(&self, song: &Song) -> SecretUrl {
@@ -313,6 +313,9 @@ fn main() -> std::io::Result<()> {
         settings: Default::default(),
         still: false,
         art: None,
+        about: Default::default(),
+        themes: Vec::new(),
+        warnings: Vec::new(),
         save: Box::new(|_| {}),
     };
     acli_tui::run(

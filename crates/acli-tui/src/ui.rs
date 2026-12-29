@@ -13,20 +13,14 @@ use ratatui::{
 };
 
 use crate::{
-    art,
+    About, art,
     cover::Graphics,
-    keys,
+    keys, panel as settings,
     stage::{KINDS, Scenery},
+    theme::Theme,
     viz::Analyser,
     wave,
 };
-
-const BG: Color = Color::Rgb(17, 17, 27);
-const PANEL: Color = Color::Rgb(49, 50, 68);
-const FG: Color = Color::Rgb(205, 214, 244);
-const DIM: Color = Color::Rgb(127, 132, 156);
-const ERROR: Color = Color::Rgb(243, 139, 168);
-const ACCENT: Color = Color::Rgb(137, 180, 250);
 
 /// Clickable areas of the last frame.
 #[derive(Default)]
@@ -53,6 +47,14 @@ pub(crate) struct Hits {
     pub(crate) repeat: Rect,
     /// Gallery tab labels.
     pub(crate) tabs: [Rect; 2],
+    /// Button that opens the settings panel.
+    pub(crate) settings_button: Rect,
+    /// The whole settings panel, while open.
+    pub(crate) settings: Rect,
+    /// Its rows of options.
+    pub(crate) settings_rows: Rect,
+    /// Index of the first visible option.
+    pub(crate) settings_scroll: usize,
     /// The stage is on screen and wants animating.
     pub(crate) stage: bool,
 }
@@ -75,13 +77,17 @@ pub(crate) struct View<'a> {
     pub(crate) scenery: &'a mut Scenery,
     /// Waveform of the track being heard.
     pub(crate) waveform: Option<&'a Waveform>,
+    /// Facts the settings panel shows.
+    pub(crate) about: &'a About,
+    /// Colours the interface is drawn with.
+    pub(crate) theme: Theme,
 }
 
 impl View<'_> {
     fn accent(&mut self) -> Color {
         match self.cover_key.and_then(|k| self.covers.get(k)) {
             Some(a) => Color::Rgb(a.accent[0], a.accent[1], a.accent[2]),
-            None => ACCENT,
+            None => self.theme.accent,
         }
     }
 
@@ -100,7 +106,7 @@ impl View<'_> {
                         ..area
                     },
                     "♪",
-                    DIM,
+                    self.theme.dim,
                     true,
                 );
             }
@@ -113,9 +119,16 @@ fn text(f: &mut Frame, area: Rect, s: impl Into<String>, colour: Color, centred:
     f.render_widget(if centred { p.centered() } else { p }, area);
 }
 
-fn panel(f: &mut Frame, area: Rect, title: String, focused: bool, accent: Color) -> Rect {
-    let border = if focused { accent } else { PANEL };
-    let mut style = Style::new().fg(if focused { accent } else { DIM });
+pub(crate) fn panel(
+    f: &mut Frame,
+    area: Rect,
+    title: String,
+    focused: bool,
+    accent: Color,
+    theme: Theme,
+) -> Rect {
+    let border = if focused { accent } else { theme.panel };
+    let mut style = Style::new().fg(if focused { accent } else { theme.dim });
     if focused {
         style = style.add_modifier(Modifier::BOLD);
     }
@@ -158,8 +171,12 @@ fn current_song(state: &State) -> Option<&Song> {
 /// Draws one frame.
 pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hits {
     let area = f.area();
+    let theme = view.theme;
     let mut hits = Hits::default();
-    f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), area);
+    f.render_widget(
+        Block::new().style(Style::new().bg(theme.bg).fg(theme.fg)),
+        area,
+    );
     if area.width < 60 || area.height < 15 {
         let y = area.height / 2;
         let line = Rect {
@@ -167,13 +184,13 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
             height: 1.min(area.height),
             ..area
         };
-        text(f, line, Text::TooSmall.get(state.lang), FG, true);
+        text(f, line, Text::TooSmall.get(state.lang), theme.fg, true);
         return hits;
     }
     let accent = view.accent();
     if state.ambient {
-        ambient(f, area, state, view, accent, &mut hits);
-        overlays(f, area, area, state, view, accent, &mut hits);
+        ambient(f, area, state, view, accent, theme, &mut hits);
+        overlays(f, area, area, state, view, accent, theme, &mut hits);
         return hits;
     }
     let search_rows = match (state.full, area.height < 24) {
@@ -193,9 +210,9 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
     }
 
     if state.full {
-        full_screen(f, body, state, view, accent, &mut hits);
+        full_screen(f, body, state, view, accent, theme, &mut hits);
     } else {
-        search_box(f, search, state, accent, &mut hits);
+        search_box(f, search, state, accent, theme, &mut hits);
         if area.width >= 80 {
             let side = if state.hide_sidebar { 0 } else { 18 };
             let now = if state.now_visible { 38 } else { 0 };
@@ -206,24 +223,34 @@ pub(crate) fn draw(f: &mut Frame, state: &mut State, view: &mut View<'_>) -> Hit
             ])
             .areas(body);
             if !side.is_empty() {
-                sidebar(f, side, state, accent, &mut hits);
+                sidebar(f, side, state, accent, theme, &mut hits);
             }
-            centre(f, list_area, area.height, state, view, accent, &mut hits);
+            centre(
+                f,
+                list_area,
+                area.height,
+                state,
+                view,
+                accent,
+                theme,
+                &mut hits,
+            );
             if state.now_visible {
-                now_playing(f, now_area, state, view, accent, &mut hits);
+                now_playing(f, now_area, state, view, accent, theme, &mut hits);
             }
         } else if state.focus == Focus::Sidebar && !state.hide_sidebar {
-            sidebar(f, body, state, accent, &mut hits);
+            sidebar(f, body, state, accent, theme, &mut hits);
         } else {
-            centre(f, body, area.height, state, view, accent, &mut hits);
+            centre(f, body, area.height, state, view, accent, theme, &mut hits);
         }
     }
-    bottom(f, bar, state, view, accent, &mut hits);
-    overlays(f, area, body, state, view, accent, &mut hits);
+    bottom(f, bar, state, view, accent, theme, &mut hits);
+    overlays(f, area, body, state, view, accent, theme, &mut hits);
     hits
 }
 
 /// Messages, gallery, help and, when nothing covers it, the cover.
+#[allow(clippy::too_many_arguments)]
 fn overlays(
     f: &mut Frame,
     area: Rect,
@@ -231,24 +258,34 @@ fn overlays(
     state: &State,
     view: &mut View<'_>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
-    let toasted = toasts(f, body, state, accent);
+    settings::draw(f, area, state, view, accent, theme, hits);
+    let toasted = toasts(f, body, state, accent, theme);
     if state.gallery.is_some() {
-        gallery(f, area, state, view, accent, hits);
+        gallery(f, area, state, view, accent, theme, hits);
     }
     if state.help {
-        help(f, area, state, accent);
+        help(f, area, state, accent, theme);
     } else if state.gallery.is_none()
-        && view
-            .cover_area
-            .is_some_and(|c| toasted.iter().all(|t| !t.intersects(c)))
+        && view.cover_area.is_some_and(|c| {
+            toasted
+                .iter()
+                .chain([&hits.settings])
+                .all(|t| !t.intersects(c))
+        })
     {
         view.cover(f);
     }
 }
 
-/// The list and, on a tall terminal, the stage under it.
+/// From this width of the centre area the stage is a column beside the list.
+const STAGE_COLUMN_FROM: u16 = 90;
+
+/// The list and the stage: a column at its right when there is width for both,
+/// otherwise, on a tall terminal, a row under it.
+#[allow(clippy::too_many_arguments)]
 fn centre(
     f: &mut Frame,
     area: Rect,
@@ -256,30 +293,47 @@ fn centre(
     state: &mut State,
     view: &mut View<'_>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
-    let rows = if screen >= 32 && !state.hide_stage {
-        (u32::from(area.height) * 40 / 100).min(20) as u16
+    let column = area.width >= STAGE_COLUMN_FROM;
+    let [rest, stage] = if state.hide_stage {
+        [area, Rect::ZERO]
+    } else if column {
+        let cols = (u32::from(area.width) * 40 / 100).clamp(30, 56) as u16;
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(cols)]).areas(area)
     } else {
-        0
+        let rows = if screen >= 32 {
+            (u32::from(area.height) * 40 / 100).min(20) as u16
+        } else {
+            0
+        };
+        Layout::vertical([Constraint::Min(0), Constraint::Length(rows)]).areas(area)
     };
-    let [top, bottom] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(rows)]).areas(area);
-    list(f, top, state, accent, hits);
-    if rows > 0 {
-        let inner = panel(f, bottom, Text::Stage.get(state.lang).into(), false, accent);
+    list(f, rest, state, accent, theme, hits);
+    if !stage.is_empty() {
+        let inner = panel(
+            f,
+            stage,
+            Text::Stage.get(state.lang).into(),
+            false,
+            accent,
+            theme,
+        );
         view.scenery.render(f.buffer_mut(), inner, inner);
         hits.stage = true;
     }
 }
 
 /// Only the stage, with a title and the progress.
+#[allow(clippy::too_many_arguments)]
 fn ambient(
     f: &mut Frame,
     area: Rect,
     state: &State,
     view: &mut View<'_>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
     let [title, stage, progress] = Layout::vertical([
@@ -298,19 +352,21 @@ fn ambient(
     text(f, title, fit(name, title.width), accent, true);
     view.scenery.render(f.buffer_mut(), stage, stage);
     hits.stage = true;
-    progress_row(f, progress, state, view.waveform, accent, hits);
+    progress_row(f, progress, state, view.waveform, accent, theme, hits);
 }
 
 fn wave_rows(screen: Rect) -> u16 {
     if screen.height >= 32 { 2 } else { 1 }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn gallery(
     f: &mut Frame,
     area: Rect,
     state: &State,
     view: &mut View<'_>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
     let Some(gallery) = &state.gallery else {
@@ -325,9 +381,12 @@ fn gallery(
         height,
     };
     f.render_widget(Clear, popup);
-    f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), popup);
+    f.render_widget(
+        Block::new().style(Style::new().bg(theme.bg).fg(theme.fg)),
+        popup,
+    );
     let title = Text::GalleryTitle.get(state.lang).into();
-    let inner = panel(f, popup, title, true, accent);
+    let inner = panel(f, popup, title, true, accent, theme);
     let [tabs, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
     let mut x = tabs.x + 1;
     for (i, label) in [Text::TabCharacters, Text::TabScenes]
@@ -338,9 +397,9 @@ fn gallery(
         let width = Line::raw(label).width() as u16;
         let tab = Rect { x, width, ..tabs }.intersection(tabs);
         let style = if i == gallery.tab {
-            selected(true, accent)
+            selected(true, accent, theme)
         } else {
-            Style::new().fg(DIM)
+            Style::new().fg(theme.dim)
         };
         f.render_widget(Paragraph::new(label).style(style), tab);
         hits.tabs[i] = tab;
@@ -369,7 +428,7 @@ fn gallery(
             ..list
         };
         let style = if i == cursor {
-            selected(true, accent)
+            selected(true, accent, theme)
         } else {
             Style::new()
         };
@@ -382,19 +441,29 @@ fn gallery(
     hits.stage = true;
 }
 
-fn selected(focused: bool, accent: Color) -> Style {
+pub(crate) fn selected(focused: bool, accent: Color, theme: Theme) -> Style {
     if focused {
-        Style::new().bg(accent).fg(BG).add_modifier(Modifier::BOLD)
+        Style::new()
+            .bg(accent)
+            .fg(theme.bg)
+            .add_modifier(Modifier::BOLD)
     } else {
-        Style::new().bg(PANEL).fg(FG)
+        Style::new().bg(theme.panel).fg(theme.fg)
     }
 }
 
 /// The search box: bordered when there is room, a single line otherwise.
-fn search_box(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut Hits) {
+fn search_box(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    accent: Color,
+    theme: Theme,
+    hits: &mut Hits,
+) {
     hits.search = area;
     let inner = if area.height >= 3 {
-        let border = if state.typing { accent } else { PANEL };
+        let border = if state.typing { accent } else { theme.panel };
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(border));
@@ -410,7 +479,7 @@ fn search_box(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mu
         spans.push(Span::styled(cursor, Style::new().fg(accent)));
         spans.push(Span::styled(
             Text::SearchPlaceholder.get(state.lang),
-            Style::new().fg(DIM),
+            Style::new().fg(theme.dim),
         ));
     } else {
         // Keep the end of a long text in view.
@@ -427,7 +496,7 @@ fn search_box(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mu
     f.render_widget(Paragraph::new(Line::from(spans)), inner);
 }
 
-fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut Hits) {
+fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, theme: Theme, hits: &mut Hits) {
     let focused = state.focus == Focus::Sidebar;
     let inner = panel(
         f,
@@ -435,6 +504,7 @@ fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut H
         Text::Library.get(state.lang).into(),
         focused,
         accent,
+        theme,
     );
     hits.sidebar = inner;
     for (i, s) in Section::ALL
@@ -452,29 +522,36 @@ fn sidebar(f: &mut Frame, area: Rect, state: &State, accent: Color, hits: &mut H
             "{} {} {}",
             if on { "▸" } else { " " },
             i + 1,
-            s.title(state.lang)
+            state.section_title(*s)
         );
         if *s == Section::Queue && !state.queue.entries.is_empty() {
             label = format!("{label} ({})", state.queue.entries.len());
         }
         let style = if on {
-            selected(focused, accent)
+            selected(focused, accent, theme)
         } else {
-            Style::new().fg(FG)
+            Style::new().fg(theme.fg)
         };
         f.render_widget(Paragraph::new(label).style(style), row);
     }
 }
 
 /// Keeps the cursor inside the visible window.
-fn follow(scroll: usize, cursor: usize, rows: usize, len: usize) -> usize {
+pub(crate) fn follow(scroll: usize, cursor: usize, rows: usize, len: usize) -> usize {
     // Row 1 may sit under a header, which should stay visible.
     let top = if cursor <= 1 { 0 } else { cursor };
     let scroll = scroll.min(top).max((cursor + 1).saturating_sub(rows));
     scroll.min(len.saturating_sub(rows))
 }
 
-fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut Hits) {
+fn list(
+    f: &mut Frame,
+    area: Rect,
+    state: &mut State,
+    accent: Color,
+    theme: Theme,
+    hits: &mut Hits,
+) {
     let focused = state.focus == Focus::List && !state.typing;
     let title = if state.section == Section::Queue {
         Text::Queue.get(state.lang).to_string()
@@ -486,7 +563,7 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
             .collect::<Vec<_>>()
             .join(" › ")
     };
-    let inner = panel(f, area, title, focused, accent);
+    let inner = panel(f, area, title, focused, accent, theme);
     hits.list = inner;
     let rows = usize::from(inner.height);
     state.page_rows = rows;
@@ -503,7 +580,7 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
     if state.section == Section::Queue {
         let len = state.queue.entries.len();
         if len == 0 {
-            text(f, inner, Text::QueueEmpty.get(state.lang), DIM, true);
+            text(f, inner, Text::QueueEmpty.get(state.lang), theme.dim, true);
             return;
         }
         state.queue_scroll = follow(state.queue_scroll, state.queue_cursor, rows, len);
@@ -518,7 +595,7 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
             .take(rows);
         for (n, (i, e)) in visible.enumerate() {
             let now = playing.as_ref().is_some_and(|(t, _)| *t == e.token);
-            let style = (i == state.queue_cursor).then(|| selected(focused, accent));
+            let style = (i == state.queue_cursor).then(|| selected(focused, accent, theme));
             row(
                 f,
                 line(n),
@@ -527,6 +604,7 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
                 now,
                 style,
                 accent,
+                theme,
                 state.lang,
             );
         }
@@ -539,14 +617,14 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
     };
     let items: &Items = match &page.content {
         Load::Ready(items) => items,
-        Load::Loading => return text(f, inner, Text::Loading.get(lang), DIM, true),
+        Load::Loading => return text(f, inner, Text::Loading.get(lang), theme.dim, true),
         Load::Failed(e) => {
             let message = format!("✖ {e}\n{}", Text::RetryHint.get(lang));
-            return text(f, inner, message, ERROR, true);
+            return text(f, inner, message, theme.error, true);
         }
     };
     if items.is_empty() {
-        return text(f, inner, Text::NoResults.get(lang), DIM, true);
+        return text(f, inner, Text::NoResults.get(lang), theme.dim, true);
     }
     page.scroll = follow(page.scroll, page.cursor, rows, items.len());
     hits.scroll = page.scroll;
@@ -556,8 +634,8 @@ fn list(f: &mut Frame, area: Rect, state: &mut State, accent: Color, hits: &mut 
         let Some(item) = items.row(i) else { break };
         let now =
             matches!(item, Row::Song(s) if playing.as_ref().is_some_and(|(_, id)| *id == s.id));
-        let style = (i == page.cursor).then(|| selected(focused, accent));
-        row(f, line(n), item, None, now, style, accent, lang);
+        let style = (i == page.cursor).then(|| selected(focused, accent, theme));
+        row(f, line(n), item, None, now, style, accent, theme, lang);
     }
 }
 
@@ -570,12 +648,13 @@ fn row(
     playing: bool,
     style: Option<Style>,
     accent: Color,
+    theme: Theme,
     lang: Lang,
 ) {
     let dim = if style.is_some() {
         Style::new()
     } else {
-        Style::new().fg(DIM)
+        Style::new().fg(theme.dim)
     };
     let main = if playing && style.is_none() {
         Style::new().fg(accent).add_modifier(Modifier::BOLD)
@@ -606,6 +685,8 @@ fn row(
             vec![Span::raw(p.name.clone())],
             p.song_count.map(|n| song_count(lang, n)),
         ),
+        Row::MusicFolder(m) => (vec![Span::raw(format!("{}/", m.name))], None),
+        Row::Folder(d) => (vec![Span::raw(format!("{}/", d.name))], None),
         Row::Song(s) => {
             let n = number.or(s.track.map(|t| t as usize));
             let mut spans = vec![
@@ -643,7 +724,7 @@ fn fit(mut s: String, width: u16) -> String {
 }
 
 /// [`fit`] for a line of differently styled parts.
-fn fit_line(spans: Vec<Span<'_>>, width: u16) -> Line<'_> {
+pub(crate) fn fit_line(spans: Vec<Span<'_>>, width: u16) -> Line<'_> {
     let line = Line::from(spans);
     if line.width() <= usize::from(width) {
         return line;
@@ -668,10 +749,10 @@ fn fit_line(spans: Vec<Span<'_>>, width: u16) -> Line<'_> {
     Line::from(kept)
 }
 
-fn details(state: &State, accent: Color, width: u16) -> Vec<Line<'static>> {
+fn details(state: &State, accent: Color, theme: Theme, width: u16) -> Vec<Line<'static>> {
     let Some(s) = current_song(state) else {
         let nothing = Text::NothingPlaying.get(state.lang);
-        return vec![Line::styled(nothing, Style::new().fg(DIM))];
+        return vec![Line::styled(nothing, Style::new().fg(theme.dim))];
     };
     let year = s.year.map(|y| format!(" · {y}")).unwrap_or_default();
     vec![
@@ -685,17 +766,19 @@ fn details(state: &State, accent: Color, width: u16) -> Vec<Line<'static>> {
                 format!("{}{year}", s.album.clone().unwrap_or_default()),
                 width,
             ),
-            Style::new().fg(DIM),
+            Style::new().fg(theme.dim),
         ),
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn now_playing(
     f: &mut Frame,
     area: Rect,
     state: &State,
     view: &mut View<'_>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
     let inner = panel(
@@ -704,6 +787,7 @@ fn now_playing(
         Text::NowPlaying.get(state.lang).into(),
         state.focus == Focus::Now,
         accent,
+        theme,
     );
     hits.now = inner;
     let cover_rows = if state.hide_cover {
@@ -724,21 +808,23 @@ fn now_playing(
     }
     let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
     f.render_widget(
-        Paragraph::new(details(state, accent, info.width)).centered(),
+        Paragraph::new(details(state, accent, theme, info.width)).centered(),
         info,
     );
     view.analyser
-        .draw(f.buffer_mut(), spectrum, viz(state), accent);
+        .draw(f.buffer_mut(), spectrum, viz(state), accent, theme.fg);
 }
 
 /// The stage as a backdrop, the cover framed at the left, the character in the
 /// free space to its right and the visualiser along the bottom.
+#[allow(clippy::too_many_arguments)]
 fn full_screen(
     f: &mut Frame,
     area: Rect,
     state: &State,
     view: &mut View<'_>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
     let band = if viz(state) == Viz::Off {
@@ -781,13 +867,17 @@ fn full_screen(
     hits.stage = true;
 
     f.render_widget(Clear, framed);
-    f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), framed);
+    f.render_widget(
+        Block::new().style(Style::new().bg(theme.bg).fg(theme.fg)),
+        framed,
+    );
     let inner = panel(
         f,
         framed,
         Text::NowPlayingClose.get(state.lang).into(),
         true,
         accent,
+        theme,
     );
     let [cover, info] =
         Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).areas(inner);
@@ -801,19 +891,21 @@ fn full_screen(
     }
     let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
     f.render_widget(
-        Paragraph::new(details(state, accent, info.width)).centered(),
+        Paragraph::new(details(state, accent, theme, info.width)).centered(),
         info,
     );
     view.analyser
-        .draw(f.buffer_mut(), spectrum, viz(state), accent);
+        .draw(f.buffer_mut(), spectrum, viz(state), accent, theme.fg);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bottom(
     f: &mut Frame,
     area: Rect,
     state: &State,
     view: &View<'_>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
     let [title, progress, options] = Layout::vertical([
@@ -837,22 +929,22 @@ fn bottom(
                 Style::new().add_modifier(Modifier::BOLD),
             ));
             if let Some(a) = &s.artist {
-                spans.push(Span::styled(format!(" — {a}"), Style::new().fg(DIM)));
+                spans.push(Span::styled(format!(" — {a}"), Style::new().fg(theme.dim)));
             }
         }
         None => spans.push(Span::styled(
             Text::Stopped.get(state.lang),
-            Style::new().fg(DIM),
+            Style::new().fg(theme.dim),
         )),
     }
     f.render_widget(Paragraph::new(fit_line(spans, title.width)), title);
-    progress_row(f, progress, state, view.waveform, accent, hits);
+    progress_row(f, progress, state, view.waveform, accent, theme, hits);
 
     if state.typing {
         text(f, options, Text::TypingHint.get(state.lang), accent, false);
         return;
     }
-    options_row(f, options, area.width, state, view, accent, hits);
+    options_row(f, options, area.width, state, view, accent, theme, hits);
 }
 
 /// Elapsed time, the seek bar and the duration.
@@ -862,6 +954,7 @@ fn progress_row(
     state: &State,
     wave: Option<&Waveform>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
     let [elapsed, track, total] = Layout::horizontal([
@@ -885,16 +978,27 @@ fn progress_row(
         f,
         last(elapsed),
         format!(" {:>5} ", clock(state.status.position)),
-        DIM,
+        theme.dim,
         false,
     );
-    text(f, last(total), format!(" {}", clock(duration)), DIM, false);
-    let rest = if wave.is_some() { DIM } else { PANEL };
+    text(
+        f,
+        last(total),
+        format!(" {}", clock(duration)),
+        theme.dim,
+        false,
+    );
+    let rest = if wave.is_some() {
+        theme.dim
+    } else {
+        theme.panel
+    };
     wave::draw(f.buffer_mut(), track, wave, ratio, accent, rest);
     hits.progress = track;
 }
 
 /// Volume, modes, format and the small spectrum.
+#[allow(clippy::too_many_arguments)]
 fn options_row(
     f: &mut Frame,
     options: Rect,
@@ -902,15 +1006,19 @@ fn options_row(
     state: &State,
     view: &View<'_>,
     accent: Color,
+    theme: Theme,
     hits: &mut Hits,
 ) {
     let song = current_song(state);
-    let [left, spectrum, hint] = Layout::horizontal([
+    let button = Text::SettingsButton.get(state.lang);
+    let [left, spectrum, gear, hint] = Layout::horizontal([
         Constraint::Min(0),
         Constraint::Length(if screen >= 90 { 24 } else { 12 }),
+        Constraint::Length(Line::raw(button).width() as u16),
         Constraint::Length(9),
     ])
     .areas(options);
+    hits.settings_button = gear;
     let volume = format!(
         " vol {:>3} % ",
         (state.status.volume * 100.0).round() as u32
@@ -919,7 +1027,7 @@ fn options_row(
         width: (volume.len() as u16).min(left.width),
         ..left
     };
-    let on = |active: bool| Style::new().fg(if active { accent } else { DIM });
+    let on = |active: bool| Style::new().fg(if active { accent } else { theme.dim });
     let repeat = match state.queue.repeat {
         Repeat::Off => Text::RepeatOff,
         Repeat::All => Text::RepeatAll,
@@ -945,7 +1053,7 @@ fn options_row(
         Span::raw(volume),
         Span::styled(shuffle_label, on(state.queue.shuffle)),
         Span::styled(repeat_label, on(state.queue.repeat != Repeat::Off)),
-        Span::styled(format!("  {format}"), Style::new().fg(DIM)),
+        Span::styled(format!("  {format}"), Style::new().fg(theme.dim)),
     ]);
     f.render_widget(Paragraph::new(fit_line(line.spans, left.width)), left);
     let mini = if viz(state) == Viz::Off {
@@ -953,8 +1061,10 @@ fn options_row(
     } else {
         Viz::Spectrum
     };
-    view.analyser.draw(f.buffer_mut(), spectrum, mini, accent);
-    text(f, hint, Text::HelpHint.get(state.lang), DIM, false);
+    view.analyser
+        .draw(f.buffer_mut(), spectrum, mini, accent, theme.fg);
+    text(f, gear, button, theme.dim, false);
+    text(f, hint, Text::HelpHint.get(state.lang), theme.dim, false);
 }
 
 /// Where a label of `width` columns starts, `at` columns into `row`, clipped to it.
@@ -971,7 +1081,7 @@ fn label_rect(row: Rect, at: usize, label: &str) -> Rect {
 }
 
 /// Draws the messages and returns where they are.
-fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color) -> Vec<Rect> {
+fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color, theme: Theme) -> Vec<Rect> {
     let mut used = Vec::new();
     for (i, t) in state.toasts.iter().enumerate() {
         let columns = Line::raw(t.text.as_str())
@@ -987,14 +1097,14 @@ fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color) -> Vec<Rect> 
         };
         used.push(area);
         f.render_widget(Clear, area);
-        let style = Style::new().bg(PANEL).fg(accent);
+        let style = Style::new().bg(theme.panel).fg(accent);
         let message = fit(t.text.clone(), width.saturating_sub(4));
         f.render_widget(Paragraph::new(format!("  {message}  ")).style(style), area);
     }
     used
 }
 
-fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
+fn help(f: &mut Frame, area: Rect, state: &State, accent: Color, theme: Theme) {
     // As many columns as it takes for every key to be listed.
     let rows = usize::from(area.height.saturating_sub(2)).max(1);
     let columns = keys::BINDINGS.len().div_ceil(rows).max(1);
@@ -1008,13 +1118,17 @@ fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
         height,
     };
     f.render_widget(Clear, popup);
-    f.render_widget(Block::new().style(Style::new().bg(BG).fg(FG)), popup);
+    f.render_widget(
+        Block::new().style(Style::new().bg(theme.bg).fg(theme.fg)),
+        popup,
+    );
     let inner = panel(
         f,
         popup,
         Text::HelpTitle.get(state.lang).into(),
         true,
         accent,
+        theme,
     );
     let areas = Layout::horizontal(vec![Constraint::Fill(1); columns]).split(inner);
     for (chunk, column) in keys::BINDINGS.chunks(per).zip(areas.iter()) {
@@ -1036,7 +1150,7 @@ fn help(f: &mut Frame, area: Rect, state: &State, accent: Color) {
                     } else {
                         Text::SidebarVisible
                     };
-                    spans.push(Span::styled(on.get(state.lang), Style::new().fg(DIM)));
+                    spans.push(Span::styled(on.get(state.lang), Style::new().fg(theme.dim)));
                 }
                 fit_line(spans, room)
             })

@@ -112,7 +112,7 @@ fn silence_decays_to_nothing() {
 fn drawn(analyser: &Analyser, width: u16, height: u16, mode: Viz) -> Buffer {
     let area = Rect::new(0, 0, width, height);
     let mut buf = Buffer::empty(area);
-    analyser.draw(&mut buf, area, mode, COLOUR);
+    analyser.draw(&mut buf, area, mode, COLOUR, Color::White);
     buf
 }
 

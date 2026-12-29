@@ -65,6 +65,28 @@ La contraseña se busca en este orden: variable `AIRSONIC_PASSWORD`,
 Las variables `AIRSONIC_URL` y `AIRSONIC_USER` reemplazan los valores del
 archivo.
 
+En el mismo archivo, la tabla `[state]` guarda lo que la interfaz recuerda entre
+sesiones (volumen, paneles, carpetas ocultas, etc.). El programa solo toca sus
+propias claves, así que los comentarios se conservan. Si quedaba un
+`preferences.toml` de una versión anterior, se copia ahí y se renombra a
+`preferences.toml.bak`.
+
+El tema de colores se elige en el panel de ajustes (`o`) o con
+`theme = "nombre"` dentro de `[state]`. Vienen `mocha` (el de siempre), `latte`
+(claro) y `high-contrast`. Para agregar otros, poné archivos `.toml` en
+`~/.config/airsonic-cli/themes/`; se leen al arrancar, y uno con el nombre de un
+tema incluido lo reemplaza:
+
+```toml
+name = "mi-tema"
+bg = "#11111b"      # fondo
+panel = "#313244"   # bordes y fila seleccionada
+fg = "#cdd6f4"      # texto
+dim = "#7f849c"     # texto secundario
+error = "#f38ba8"   # errores
+accent = "#89b4fa"  # acento cuando no hay carátula
+```
+
 La interfaz y los mensajes están en español e inglés. El idioma sale de
 `--lang es|en`; si no, de `language = "en"` en `config.toml` (antes de
 `[server]`); si no, de `LC_ALL`, `LC_MESSAGES` o `LANG`: español si empiezan
@@ -85,12 +107,14 @@ con `es`, inglés en cualquier otro caso.
 | `z` `r` | Mezcla / repetición |
 | `a` `A` | Encolar al final / reproducir a continuación |
 | `/` | Buscar |
+| `B` | Navegar por etiquetas o por carpetas (la elección con `B` se recuerda); `Retroceso` sube de carpeta |
 | `t` `e` `c` | Mostrar u ocultar biblioteca / escenario / carátula |
 | `v` | Cambiar visualizador |
 | `m` `M` | Galería de arte / otro arte al azar |
 | `b` | Modo ambiente |
 | `x` | Animaciones: completas, reducidas o apagadas |
 | `F` `V` | Pantalla completa |
+| `o` | Ajustes (también con un clic en «⚙ ajustes»): `Enter`, `Espacio` o clic cambian la opción |
 | `?` `q` | Ayuda / salir |
 
 `NO_MOTION=1` arranca con las animaciones apagadas. En modo «reducidas» no

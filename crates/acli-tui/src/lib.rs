@@ -4,9 +4,11 @@ mod art;
 mod cover;
 mod keys;
 mod memory;
+mod panel;
 mod prompt;
 mod stage;
 mod terminal;
+mod theme;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -25,8 +27,8 @@ use std::{
 use acli_app::{ALBUM_PAGE, Action, Effect, Focus, Items, Motion, Msg, Request, State, update};
 use acli_art::Mood;
 use acli_domain::{
-    AlbumOrder, CoverId, MusicSource, PlayState, Player, PlayerEvent, SearchResults, Song,
-    SourceError, Track,
+    AlbumOrder, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent, SearchResults,
+    Song, SourceError, Track, unknown_theme,
 };
 use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -55,7 +57,7 @@ enum Reply {
     Encoded(String, Size, Option<Protocol>),
 }
 
-pub use memory::Memory;
+pub use memory::{About, Memory};
 pub use prompt::read_hidden;
 pub use terminal::run;
 
@@ -107,13 +109,14 @@ struct Shell {
     fetching: usize,
     /// The server could not be reached the last time.
     offline: bool,
-    /// The terminal has the keyboard; nothing animates otherwise.
-    focused: bool,
     /// Queue entry the stage last reacted to.
     on_stage: Option<u64>,
     /// Column of the seek bar while it is being dragged.
     dragging: Option<u16>,
     keeper: Option<memory::Keeper>,
+    /// Shown in the settings panel.
+    about: About,
+    themes: theme::Themes,
     /// The time of the current turn, as told by the input.
     now: Instant,
     started: Instant,
@@ -133,6 +136,8 @@ impl Shell {
             .map(|d| d.as_nanos() as u64);
         state.queue.set_seed(seed.unwrap_or(1));
         state.status = player.status();
+        let themes = theme::Themes::default();
+        state.themes = themes.names();
         if !warnings.is_empty() {
             update(&mut state, Msg::Notice(warnings.join(" · ")));
         }
@@ -140,7 +145,6 @@ impl Shell {
             scenery,
             fetching: 0,
             offline: false,
-            focused: true,
             on_stage: None,
             dragging: None,
             source,
@@ -157,6 +161,8 @@ impl Shell {
             last_click: None,
             remote: None,
             keeper: None,
+            about: About::default(),
+            themes,
             now,
             started: now,
         }
@@ -172,6 +178,18 @@ impl Shell {
         if memory.still {
             self.state.motion = Motion::Off;
         }
+        self.about = memory.about.clone();
+        self.themes.add(&memory.themes);
+        self.state.themes = self.themes.names();
+        let mut warnings = memory.warnings.clone();
+        if let Some(name) = &settings.theme
+            && name != self.state.theme_name()
+        {
+            warnings.push(unknown_theme(self.state.lang, name));
+        }
+        for warning in warnings {
+            update(&mut self.state, Msg::Notice(warning));
+        }
         self.keeper = Some(memory::Keeper::new(memory));
     }
 
@@ -183,14 +201,15 @@ impl Shell {
     }
 
     fn dispatch(&mut self, msg: Msg) {
+        let motion = self.state.motion;
+        for effect in update(&mut self.state, msg) {
+            self.execute(effect);
+        }
         // Choosing a level replaces the one forced from outside.
-        if matches!(msg, Msg::Action(Action::CycleMotion))
+        if motion != self.state.motion
             && let Some(keeper) = &mut self.keeper
         {
             keeper.forced = false;
-        }
-        for effect in update(&mut self.state, msg) {
-            self.execute(effect);
         }
         self.scenery.sync(self.state.gallery.as_mut());
         self.scenery.animate(self.state.motion);
@@ -223,12 +242,13 @@ impl Shell {
             Effect::Fetch(generation, request) => {
                 let source = Arc::clone(&self.source);
                 let replies = self.replies.0.clone();
+                let lang = self.state.lang;
                 self.pending += 1;
                 self.fetching += 1;
                 self.runtime.spawn(async move {
                     let result = fetch(source.as_ref(), request).await;
                     let lost = matches!(result, Err(SourceError::Network(_)));
-                    let result = result.map_err(|e| e.to_string());
+                    let result = result.map_err(|e| e.message(lang));
                     let _ = replies.send(Reply::Loaded(generation, result, lost));
                 });
             }
@@ -244,6 +264,7 @@ impl Shell {
             Effect::Volume(v) => self.player.set_volume(v),
             Effect::SelectArt(tab, index) => self.scenery.confirm(tab, index),
             Effect::ShuffleArt => self.scenery.shuffle(),
+            Effect::CycleArt(tab) => self.scenery.cycle(tab),
         }
     }
 
@@ -398,7 +419,7 @@ impl Shell {
         let stage = self.hits.stage;
         let motion = self.state.motion;
         let visualising = self.state.viz != acli_app::Viz::Off && sound;
-        let animating = self.focused && motion != Motion::Off && (stage || visualising);
+        let animating = motion != Motion::Off && (stage || visualising);
         let frame = match (stage, motion) {
             (false, _) => FRAME,
             (true, Motion::Reduced) if !visualising => CALM_FRAME,
@@ -484,6 +505,8 @@ impl Shell {
             analyser: &self.analyser,
             scenery: &mut self.scenery,
             waveform: waveform.as_deref(),
+            about: &self.about,
+            theme: self.themes.get(self.state.theme_name()),
         };
         let mut hits = ui::Hits::default();
         terminal
@@ -496,7 +519,11 @@ impl Shell {
     fn input(&mut self, event: Event) -> bool {
         match event {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
-                let action = keys::action(k, self.state.typing, self.state.help);
+                let mut action = keys::action(k, self.state.typing, self.state.help);
+                // In the settings panel Space changes the row, as Enter does.
+                if let (Some(row), Some(Action::PlayPause)) = (self.state.settings_panel, action) {
+                    action = Some(Action::SettingsActivate(row));
+                }
                 if let Some(a) = action {
                     self.dispatch(Msg::Action(a));
                 }
@@ -504,10 +531,8 @@ impl Shell {
             }
             Event::Mouse(m) => self.mouse(m),
             Event::Resize(..) => true,
-            Event::FocusGained | Event::FocusLost => {
-                self.focused = event == Event::FocusGained;
-                self.focused
-            }
+            // The animations keep running whether or not the window has focus.
+            Event::FocusGained | Event::FocusLost => false,
             _ => false,
         }
     }
@@ -526,6 +551,7 @@ impl Shell {
         }
         let hits = &self.hits;
         let action = match m.kind {
+            _ if self.state.settings_panel.is_some() => panel::click(m, at, hits),
             _ if self.state.gallery.is_some() => {
                 gallery_click(m, at, hits, &mut self.last_click, self.now)
             }
@@ -559,6 +585,8 @@ impl Shell {
                     Some(Action::Shuffle)
                 } else if hits.repeat.contains(at) {
                     Some(Action::Repeat)
+                } else if hits.settings_button.contains(at) {
+                    Some(Action::OpenSettings)
                 } else if hits.list.contains(at) {
                     let row = hits.scroll + usize::from(at.y - hits.list.y);
                     if hits.below_rows(row) {
@@ -654,5 +682,22 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
             let found: SearchResults = source.search(&q).await?;
             Items::Search(found)
         }
+        Request::MusicFolders => Items::MusicFolders(source.music_folders().await?),
+        Request::FolderIndex(id) => Items::Directory(source.folder_index(Some(&id)).await?),
+        Request::Directory(id) => Items::Directory(source.directory(&id).await?),
+        Request::FolderSongs(id) => Items::Songs(folder_songs(source, id).await?),
     })
+}
+
+/// The songs under a folder: its own first, then each subfolder's in order.
+async fn folder_songs(source: &dyn MusicSource, id: FolderId) -> Result<Vec<Song>, SourceError> {
+    let mut songs = Vec::new();
+    let mut pending = vec![id];
+    while let Some(id) = pending.pop() {
+        let directory = source.directory(&id).await?;
+        songs.extend(directory.songs);
+        // Reversed, so the first subfolder is taken next.
+        pending.extend(directory.folders.into_iter().rev().map(|f| f.id));
+    }
+    Ok(songs)
 }

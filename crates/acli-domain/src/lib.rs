@@ -3,12 +3,16 @@
 mod i18n;
 mod model;
 mod player;
+mod reason;
 mod source;
+mod theme;
 
 pub use i18n::*;
 pub use model::*;
 pub use player::*;
+pub use reason::*;
 pub use source::*;
+pub use theme::*;
 
 #[cfg(test)]
 mod tests;

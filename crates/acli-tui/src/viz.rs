@@ -164,20 +164,20 @@ impl Analyser {
         }
     }
 
-    /// Draws the chosen visualiser into `area`.
-    pub(crate) fn draw(&self, buf: &mut Buffer, area: Rect, mode: Viz, colour: Color) {
+    /// Draws the chosen visualiser into `area`; `peak` marks the falling tops.
+    pub(crate) fn draw(&self, buf: &mut Buffer, area: Rect, mode: Viz, colour: Color, peak: Color) {
         if area.is_empty() {
             return;
         }
         match mode {
-            Viz::Spectrum => self.bars(buf, area, colour, false),
-            Viz::Mirror => self.bars(buf, area, colour, true),
+            Viz::Spectrum => self.bars(buf, area, (colour, peak), false),
+            Viz::Mirror => self.bars(buf, area, (colour, peak), true),
             Viz::Scope => self.scope(buf, area, colour),
             Viz::Off => {}
         }
     }
 
-    fn bars(&self, buf: &mut Buffer, area: Rect, colour: Color, mirror: bool) {
+    fn bars(&self, buf: &mut Buffer, area: Rect, (colour, top): (Color, Color), mirror: bool) {
         let (width, gap) = if area.width >= 90 { (2, 1) } else { (1, 0) };
         // Columns share the whole width, so some bars are one cell wider.
         let span = usize::from(area.width + gap);
@@ -209,7 +209,7 @@ impl Analyser {
                         if fill > 0 {
                             cell.set_char(BLOCKS[fill]).set_fg(colour);
                         } else if !mirrored && peak >= 8 && peak / 8 == row {
-                            cell.set_char('▁').set_fg(Color::Rgb(205, 214, 244));
+                            cell.set_char('▁').set_fg(top);
                         }
                     }
                     if mirrored
