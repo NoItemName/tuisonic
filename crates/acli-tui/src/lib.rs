@@ -832,6 +832,12 @@ impl Shell {
                     Some(Action::Shuffle)
                 } else if hits.repeat.contains(at) {
                     Some(Action::Repeat)
+                } else if hits.previous.contains(at) {
+                    Some(Action::Previous)
+                } else if hits.play_pause.contains(at) {
+                    Some(Action::PlayPause)
+                } else if hits.next.contains(at) {
+                    Some(Action::Next)
                 } else if hits.settings_button.contains(at) {
                     Some(Action::OpenSettings)
                 } else if hits.scan.contains(at) {

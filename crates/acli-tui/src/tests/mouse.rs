@@ -416,3 +416,30 @@ fn the_settings_say_when_there_are_no_folders() {
     ui.ms(500);
     assert!(ui.screen().contains("No hay carpetas"), "{}", ui.screen());
 }
+
+#[test]
+fn the_transport_buttons_take_the_mouse() {
+    let mut ui = Ui::new(100, 30);
+    ui.play();
+    let (previous, play, next) = (
+        ui.shell.hits.previous,
+        ui.shell.hits.play_pause,
+        ui.shell.hits.next,
+    );
+    assert!(previous.width > 0 && play.width > 0 && next.width > 0);
+    assert!(previous.x < play.x && play.x < next.x, "{}", ui.screen());
+    assert!(ui.line(play.y).contains('⏸'), "{}", ui.screen());
+
+    let starts = ui.player.count("play");
+    click(&mut ui, Position::new(next.x + 1, next.y));
+    assert!(ui.player.count("play") > starts, "{}", ui.screen());
+
+    let starts = ui.player.count("play");
+    click(&mut ui, Position::new(previous.x + 1, previous.y));
+    assert!(ui.player.count("play") > starts, "{}", ui.screen());
+
+    click(&mut ui, Position::new(play.x + 1, play.y));
+    assert!(ui.line(play.y).contains('▶'), "{}", ui.screen());
+    click(&mut ui, Position::new(play.x + 1, play.y));
+    assert!(ui.line(play.y).contains('⏸'), "{}", ui.screen());
+}

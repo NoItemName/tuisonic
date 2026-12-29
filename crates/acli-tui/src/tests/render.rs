@@ -75,7 +75,9 @@ fn long_texts_end_with_an_ellipsis() {
         let mut ui = playing_long(w, h);
         // The bar under the panels.
         let title = ui.find(" ▶ Canción").y;
-        assert!(ui.line(title).trim_end().ends_with('…'), "{}", ui.screen());
+        // The transport buttons stay at its end, after the cut.
+        let line = ui.line(title);
+        assert!(line.contains('…') && line.contains('⏭'), "{}", ui.screen());
         // The list row, up to its duration.
         let row = ui.text_in(ui.shell.hits.list);
         let row = row.lines().next().unwrap();

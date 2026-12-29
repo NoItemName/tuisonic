@@ -51,6 +51,12 @@ pub(crate) struct Hits {
     pub(crate) shuffle: Rect,
     /// Repeat toggle.
     pub(crate) repeat: Rect,
+    /// Previous track button.
+    pub(crate) previous: Rect,
+    /// Play or pause button.
+    pub(crate) play_pause: Rect,
+    /// Next track button.
+    pub(crate) next: Rect,
     /// Gallery tab labels.
     pub(crate) tabs: [Rect; 2],
     /// Button that opens the settings panel.
@@ -1150,7 +1156,10 @@ fn bottom(
             Style::new().fg(theme.dim),
         )),
     }
-    f.render_widget(Paragraph::new(fit_line(spans, title.width)), title);
+    let [words, buttons] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(9)]).areas(title);
+    f.render_widget(Paragraph::new(fit_line(spans, words.width)), words);
+    transport(f, buttons, state, accent, theme, hits);
     progress_row(f, progress, state, view.waveform, accent, theme, hits);
 
     if state.typing {
@@ -1158,6 +1167,29 @@ fn bottom(
         return;
     }
     options_row(f, options, area.width, state, view, accent, theme, hits);
+}
+
+/// Previous, play or pause and next, at the end of the title row.
+fn transport(
+    f: &mut Frame,
+    area: Rect,
+    state: &State,
+    accent: Color,
+    theme: Theme,
+    hits: &mut Hits,
+) {
+    let [previous, play, next] = Layout::horizontal([Constraint::Length(3); 3]).areas(area);
+    let toggle = if matches!(state.status.state, PlayState::Playing) {
+        "⏸"
+    } else {
+        "▶"
+    };
+    text(f, previous, "⏮", theme.fg, true);
+    text(f, play, toggle, accent, true);
+    text(f, next, "⏭", theme.fg, true);
+    hits.previous = previous;
+    hits.play_pause = play;
+    hits.next = next;
 }
 
 /// Elapsed time, the seek bar and the duration.
