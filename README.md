@@ -148,6 +148,26 @@ búsqueda, reproducir un resultado, volumen, tema y escena. En Claude Code:
 claude mcp add airsonic -- airsonic-cli mcp
 ```
 
+En opencode, en `~/.config/opencode/opencode.json` o en el `opencode.json` de un
+proyecto:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "airsonic": {
+      "type": "local",
+      "command": ["airsonic-cli", "mcp"],
+      "enabled": true,
+      "timeout": 50000
+    }
+  }
+}
+```
+
+El `timeout` (en milisegundos) hace falta porque opencode espera 5 segundos si no
+se indica otro, y una búsqueda en un servidor lento puede tardar más.
+
 `search` muestra los resultados en pantalla y los devuelve como JSON: hasta 20
 canciones (`id`, `title`, `artist`, `album`, `duration_seconds`), 10 álbumes
 (`id`, `name`, `artist`) y 10 artistas (`id`, `name`). Los ids llevan el tipo
