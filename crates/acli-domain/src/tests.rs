@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use crate::{
     Album, AlbumId, AlbumOrder, ArtistId, CoverId, Directory, Folder, FolderId, Lang, PlayState,
-    Player, PlayerStatus, PlaylistId, Reason, SecretUrl, SongId, SourceError, Track, Waveform,
+    Player, PlayerStatus, PlaylistId, Reason, SecretUrl, Song, SongId, SourceError, Track,
+    Waveform,
 };
 
 const SECRET: &str = "https://music.example.test/rest/stream?u=sesame&t=abc&s=xyz";
@@ -260,4 +261,52 @@ fn directories_are_merged_by_name_keeping_one_of_each_id() {
     let ids: Vec<_> = merged.folders.iter().map(|f| f.id.as_str()).collect();
     // Equal names keep the order the roots came in.
     assert_eq!(ids, ["2", "3", "1"]);
+}
+
+#[test]
+fn joined_folders_keep_each_songs_block_in_order() {
+    let folder = |id: &str, name: &str| Folder {
+        id: FolderId(id.into()),
+        name: name.into(),
+        artist: None,
+        cover: None,
+        mark: Default::default(),
+    };
+    let song = |id: &str, title: &str| Song {
+        id: SongId(id.into()),
+        title: title.into(),
+        artist: None,
+        album: None,
+        album_id: None,
+        cover: None,
+        track: None,
+        disc: None,
+        year: None,
+        duration: None,
+        suffix: None,
+        bit_rate: None,
+        replay_gain: Default::default(),
+        artist_id: None,
+        mark: Default::default(),
+    };
+    let holding = |folders: Vec<Folder>, songs: Vec<Song>| Directory {
+        folders,
+        songs,
+        ..Default::default()
+    };
+    let joined = Directory::joined(vec![
+        holding(
+            vec![folder("1", "beta")],
+            vec![song("s1", "Zeta"), song("s2", "Alfa")],
+        ),
+        holding(
+            vec![folder("2", "Alfa"), folder("1", "beta")],
+            vec![song("s3", "Beta"), song("s1", "Zeta")],
+        ),
+    ]);
+    let ids: Vec<_> = joined.folders.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["2", "1"]);
+    let titles: Vec<_> = joined.songs.iter().map(|s| s.title.as_str()).collect();
+    // Not sorted by title: the first folder's songs come first, then the next's.
+    assert_eq!(titles, ["Zeta", "Alfa", "Beta"]);
 }

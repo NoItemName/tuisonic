@@ -983,7 +983,7 @@ async fn merged_index(
 }
 
 /// What a group of folders holds, as if it were one folder: the contents of
-/// each member, merged by id.
+/// each member, in turn.
 async fn group_contents(
     source: &dyn MusicSource,
     folders: Vec<Folder>,
@@ -992,7 +992,7 @@ async fn group_contents(
     for folder in folders {
         found.push(source.directory(&folder.id).await?);
     }
-    Ok(Directory::merged(found, &[]))
+    Ok(Directory::joined(found))
 }
 
 /// The songs under a folder: its own first, then each subfolder's in order.

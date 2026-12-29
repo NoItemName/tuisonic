@@ -161,6 +161,31 @@ impl Directory {
         all.songs.sort_by_cached_key(|s| s.title.to_lowercase());
         all
     }
+
+    /// The contents of folders that make up one: folders by name, songs kept
+    /// in the order of the folder they came from, each id once. Songs are not
+    /// re-sorted, so one folder's songs never mix with another's.
+    pub fn joined(found: Vec<Self>) -> Self {
+        let mut folders = HashSet::new();
+        let mut songs = HashSet::new();
+        let mut all = Self::default();
+        for directory in found {
+            all.folders.extend(
+                directory
+                    .folders
+                    .into_iter()
+                    .filter(|f| folders.insert(f.id.clone())),
+            );
+            all.songs.extend(
+                directory
+                    .songs
+                    .into_iter()
+                    .filter(|s| songs.insert(s.id.clone())),
+            );
+        }
+        all.folders.sort_by_cached_key(|f| f.name.to_lowercase());
+        all
+    }
 }
 
 /// An artist.
