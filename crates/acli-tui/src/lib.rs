@@ -139,6 +139,7 @@ impl Shell {
         let themes = theme::Themes::default();
         state.themes = themes.names();
         state.scenes = scenery.scene_names();
+        state.scene_shown = scenery.scene_shown();
         if !warnings.is_empty() {
             update(&mut state, Msg::Notice(warnings.join(" · ")));
         }
@@ -176,6 +177,7 @@ impl Shell {
         self.player.set_volume(settings.volume);
         self.scenery
             .pin([settings.character.as_deref(), settings.scene.as_deref()]);
+        self.show_scene();
         if memory.still {
             self.state.motion = Motion::Off;
         }
@@ -213,7 +215,13 @@ impl Shell {
             keeper.forced = false;
         }
         self.scenery.sync(self.state.gallery.as_mut());
+        self.show_scene();
         self.scenery.animate(self.state.motion);
+    }
+
+    /// Tells the state which scene the stage draws now.
+    fn show_scene(&mut self) {
+        self.state.scene_shown = self.scenery.scene_shown();
     }
 
     fn mood(&self) -> Mood {
@@ -411,6 +419,7 @@ impl Shell {
         if token.is_some() && token != self.on_stage {
             self.on_stage = token;
             self.scenery.shuffle();
+            self.show_scene();
             pace.dirty = true;
         }
         let mood = self.mood();

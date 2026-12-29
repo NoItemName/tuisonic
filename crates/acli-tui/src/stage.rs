@@ -81,6 +81,18 @@ impl Scenery {
         self.of(Kind::Scene).map(|e| e.name.clone()).collect()
     }
 
+    /// Name of the scene drawn now; `None` while a preview is open, since it
+    /// is not a choice yet, or when the scene is not in the library.
+    pub(crate) fn scene_shown(&self) -> Option<String> {
+        if self.saved.is_some() {
+            return None;
+        }
+        let name = self.stage.current(Kind::Scene)?;
+        self.of(Kind::Scene)
+            .any(|e| e.name == name)
+            .then(|| name.to_owned())
+    }
+
     fn of(&self, kind: Kind) -> impl Iterator<Item = &acli_art::Entry> {
         self.stage.entries().iter().filter(move |e| e.kind == kind)
     }

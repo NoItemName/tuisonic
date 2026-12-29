@@ -599,7 +599,10 @@ fn volume_theme_and_scene_are_confirmed() {
     desk.turn();
     assert_eq!(told(&reply), json!({"theme": "latte"}));
     let reply = desk.ask("set_scene", json!({"name": "mar"}));
-    assert_eq!(desk.turn(), [Action::SetScene(1)]);
+    assert_eq!(desk.apply(), [Action::SetScene(1)]);
+    // The interface tells what the stage shows once it has applied the change.
+    desk.state.scene_shown = Some("mar".into());
+    desk.publish();
     assert_eq!(told(&reply), json!({"scene": "mar"}));
 
     let reply = desk.ask("set_theme", json!({"name": "rosa"}));
@@ -630,6 +633,44 @@ fn volume_theme_and_scene_are_confirmed() {
         &desk.ask("set_scene", json!({"name": "mar"})),
         Text::NoStage,
     );
+}
+
+#[test]
+fn a_scene_is_confirmed_only_once_the_stage_shows_it() {
+    let mut desk = Desk::new(state());
+    let reply = desk.ask("set_scene", json!({"name": "mar"}));
+    assert_eq!(desk.apply(), [Action::SetScene(1)]);
+    desk.publish();
+    assert!(waiting(&reply), "not changed yet");
+    desk.state.scene_shown = Some("bosque".into());
+    desk.publish();
+    assert!(waiting(&reply), "another scene is on stage");
+    desk.state.scene_shown = None;
+    desk.publish();
+    assert!(waiting(&reply), "a preview or nothing is not a change");
+    desk.state.scene_shown = Some("mar".into());
+    desk.publish();
+    assert_eq!(told(&reply), json!({"scene": "mar"}));
+}
+
+#[test]
+fn a_scene_already_on_stage_is_confirmed_when_asked() {
+    let mut desk = Desk::new(state());
+    desk.state.scene_shown = Some("mar".into());
+    let reply = desk.ask("set_scene", json!({"name": "mar"}));
+    desk.turn();
+    assert_eq!(told(&reply), json!({"scene": "mar"}));
+}
+
+#[test]
+fn a_scene_that_never_shows_is_unconfirmed() {
+    let mut desk = Desk::new(state());
+    let reply = desk.ask("set_scene", json!({"name": "mar"}));
+    desk.turn();
+    desk.pass(ACT_LIMIT - Duration::from_millis(1));
+    assert!(waiting(&reply));
+    desk.pass(Duration::from_millis(1));
+    refused(&reply, Text::Unconfirmed);
 }
 
 #[test]

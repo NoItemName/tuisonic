@@ -534,8 +534,8 @@ fn check(state: &State, goal: &mut Goal) -> Option<Reply> {
         Goal::Theme(name) => {
             (state.theme_name() == name).then(|| Reply::ok(json!({"theme": name}).to_string()))
         }
-        // Pinned as soon as it is asked: the state has nothing more to show.
-        Goal::Scene(name) => Some(Reply::ok(json!({"scene": name}).to_string())),
+        Goal::Scene(name) => (state.scene_shown.as_deref() == Some(name.as_str()))
+            .then(|| Reply::ok(json!({"scene": name}).to_string())),
     }
 }
 

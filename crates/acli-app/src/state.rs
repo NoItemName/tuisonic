@@ -542,6 +542,9 @@ pub struct State {
     pub themes: Vec<String>,
     /// Names of the scenes the stage can show.
     pub scenes: Vec<String>,
+    /// Scene the stage shows now, as the interface reports it; `None` while
+    /// a gallery preview is open or when no scene is shown.
+    pub scene_shown: Option<String>,
     /// Generation of the roots asked for by the settings panel, while pending.
     pub folders_fetch: Option<u64>,
     /// The last search asked from outside.

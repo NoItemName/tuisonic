@@ -823,4 +823,47 @@ fn a_scene_chosen_by_position_is_pinned() {
     let last = scenes.len() - 1;
     ui.shell.dispatch(Msg::Action(Action::SetScene(last)));
     assert_eq!(ui.shell.scenery.pinned()[1].as_ref(), Some(&scenes[last]));
+    assert_eq!(ui.shell.state.scene_shown.as_ref(), Some(&scenes[last]));
+}
+
+#[test]
+fn the_scene_shown_is_the_one_drawn() {
+    let (mut ui, _) = recalled(Settings::default(), false);
+    let scenes = ui.shell.state.scenes.clone();
+    let last = scenes.len() - 1;
+    let shown = |ui: &Ui| ui.shell.state.scene_shown.clone();
+    assert!(
+        shown(&ui).is_some_and(|s| scenes.contains(&s)),
+        "random at start"
+    );
+
+    // A preview is on screen, not a choice.
+    ui.keys("m");
+    ui.key(KeyCode::Tab);
+    ui.keys("j");
+    ui.ms(1200);
+    assert_eq!(shown(&ui), None);
+    ui.key(KeyCode::Esc);
+    assert!(shown(&ui).is_some_and(|s| scenes.contains(&s)), "restored");
+
+    // Chosen by position, then back to random from the gallery.
+    ui.shell.dispatch(Msg::Action(Action::SetScene(last)));
+    assert_eq!(shown(&ui), Some(scenes[last].clone()));
+    ui.keys("m");
+    ui.key(KeyCode::Tab);
+    ui.keys("g");
+    ui.enter();
+    assert_eq!(ui.shell.scenery.pinned()[1], None);
+    assert!(
+        shown(&ui).is_some_and(|s| scenes.contains(&s)),
+        "random again"
+    );
+
+    // Remembered scenes are on stage from the start.
+    let settings = Settings {
+        scene: Some(scenes[last].clone()),
+        ..Settings::default()
+    };
+    let (ui, _) = recalled(settings, false);
+    assert_eq!(shown(&ui), Some(scenes[last].clone()));
 }
