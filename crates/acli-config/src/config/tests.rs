@@ -231,6 +231,21 @@ fn playback_is_optional_and_read() {
 }
 
 #[test]
+fn scrobbling_is_off_unless_asked_for_and_the_switch_wins() {
+    let none = crate::Preferences::default();
+    assert!(!parse_str("").expect("empty").start_scrobble(&none));
+    let config = parse_str("[playback]\nscrobble = true").expect("playback");
+    assert!(config.start_scrobble(&none));
+    let saved = crate::Preferences {
+        scrobble: Some(false),
+        ..none
+    };
+    assert!(!config.start_scrobble(&saved));
+    let error = parse_str("[playback]\nscrobble = \"yes\"").expect_err("type");
+    assert!(matches!(error, ConfigError::Parse { .. }), "{error:?}");
+}
+
+#[test]
 fn wrong_playback_settings_say_which() {
     use acli_domain::Lang;
     for (keys, word) in [

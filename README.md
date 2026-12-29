@@ -28,7 +28,11 @@ Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Ver el
 - Control por D-Bus (MPRIS): reproducir, pausar, siguiente, anterior, posición
   y volumen.
 - Mouse: clic, doble clic, rueda y forma de onda.
-- Guarda entre sesiones el volumen, la mezcla, los paneles y las preferencias.
+- Guarda entre sesiones el volumen, la mezcla, los paneles y las preferencias, y
+  al volver a abrir muestra la última cola en pausa donde quedó.
+- Letra de la canción en la pantalla completa; si tiene tiempos, sigue a la
+  música.
+- Scrobbling opcional, apagado por defecto.
 
 ## Compilar desde el código fuente
 
@@ -83,6 +87,7 @@ canciones:
 format = "opus"        # original (por defecto), opus, mp3 u ogg
 max_bitrate = 192      # kbps; solo si se transcodifica
 replaygain = "track"   # off (por defecto), track o album
+scrobble = true        # false por defecto: suma reproducciones en tu servidor
 ```
 
 Con un formato distinto del original, el servidor convierte cada canción al
@@ -90,6 +95,20 @@ enviarla. Si el servidor no permite empezar por la mitad (Airsonic, por
 ejemplo), adelantar espera a que la descarga llegue a ese punto. ReplayGain
 iguala el volumen entre canciones o álbumes sin saturar; también se cambia en el
 panel de ajustes, y lo elegido ahí gana sobre este archivo.
+
+Con el scrobbling activado (acá o en el panel de ajustes), el programa avisa al
+servidor qué está sonando y, al escuchar la mitad de la canción o 4 minutos,
+la cuenta como reproducida. Solo cuenta lo que de verdad sonó: adelantar no
+suma, y las canciones de menos de 30 segundos no se envían. A `airsonic-rs` no
+se le avisa lo que está sonando, porque lo contaría como reproducción. Si el
+servidor lo rechaza, se avisa una vez y la música sigue.
+
+La cola se guarda en esta máquina, no en el servidor:
+`~/.local/state/airsonic-cli/queue.json` (permisos 0600), con las canciones, el
+tema actual, la posición y el orden de la mezcla, sin contraseñas ni direcciones
+firmadas. Se escribe al cambiar la cola, cada 15 segundos mientras suena y al
+salir. Al abrir aparece en pausa, sin pedir el audio hasta reproducir. Solo se
+restaura con el mismo servidor y usuario.
 
 En el mismo archivo, la tabla `[state]` guarda lo que la interfaz recuerda entre
 sesiones (volumen, paneles, carpetas ocultas, etc.). El programa solo toca sus
@@ -140,11 +159,16 @@ con `es`, inglés en cualquier otro caso.
 | `b` | Modo ambiente |
 | `x` | Animaciones: completas, reducidas o apagadas |
 | `F` `V` | Pantalla completa |
+| `y` | Mostrar u ocultar la letra en la pantalla completa (o el botón «Letra») |
 | `o` | Ajustes (también con un clic en «⚙ ajustes»): `Enter`, `Espacio` o clic cambian la opción |
 | `?` `q` | Ayuda / salir |
 
 `NO_MOTION=1` arranca con las animaciones apagadas. En modo «reducidas» no
 aparecen los relámpagos. La ayuda (`?`) muestra la lista completa.
+
+Las letras con tiempos (servidores OpenSubsonic con `songLyrics`) resaltan la
+línea actual y se desplazan solas; un clic en una línea salta ahí. Las demás se
+piden con `getLyrics` y se desplazan con `j` `k`, `RePág`, `AvPág` o la rueda.
 
 ## Arte personal
 

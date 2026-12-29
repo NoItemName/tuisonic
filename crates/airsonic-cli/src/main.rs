@@ -7,6 +7,7 @@ mod control;
 mod desktop;
 mod error;
 mod mcp;
+mod queue_file;
 mod saved;
 mod session;
 
@@ -25,6 +26,7 @@ use secrecy::SecretString;
 use crate::control::{Control, Remotes};
 use crate::desktop::Desktop;
 use crate::error::{Result, bail, report};
+use crate::queue_file::Account;
 use crate::session::{Console, Opening, System};
 
 /// Terminal music client for Subsonic-compatible servers.
@@ -152,8 +154,19 @@ fn interface(
     let mut screen = Screen::open(lang)?;
     // Told after the screen is given back.
     let mut not_kept = None;
+    // Whose queue is remembered.
+    let account;
     let source = match opening {
-        Opening::Ready(source) => source,
+        Opening::Ready(source) => {
+            let config = Config::load().unwrap_or_default();
+            let server = if login {
+                config.server.clone()
+            } else {
+                config.resolve_server()
+            };
+            account = server.map(|s| Account::new(&s.url, &s.username));
+            source
+        }
         Opening::Ask(prompt) => {
             let shown = (!login).then(|| (prompt.server.clone(), prompt.username.clone()));
             let asked = session::transcoding(&Config::load()?);
@@ -172,6 +185,8 @@ fn interface(
                 warnings.push(Text::PasswordNotKept.get(lang).to_owned());
                 not_kept = Some(Config::path()?.display().to_string());
             }
+            let entered_as = &entered.credentials;
+            account = Some(Account::new(&entered_as.server, &entered_as.username));
             entered.source
         }
     };
@@ -201,6 +216,11 @@ fn interface(
         // Failing to remember is not worth interrupting the music.
         |preferences| drop(preferences.save()),
     );
+    let (queue, unreadable) = queue_file::memory(acli_config::state_dir(), account);
+    if unreadable {
+        warnings.push(Text::QueueUnreadable.get(lang).to_owned());
+    }
+    memory.queue = queue;
     memory.themes = themes;
     memory.warnings = warnings;
     let result = screen.run(

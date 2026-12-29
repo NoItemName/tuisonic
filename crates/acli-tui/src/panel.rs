@@ -38,6 +38,7 @@ fn name(setting: Setting) -> Text {
         Setting::Scene => Text::SettingScene,
         Setting::Browse => Text::SettingBrowse,
         Setting::Theme => Text::SettingTheme,
+        Setting::Scrobble => Text::SettingScrobble,
     }
 }
 
@@ -63,6 +64,7 @@ fn value(setting: Setting, state: &State, view: &View<'_>) -> String {
         Setting::Scene => return art(1),
         Setting::Theme => return state.theme_name().into(),
         Setting::Shuffle => on(state.queue.shuffle),
+        Setting::Scrobble => on(state.scrobble),
         Setting::Repeat => match state.queue.repeat {
             Repeat::Off => Text::ValueOff,
             Repeat::All => Text::ValueAll,

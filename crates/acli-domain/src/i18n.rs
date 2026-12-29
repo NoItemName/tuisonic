@@ -119,6 +119,15 @@ texts! {
     SettingReplayGain => "ReplayGain", "ReplayGain";
     GainTrack => "por tema", "per track";
     GainAlbum => "por álbum", "per album";
+    SettingScrobble => "Scrobbling", "Scrobbling";
+    // Lyrics.
+    Lyrics => "Letra", "Lyrics";
+    NoLyrics => "Esta canción no tiene letra", "This song has no lyrics";
+    ShowLyrics => "[ Letra (y) ]", "[ Lyrics (y) ]";
+    HideLyrics => "[ Ocultar letra (y) ]", "[ Hide lyrics (y) ]";
+    // Saved queue.
+    QueueUnreadable => "aviso: la cola guardada está dañada o es de otra versión; no se restaura",
+        "warning: the saved queue is damaged or from another version; not restored";
     FoldersHeader => "Carpetas de la biblioteca que se ven",
         "Library folders shown";
     NoFolders => "No hay carpetas", "No folders";
@@ -429,6 +438,22 @@ pub fn unknown_theme(lang: Lang, name: &str) -> String {
         Lang::Es => format!("aviso: no hay un tema llamado «{name}», se usa mocha"),
         Lang::En => format!("warning: there is no theme called \"{name}\", using mocha"),
     }
+}
+
+/// The server did not take a scrobble.
+pub fn scrobble_failed(lang: Lang, why: &str) -> String {
+    format!(
+        "{}: {why}",
+        lang.pick("no se pudo hacer scrobble", "could not scrobble")
+    )
+}
+
+/// The lyrics could not be fetched.
+pub fn lyrics_failed(lang: Lang, why: &str) -> String {
+    format!(
+        "{}: {why}",
+        lang.pick("no se pudo traer la letra", "could not get the lyrics")
+    )
 }
 
 /// An agent asked for a theme that does not exist.

@@ -1,4 +1,22 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
 use acli_domain::Song;
+
+/// What is kept of the queue from one session to the next. Shuffle and repeat
+/// are among the [`crate::Settings`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    /// The songs, in display order.
+    pub songs: Arc<[Song]>,
+    /// Indices of `songs` in playback order.
+    pub order: Arc<[usize]>,
+    /// Index of the current song.
+    pub current: Option<usize>,
+    /// Where the current song was.
+    pub position: Duration,
+}
 
 /// Repeat mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,6 +56,7 @@ pub struct Queue {
     broken: Vec<u64>,
     last_token: u64,
     seed: u64,
+    revision: u64,
 }
 
 impl Queue {
@@ -73,8 +92,47 @@ impl Queue {
         self.entries.iter().position(|e| e.token == token)
     }
 
+    /// Changes whenever the songs or their playback order do.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The songs and their playback order, as indices.
+    pub fn contents(&self) -> (Arc<[Song]>, Arc<[usize]>) {
+        let at: HashMap<u64, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.token, i))
+            .collect();
+        let songs = self.entries.iter().map(|e| e.song.clone()).collect();
+        let order = self.order.iter().filter_map(|t| at.get(t).copied());
+        (songs, order.collect())
+    }
+
+    /// Puts back what [`Queue::contents`] gave. An order that does not fit the
+    /// songs is made anew.
+    pub fn restore(&mut self, saved: &Snapshot) {
+        self.entries = saved.songs.iter().map(|s| self.entry(s.clone())).collect();
+        self.current = saved.current.filter(|i| *i < self.entries.len());
+        self.broken.clear();
+        let mut seen = vec![false; self.entries.len()];
+        let fits = saved.order.len() == seen.len()
+            && saved
+                .order
+                .iter()
+                .all(|&i| seen.get_mut(i).is_some_and(|s| !std::mem::replace(s, true)));
+        if self.shuffle && fits {
+            self.revision += 1;
+            self.order = saved.order.iter().map(|&i| self.entries[i].token).collect();
+        } else {
+            self.reorder();
+        }
+    }
+
     /// Rebuilds the playback order, keeping the current track first when shuffling.
     pub fn reorder(&mut self) {
+        self.revision += 1;
         self.order = self.entries.iter().map(|e| e.token).collect();
         if !self.shuffle {
             return;
@@ -112,6 +170,7 @@ impl Queue {
             .and_then(|t| self.order.iter().position(|o| *o == t))
             .map_or(self.order.len(), |p| p + 1);
         self.order.splice(order_at..order_at, tokens);
+        self.revision += 1;
     }
 
     /// Removes an entry. Returns true when it was the current one, in which case
@@ -125,6 +184,7 @@ impl Queue {
         let next_token = following.and_then(|i| self.entries.get(i)).map(|e| e.token);
         let token = self.entries.remove(index).token;
         self.order.retain(|t| *t != token);
+        self.revision += 1;
         if was_current {
             self.current = next_token.and_then(|t| self.index_of(t));
         } else if let Some(c) = self.current.filter(|c| *c > index) {

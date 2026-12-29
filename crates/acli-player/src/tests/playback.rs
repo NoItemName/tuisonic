@@ -101,6 +101,17 @@ fn seek_lands_on_the_exact_sample() {
 }
 
 #[test]
+fn a_seek_asked_right_after_play_starts_there() {
+    // How a restored queue goes on from where it was.
+    let server = Server::new();
+    let mut rig = Rig::new(8000, 1);
+    rig.player.play(server.track(1, "mono.wav"));
+    rig.player.seek(Duration::from_millis(500));
+    rig.until_event("Finished(1)");
+    assert_eq!(rig.heard, wav_samples("mono.wav")[4000..]);
+}
+
+#[test]
 fn seek_in_lossy_formats_lands_on_the_target() {
     for (name, rate) in [
         ("tone.mp3", 44100),

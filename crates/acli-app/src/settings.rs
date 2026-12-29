@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use acli_domain::{Browse, GainMode};
+use acli_domain::{Browse, GainMode, PlayState};
 
-use crate::{Motion, Repeat, State, Viz};
+use crate::{Motion, Repeat, Snapshot, State, Viz};
 
 /// The choices remembered from one session to the next.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -40,9 +40,30 @@ pub struct Settings {
     pub replaygain: GainMode,
     /// The mode picked in the panel; `None` leaves it to the configuration.
     pub chosen_replaygain: Option<GainMode>,
+    /// Plays are told to the server.
+    pub scrobble: bool,
+    /// The switch set in the panel; `None` leaves it to the configuration.
+    pub chosen_scrobble: Option<bool>,
 }
 
 impl State {
+    /// Brings back the queue of an earlier session, paused where it was.
+    /// Nothing is asked of the player until the user plays.
+    pub fn restore_queue(&mut self, saved: &Snapshot) {
+        self.queue.restore(saved);
+        self.queue_cursor = self.queue.current.unwrap_or(0);
+        let Some(entry) = self.queue.current_entry() else {
+            return;
+        };
+        let (token, duration) = (entry.token, entry.song.duration);
+        let position = duration.map_or(saved.position, |d| saved.position.min(d));
+        self.held = Some((token, position));
+        self.status.state = PlayState::Paused;
+        self.status.token = Some(token);
+        self.status.position = position;
+        self.status.duration = duration;
+    }
+
     /// Starts from remembered choices. The pinned art is not part of the state.
     pub fn apply(&mut self, settings: &Settings) {
         self.status.volume = settings.volume;
@@ -59,6 +80,8 @@ impl State {
         self.theme.clone_from(&settings.theme);
         self.replaygain = settings.replaygain;
         self.chosen_replaygain = settings.chosen_replaygain;
+        self.scrobble = settings.scrobble;
+        self.chosen_scrobble = settings.chosen_scrobble;
     }
 
     /// The current choices, with the pinned character and scene.
@@ -80,6 +103,8 @@ impl State {
             theme: self.theme.clone(),
             replaygain: self.replaygain,
             chosen_replaygain: self.chosen_replaygain,
+            scrobble: self.scrobble,
+            chosen_scrobble: self.chosen_scrobble,
         }
     }
 }

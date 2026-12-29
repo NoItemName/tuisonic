@@ -2,12 +2,13 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, Browse, Directory, Folder, FolderId, GainMode, Lang,
+    Album, AlbumId, Artist, ArtistId, Browse, Directory, Folder, FolderId, GainMode, Lang, Lyrics,
     MusicFolder, MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId, ScanStatus,
-    SearchResults, Song, Text,
+    SearchResults, Song, SongId, Text,
 };
 
-use crate::{Queue, Scan};
+use crate::listen::Listen;
+use crate::{LyricsPane, Queue, Scan};
 
 /// Library sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,6 +103,8 @@ pub enum Setting {
     Repeat,
     /// ReplayGain mode.
     ReplayGain,
+    /// Telling the server what was played.
+    Scrobble,
     /// The library panel.
     Sidebar,
     /// The stage.
@@ -124,11 +127,12 @@ pub enum Setting {
 
 impl Setting {
     /// All settings in display order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Volume,
         Self::Shuffle,
         Self::Repeat,
         Self::ReplayGain,
+        Self::Scrobble,
         Self::Sidebar,
         Self::Stage,
         Self::Cover,
@@ -214,6 +218,8 @@ pub enum Action {
     CycleMotion,
     /// Toggle the full screen view.
     FullScreen,
+    /// Show or hide the lyrics, opening the full screen view if needed.
+    Lyrics,
     /// Show or hide the cover.
     ToggleCover,
     /// Switch between browsing by tags and by folders.
@@ -307,6 +313,8 @@ pub enum Request {
     StartScan,
     /// How the library scan is going.
     ScanStatus,
+    /// The words of a song.
+    Lyrics(Box<Song>),
 }
 
 /// Size of an album page.
@@ -331,6 +339,8 @@ pub enum Items {
     Directory(Directory),
     /// Progress of the library scan; not a list.
     Scan(ScanStatus),
+    /// The words of a song, if it has any; not a list.
+    Lyrics(Option<Lyrics>),
 }
 
 /// One row of a list.
@@ -367,7 +377,7 @@ impl Items {
                 .sum(),
             Self::MusicFolders(v) => v.len(),
             Self::Directory(d) => d.folders.len() + d.songs.len(),
-            Self::Scan(_) => 0,
+            Self::Scan(_) | Self::Lyrics(_) => 0,
         }
     }
 
@@ -379,7 +389,7 @@ impl Items {
     /// The row at `i`.
     pub fn row(&self, i: usize) -> Option<Row<'_>> {
         match self {
-            Self::Scan(_) => None,
+            Self::Scan(_) | Self::Lyrics(_) => None,
             Self::Artists(v) => v.get(i).map(Row::Artist),
             Self::Albums(v) => v.get(i).map(Row::Album),
             Self::Songs(v) => v.get(i).map(Row::Song),
@@ -564,6 +574,17 @@ pub struct State {
     /// Scene the stage shows now, as the interface reports it; `None` while
     /// a gallery preview is open or when no scene is shown.
     pub scene_shown: Option<String>,
+    /// Plays are told to the server.
+    pub scrobble: bool,
+    /// The switch set in the panel, see
+    /// [`crate::Settings::chosen_scrobble`].
+    pub chosen_scrobble: Option<bool>,
+    /// The lyrics of the full screen view.
+    pub lyrics: LyricsPane,
+    /// The song being listened to, for scrobbling.
+    pub(crate) listen: Option<Listen>,
+    /// Entry and position of a restored queue that has not been played yet.
+    pub(crate) held: Option<(u64, Duration)>,
     /// The library scan being confirmed or followed.
     pub scan: Option<Scan>,
     /// Generation of the roots asked for by the settings panel, while pending.
@@ -664,6 +685,8 @@ pub enum Effect {
     Volume(f32),
     /// Level the songs this way.
     ReplayGain(GainMode),
+    /// Tell the server this song is playing, or, with `true`, was played.
+    Scrobble(SongId, bool),
     /// Keep the gallery row chosen in a tab.
     SelectArt(usize, usize),
     /// Pick other random art.

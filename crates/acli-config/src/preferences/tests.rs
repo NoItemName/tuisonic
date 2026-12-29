@@ -35,6 +35,7 @@ fn everything() -> Preferences {
         hidden_folders: Some(vec!["1".into(), "4".into()]),
         theme: Some("latte".into()),
         replaygain: Some("album".into()),
+        scrobble: Some(true),
     }
 }
 

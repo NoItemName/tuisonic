@@ -5,6 +5,7 @@ mod covers;
 mod mouse;
 mod render;
 mod scan;
+mod session;
 mod shell;
 
 use std::{
@@ -14,8 +15,9 @@ use std::{
 };
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, Directory, Folder, FolderId, MusicFolder, MusicFolderId,
-    PlayerStatus, Playlist, PlaylistId, ScanStatus, SecretUrl, SongId, Track, Waveform,
+    Album, AlbumId, Artist, ArtistId, Directory, Folder, FolderId, Lyrics, MusicFolder,
+    MusicFolderId, PlayerStatus, Playlist, PlaylistId, ScanStatus, SecretUrl, ServerProfile,
+    SongId, Track, Waveform,
 };
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -73,6 +75,10 @@ pub(crate) struct Catalogue {
     pub(crate) tree: HashMap<String, Directory>,
     /// Answers to the scan requests, in order.
     pub(crate) scan: VecDeque<Result<ScanStatus, SourceError>>,
+    /// The words of every song.
+    pub(crate) lyrics: Option<Lyrics>,
+    /// What the server said about itself.
+    pub(crate) profile: ServerProfile,
 }
 
 pub(crate) struct Library {
@@ -121,6 +127,15 @@ impl Library {
 impl MusicSource for Library {
     async fn ping(&self) -> Result<(), SourceError> {
         Ok(())
+    }
+    fn profile(&self) -> ServerProfile {
+        self.set().profile.clone()
+    }
+    async fn scrobble(&self, id: &SongId, submission: bool) -> Result<(), SourceError> {
+        self.answer(format!("scrobble {id} {submission}"), |_| ())
+    }
+    async fn lyrics(&self, song: &Song) -> Result<Option<Lyrics>, SourceError> {
+        self.answer(format!("lyrics {}", song.id), |c| c.lyrics.clone())
     }
     fn hide_folders(&self, hidden: &std::collections::BTreeSet<String>) {
         for id in hidden {
@@ -382,6 +397,8 @@ impl Ui {
                 roots: 1,
                 tree: HashMap::new(),
                 scan: VecDeque::new(),
+                lyrics: None,
+                profile: ServerProfile::default(),
             }),
             log: Mutex::default(),
             gate: Semaphore::new(0),

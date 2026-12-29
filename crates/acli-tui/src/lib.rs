@@ -4,6 +4,7 @@ mod art;
 mod cover;
 mod keys;
 mod login;
+mod lyrics;
 mod memory;
 mod panel;
 mod prompt;
@@ -32,7 +33,7 @@ use acli_app::{
 use acli_art::Mood;
 use acli_domain::{
     AlbumOrder, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent, SearchResults,
-    Song, SourceError, unknown_theme,
+    Song, SongId, SourceError, scrobble_failed, unknown_theme,
 };
 use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -59,10 +60,11 @@ enum Reply {
     Loaded(u64, Result<Items, String>, bool),
     Cover(String, Box<art::Art>),
     Encoded(String, Size, Option<Protocol>),
+    Scrobbled(Result<(), String>),
 }
 
 pub use login::{Attempt, Connect, Credentials, Entered, Field, Prompt, Refusal};
-pub use memory::{About, Memory};
+pub use memory::{About, Memory, QueueMemory};
 pub use prompt::read_hidden;
 pub use terminal::Screen;
 
@@ -90,8 +92,15 @@ struct Pace {
     shown: Shown,
 }
 
-/// The parts of the player that are on screen.
-type Shown = (PlayState, Option<u64>, u64, u32, Option<(u64, usize)>);
+/// The parts of the player that are on screen, and the line being sung.
+type Shown = (
+    PlayState,
+    Option<u64>,
+    u64,
+    u32,
+    Option<(u64, usize)>,
+    Option<usize>,
+);
 
 /// Executes effects and owns everything with I/O.
 struct Shell {
@@ -119,6 +128,9 @@ struct Shell {
     /// Column of the seek bar while it is being dragged.
     dragging: Option<u16>,
     keeper: Option<memory::Keeper>,
+    queue_keeper: Option<memory::QueueKeeper>,
+    /// A failed scrobble was already told.
+    scrobble_warned: bool,
     /// Shown in the settings panel.
     about: About,
     themes: theme::Themes,
@@ -168,6 +180,8 @@ impl Shell {
             last_click: None,
             remote: None,
             keeper: None,
+            queue_keeper: None,
+            scrobble_warned: false,
             about: About::default(),
             themes,
             now,
@@ -176,7 +190,8 @@ impl Shell {
     }
 
     /// Starts from what was remembered, before anything plays.
-    fn recall(&mut self, memory: Memory) {
+    fn recall(&mut self, mut memory: Memory) {
+        let queue = std::mem::take(&mut memory.queue);
         let settings = &memory.settings;
         self.state.apply(settings);
         self.player.set_volume(settings.volume);
@@ -200,12 +215,23 @@ impl Shell {
             update(&mut self.state, Msg::Notice(warning));
         }
         self.keeper = Some(memory::Keeper::new(memory));
+        // After the settings, which say whether the order is shuffled.
+        if let Some(saved) = &queue.saved {
+            self.state.restore_queue(saved);
+        }
+        self.queue_keeper = queue.save.map(|save| {
+            memory::QueueKeeper::new(&self.state.queue, self.state.status.position, save)
+        });
     }
 
     fn remember(&mut self, leaving: bool) {
         if let Some(keeper) = &mut self.keeper {
             let settings = self.state.settings(self.scenery.chosen());
             keeper.keep(settings, leaving, self.now);
+        }
+        if let Some(keeper) = &mut self.queue_keeper {
+            let position = self.state.status.position;
+            keeper.keep(&self.state.queue, position, leaving, self.now);
         }
     }
 
@@ -274,7 +300,24 @@ impl Shell {
             Effect::SelectArt(tab, index) => self.scenery.confirm(tab, index),
             Effect::ShuffleArt => self.scenery.shuffle(),
             Effect::CycleArt(tab) => self.scenery.cycle(tab),
+            Effect::Scrobble(id, submission) => self.scrobble(id, submission),
         }
+    }
+
+    /// Tells the server, if it takes it, without anyone waiting.
+    fn scrobble(&mut self, id: SongId, submission: bool) {
+        let profile = self.source.profile();
+        if !profile.scrobble() || !(submission || profile.now_playing()) {
+            return;
+        }
+        let source = Arc::clone(&self.source);
+        let replies = self.replies.0.clone();
+        let lang = self.state.lang;
+        self.pending += 1;
+        self.runtime.spawn(async move {
+            let result = source.scrobble(&id, submission).await;
+            let _ = replies.send(Reply::Scrobbled(result.map_err(|e| e.message(lang))));
+        });
     }
 
     /// Starts loading the cover of the current song if it is not cached.
@@ -341,7 +384,7 @@ impl Shell {
             dirty: true,
             last_frame: now,
             last_tick: now,
-            shown: (PlayState::Stopped, None, 0, 0, None),
+            shown: (PlayState::Stopped, None, 0, 0, None, None),
         }
     }
 
@@ -387,6 +430,13 @@ impl Shell {
                 }
                 Reply::Cover(key, art) => self.covers.put(key, Some(*art)),
                 Reply::Encoded(key, size, protocol) => self.graphics.done(&key, size, protocol),
+                // Once is enough: the music goes on either way.
+                Reply::Scrobbled(Err(why)) if !self.scrobble_warned => {
+                    self.scrobble_warned = true;
+                    let text = scrobble_failed(self.state.lang, &why);
+                    self.dispatch(Msg::Notice(text));
+                }
+                Reply::Scrobbled(_) => {}
             }
             pace.dirty = true;
         }
@@ -406,6 +456,7 @@ impl Shell {
             status.position.as_secs(),
             (status.volume * 100.0) as u32,
             self.player.waveform().map(|w| (w.token, w.known)),
+            self.state.lyric_line(),
         );
         pace.dirty |= now != pace.shown;
         pace.shown = now;
@@ -579,7 +630,7 @@ impl Shell {
                     } else {
                         Action::VolumeDown
                     })
-                } else if hits.list.contains(at) {
+                } else if hits.list.contains(at) || hits.lyrics.contains(at) {
                     Some(Action::Scroll(Focus::List, if up { -3 } else { 3 }))
                 } else if hits.sidebar.contains(at) {
                     Some(Action::Scroll(Focus::Sidebar, if up { -1 } else { 1 }))
@@ -607,6 +658,13 @@ impl Shell {
                     Some(Action::OpenSettings)
                 } else if hits.scan.contains(at) {
                     Some(Action::ScanLibrary)
+                } else if hits.lyrics_button.contains(at) {
+                    Some(Action::Lyrics)
+                } else if hits.lyrics.contains(at) {
+                    // A line with a time is a place to jump to.
+                    let row = usize::from(at.y - hits.lyrics.y);
+                    let time = hits.lyric_times.get(row).copied().flatten();
+                    time.map(Action::SeekTo)
                 } else if hits.list.contains(at) {
                     let row = hits.scroll + usize::from(at.y - hits.list.y);
                     if hits.below_rows(row) {
@@ -708,6 +766,7 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
         Request::FolderIndex(id) => Items::Directory(source.folder_index(Some(&id)).await?),
         Request::Directory(id) => Items::Directory(source.directory(&id).await?),
         Request::FolderSongs(id) => Items::Songs(folder_songs(source, id).await?),
+        Request::Lyrics(song) => Items::Lyrics(source.lyrics(&song).await?),
     })
 }
 

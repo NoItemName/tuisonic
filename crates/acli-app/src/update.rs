@@ -6,7 +6,7 @@ use acli_domain::{
 
 use crate::{
     ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, RemoteSearch,
-    Repeat, Request, Row, Section, Setting, State, Toast, Viz, scan,
+    Repeat, Request, Row, Section, Setting, State, Toast, Viz, listen, lyrics, scan,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -19,6 +19,16 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::Action(a) => action(state, a, &mut fx),
         Msg::Player(e) => player(state, e, &mut fx),
         Msg::Status(mut s) => {
+            // A restored queue shows as paused while the player has nothing.
+            state.held = state.held.filter(|(token, _)| {
+                s.state == PlayState::Stopped
+                    && state.queue.current_entry().map(|e| e.token) == Some(*token)
+            });
+            if let Some((token, position)) = state.held {
+                s.state = PlayState::Paused;
+                s.token = Some(token);
+                s.position = position;
+            }
             // Fall back to the library duration when the decoder reports none.
             s.duration = s
                 .duration
@@ -28,6 +38,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::Loaded(generation, result) => loaded(state, generation, result, &mut fx),
         Msg::Notice(text) => toast(state, text),
         Msg::Tick(dt) => {
+            listen::tick(state, dt, &mut fx);
             for t in &mut state.toasts {
                 t.left = t.left.saturating_sub(dt);
             }
@@ -43,6 +54,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
     }
     scan::check_folders(state, &mut fx);
     load_more(state, &mut fx);
+    lyrics::sync(state, &mut fx);
     fx
 }
 
@@ -152,7 +164,7 @@ fn switch(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
 }
 
 fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx: &mut Vec<Effect>) {
-    if scan::loaded(state, generation, &result, fx) {
+    if scan::loaded(state, generation, &result, fx) || lyrics::loaded(state, generation, &result) {
         return;
     }
     if let Some(next) = state.pending_adds.remove(&generation) {
@@ -281,6 +293,8 @@ fn load_more(state: &mut State, fx: &mut Vec<Effect>) {
 fn prepare(state: &State, fx: &mut Vec<Effect>) {
     let next = match state.status.state {
         PlayState::Stopped => None,
+        // Nothing is loaded yet for a restored queue.
+        _ if state.held.is_some() => None,
         _ => state.queue.following().map(|e| (e.token, e.song.clone())),
     };
     fx.push(Effect::PrepareNext(next));
@@ -291,6 +305,7 @@ fn play_index(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
         return;
     };
     let (token, song) = (e.token, e.song.clone());
+    state.held = None;
     state.queue.current = Some(index);
     state.status.state = PlayState::Loading;
     state.status.token = Some(token);
@@ -301,6 +316,7 @@ fn play_index(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
 }
 
 fn stop(state: &mut State, fx: &mut Vec<Effect>) {
+    state.held = None;
     state.status.state = PlayState::Stopped;
     state.status.token = None;
     state.status.position = Duration::ZERO;
@@ -320,6 +336,7 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
                 state.queue.clear_broken();
                 state.queue.current = Some(i);
                 prepare(state, fx);
+                listen::started(state, token, fx);
             }
         }
         PlayerEvent::Finished(token) if current == Some(token) => {
@@ -494,7 +511,22 @@ fn seek(state: &mut State, to: Duration, fx: &mut Vec<Effect>) {
     }
     let to = state.status.duration.map_or(to, |d| to.min(d));
     state.status.position = to;
-    fx.push(Effect::Seek(to));
+    match &mut state.held {
+        // Moves where playing will start: there is nothing to seek yet.
+        Some((_, position)) => *position = to,
+        None => fx.push(Effect::Seek(to)),
+    }
+}
+
+/// Starts a restored queue where it was left.
+fn resume_held(state: &mut State, (token, position): (u64, Duration), fx: &mut Vec<Effect>) {
+    let Some(i) = state.queue.index_of(token) else {
+        return;
+    };
+    play_index(state, i, fx);
+    if !position.is_zero() {
+        seek(state, position, fx);
+    }
 }
 
 fn set_volume(state: &mut State, volume: f32, fx: &mut Vec<Effect>) {
@@ -524,6 +556,7 @@ fn ambient_allows(action: Action) -> bool {
             | Action::Search
             | Action::ToggleSidebar
             | Action::FullScreen
+            | Action::Lyrics
             | Action::ScanLibrary
     )
 }
@@ -557,6 +590,7 @@ fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
         Action::Search
         | Action::Help
         | Action::FullScreen
+        | Action::Lyrics
         | Action::Ambient
         | Action::Go(_)
         | Action::OpenSettings
@@ -602,6 +636,7 @@ fn in_settings(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool 
         Action::Search
         | Action::Help
         | Action::FullScreen
+        | Action::Lyrics
         | Action::Ambient
         | Action::Gallery
         | Action::ScanLibrary
@@ -633,6 +668,11 @@ fn change_setting(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
             state.replaygain = state.replaygain.next();
             state.chosen_replaygain = Some(state.replaygain);
             return fx.push(Effect::ReplayGain(state.replaygain));
+        }
+        Setting::Scrobble => {
+            state.scrobble = !state.scrobble;
+            state.chosen_scrobble = Some(state.scrobble);
+            return;
         }
         Setting::Shuffle => Action::Shuffle,
         Setting::Repeat => Action::Repeat,
@@ -693,6 +733,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         || in_gallery(state, action, fx)
         || in_settings(state, action, fx)
         || state.ambient && !ambient_allows(action)
+        || lyrics::scroll(state, action)
     {
         return;
     }
@@ -762,10 +803,13 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
                 state.status.state = PlayState::Paused;
                 fx.push(Effect::Pause);
             }
-            PlayState::Paused => {
-                state.status.state = PlayState::Playing;
-                fx.push(Effect::Resume);
-            }
+            PlayState::Paused => match state.held {
+                Some(held) => resume_held(state, held, fx),
+                None => {
+                    state.status.state = PlayState::Playing;
+                    fx.push(Effect::Resume);
+                }
+            },
             PlayState::Stopped => play_index(state, state.queue.current.unwrap_or(0), fx),
         },
         Action::Play => {
@@ -897,7 +941,19 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             }
             let was_current = state.queue.remove(state.queue_cursor);
             move_to(state, state.queue_cursor as isize);
-            if was_current && state.status.state != PlayState::Stopped {
+            if was_current && state.held.is_some() {
+                // Still paused, now on the start of what follows.
+                match state.queue.current_entry() {
+                    Some(e) => {
+                        let (token, duration) = (e.token, e.song.duration);
+                        state.held = Some((token, Duration::ZERO));
+                        state.status.token = Some(token);
+                        state.status.position = Duration::ZERO;
+                        state.status.duration = duration;
+                    }
+                    None => stop(state, fx),
+                }
+            } else if was_current && state.status.state != PlayState::Stopped {
                 match state.queue.current {
                     Some(i) => play_index(state, i, fx),
                     None => stop(state, fx),
@@ -979,6 +1035,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             };
         }
         Action::FullScreen => state.full = !state.full,
+        Action::Lyrics => lyrics::toggle(state),
         Action::ToggleCover => state.hide_cover = !state.hide_cover,
         Action::ToggleBrowse => {
             state.browse = state.browse.toggled();

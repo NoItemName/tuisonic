@@ -318,6 +318,7 @@ fn main() -> std::io::Result<()> {
         themes: Vec::new(),
         warnings: Vec::new(),
         save: Box::new(|_| {}),
+        queue: Default::default(),
     };
     acli_tui::Screen::open(acli_domain::Lang::Es)?.run(
         Arc::new(Library),

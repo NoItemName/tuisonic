@@ -15,7 +15,7 @@ use ratatui::{
 use crate::{
     About, art,
     cover::Graphics,
-    keys, panel as settings, scan,
+    keys, lyrics, panel as settings, scan,
     stage::{KINDS, Scenery},
     theme::Theme,
     viz::Analyser,
@@ -66,6 +66,12 @@ pub(crate) struct Hits {
     /// Its two answers.
     pub(crate) confirm: Rect,
     pub(crate) cancel: Rect,
+    /// Button of the full screen view that shows or hides the lyrics.
+    pub(crate) lyrics_button: Rect,
+    /// Rows of the lyrics.
+    pub(crate) lyrics: Rect,
+    /// When the line on each of those rows is sung.
+    pub(crate) lyric_times: Vec<Option<Duration>>,
 }
 
 impl Hits {
@@ -884,13 +890,14 @@ fn now_playing(
 fn full_screen(
     f: &mut Frame,
     area: Rect,
-    state: &State,
+    state: &mut State,
     view: &mut View<'_>,
     accent: Color,
     theme: Theme,
     hits: &mut Hits,
 ) {
-    let band = if viz(state) == Viz::Off {
+    // On a short screen the lyrics need the rows of the visualiser.
+    let band = if viz(state) == Viz::Off || state.lyrics.show && area.height < 20 {
         0
     } else {
         (area.height / 5).max(3)
@@ -952,13 +959,31 @@ fn full_screen(
             ..cover
         });
     }
-    let [_, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
+    let [button, info] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(info);
+    if current_song(state).is_some() && !button.is_empty() {
+        let label = if state.lyrics.show {
+            Text::HideLyrics
+        } else {
+            Text::ShowLyrics
+        };
+        let label = label.get(state.lang);
+        let width = (Line::raw(label).width() as u16).min(button.width);
+        hits.lyrics_button = Rect {
+            x: button.x + (button.width - width) / 2,
+            width,
+            ..button
+        };
+        text(f, hits.lyrics_button, label, theme.dim, false);
+    }
     f.render_widget(
         Paragraph::new(details(state, accent, theme, info.width)).centered(),
         info,
     );
     view.analyser
         .draw(f.buffer_mut(), spectrum, viz(state), accent, theme.fg);
+    if state.lyrics.show {
+        lyrics::draw(f, free, state, accent, theme, hits);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

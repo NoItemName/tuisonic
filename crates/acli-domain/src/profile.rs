@@ -50,6 +50,13 @@ impl ServerProfile {
         self.speaks(5)
     }
 
+    /// Whether `scrobble` with `submission=false` only announces what is
+    /// playing.
+    pub fn now_playing(&self) -> bool {
+        // It counts that as a play.
+        self.server_type.as_deref() != Some("airsonic-rs")
+    }
+
     /// Whether the queue can be saved on the server.
     pub fn play_queue(&self) -> bool {
         self.speaks(12)

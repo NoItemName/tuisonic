@@ -6,9 +6,9 @@ use std::fmt;
 use async_trait::async_trait;
 
 use crate::{
-    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Lang, MusicFolder,
-    MusicFolderId, Playlist, PlaylistId, Reason, ScanStatus, SearchResults, ServerProfile, Song,
-    Track,
+    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Lang, Lyrics,
+    MusicFolder, MusicFolderId, Playlist, PlaylistId, Reason, ScanStatus, SearchResults,
+    ServerProfile, Song, SongId, Track,
 };
 
 /// A signed URL. It works as a credential, so `Debug` never prints it.
@@ -92,6 +92,17 @@ pub trait MusicSource: Send + Sync {
     /// What [`MusicSource::ping`] found out; empty before it.
     fn profile(&self) -> ServerProfile {
         ServerProfile::default()
+    }
+    /// Tells the server `id` is playing, or, with `submission`, that it was
+    /// listened to.
+    async fn scrobble(&self, id: &SongId, submission: bool) -> Result<(), SourceError> {
+        let _ = (id, submission);
+        Err(SourceError::Unsupported)
+    }
+    /// The words of a song; `None` when there are none.
+    async fn lyrics(&self, song: &Song) -> Result<Option<Lyrics>, SourceError> {
+        let _ = song;
+        Ok(None)
     }
     /// Asks the server to scan its library. Only on the user's say-so.
     async fn start_scan(&self) -> Result<ScanStatus, SourceError> {

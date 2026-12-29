@@ -13,6 +13,8 @@ use crate::{
     Settings, State, Viz, update,
 };
 
+mod session;
+
 // ---------------------------------------------------------------- fixtures
 
 fn song(n: u32) -> Song {
@@ -110,6 +112,7 @@ fn answer(request: &Request) -> Items {
             songs: vec![song(1), song(2)],
         }),
         Request::StartScan | Request::ScanStatus => Items::Scan(Default::default()),
+        Request::Lyrics(_) => Items::Lyrics(None),
     }
 }
 
@@ -1909,6 +1912,8 @@ fn settings_round_trip_through_the_state() {
         theme: Some("latte".into()),
         replaygain: acli_domain::GainMode::Album,
         chosen_replaygain: Some(acli_domain::GainMode::Album),
+        scrobble: true,
+        chosen_scrobble: Some(true),
     };
     let mut state = State::default();
     state.apply(&saved);

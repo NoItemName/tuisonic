@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, CoverId, Directory, Folder, FolderId, MusicFolder,
-    MusicFolderId, Playlist, PlaylistId, ReplayGain, SearchResults, Song, SongId,
+    Album, AlbumId, Artist, ArtistId, CoverId, Directory, Folder, FolderId, LyricLine, Lyrics,
+    MusicFolder, MusicFolderId, Playlist, PlaylistId, ReplayGain, SearchResults, Song, SongId,
 };
 use serde_json::Value;
 
@@ -226,6 +226,62 @@ pub(crate) fn playlists(value: &Value) -> Vec<Playlist> {
         .iter()
         .filter_map(playlist)
         .collect()
+}
+
+/// The best of the `structuredLyrics` of OpenSubsonic: timed ones first.
+pub(crate) fn structured_lyrics(value: &Value) -> Option<Lyrics> {
+    let found = list(value, "structuredLyrics")
+        .iter()
+        .map(|entry| {
+            // A positive offset shows the words earlier.
+            let offset = signed(entry, "offset");
+            let mut synced = flag(entry, "synced");
+            let lines: Vec<LyricLine> = list(entry, "line")
+                .iter()
+                .map(|line| {
+                    let at = number(line, "start").map(|start| {
+                        Duration::from_millis(start.saturating_add_signed(offset.saturating_neg()))
+                    });
+                    LyricLine {
+                        at,
+                        text: string(line, "value").unwrap_or_default(),
+                    }
+                })
+                .collect();
+            synced &= lines.iter().all(|l| l.at.is_some()) && lines.is_sorted_by_key(|l| l.at);
+            Lyrics { synced, lines }
+        })
+        .filter(|l| l.lines.iter().any(|line| !line.text.trim().is_empty()));
+    // The first timed one, else the first one.
+    let mut found: Vec<Lyrics> = found.collect();
+    let best = found.iter().position(|l| l.synced).unwrap_or(0);
+    (!found.is_empty()).then(|| found.swap_remove(best))
+}
+
+/// The text of the `lyrics` of `getLyrics`.
+pub(crate) fn plain_lyrics(value: &Value) -> Option<Lyrics> {
+    let text = string(value, "value")?;
+    let text = text.trim_matches(['\n', '\r']);
+    (!text.trim().is_empty()).then(|| Lyrics {
+        synced: false,
+        lines: text
+            .lines()
+            .map(|line| LyricLine {
+                at: None,
+                text: line.trim_end().to_owned(),
+            })
+            .collect(),
+    })
+}
+
+/// A whole number that may be negative, or zero.
+fn signed(value: &Value, key: &str) -> i64 {
+    match value.get(key) {
+        Some(Value::Number(n)) => n.as_i64(),
+        Some(Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .unwrap_or(0)
 }
 
 /// The three lists of a search result.

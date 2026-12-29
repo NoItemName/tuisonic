@@ -143,6 +143,7 @@ pub(crate) const BINDINGS: &[Binding] = &[
     ),
     bind(&[C('x')], "x", Action::CycleMotion, Text::CycleMotion),
     bind(&[C('c')], "c", Action::ToggleCover, Text::ToggleCover),
+    bind(&[C('y')], "y", Action::Lyrics, Text::Lyrics),
     bind(&[C('B')], "B", Action::ToggleBrowse, Text::ToggleBrowse),
     bind(&[C('S')], "S", Action::ScanLibrary, Text::ScanLibrary),
     bind(&[C('o')], "o", Action::OpenSettings, Text::Settings),

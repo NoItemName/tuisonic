@@ -82,6 +82,20 @@ fn a_seek_reopens_the_stream_at_the_offset() {
 }
 
 #[test]
+fn a_transcoded_stream_can_start_partway() {
+    for offset in [true, false] {
+        let server = live();
+        let mut rig = Rig::new(RATE, 1);
+        rig.player.play(track(&server, 1, Format::Opus, offset));
+        rig.player.seek(Duration::from_millis(2500));
+        rig.until_event("Finished(1)");
+        assert!((tone(&rig.heard, 0.1) - 700.0).abs() < 10.0, "{offset}");
+        let off = rig.heard.len().abs_diff(secs(1.5));
+        assert!(off < secs(0.06), "{offset}: {} frames", rig.heard.len());
+    }
+}
+
+#[test]
 fn without_an_offset_parameter_it_reads_up_to_the_target() {
     let server = live();
     let mut rig = Rig::new(RATE, 1);

@@ -65,6 +65,8 @@ fn every_choice_survives_the_round_trip() {
                     theme: Some("latte".to_owned()),
                     replaygain: GainMode::Track,
                     chosen_replaygain: Some(GainMode::Track),
+                    scrobble: true,
+                    chosen_scrobble: Some(true),
                 };
                 let back = settings(preferences(&chosen), &Config::default(), 1.0);
                 assert_eq!(format!("{back:?}"), format!("{chosen:?}"));

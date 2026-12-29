@@ -208,3 +208,34 @@ pub struct SearchResults {
     /// Matching songs.
     pub songs: Vec<Song>,
 }
+
+/// One line of lyrics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LyricLine {
+    /// When it is sung; `None` in lyrics without timing.
+    pub at: Option<std::time::Duration>,
+    /// What is sung.
+    pub text: String,
+}
+
+/// The words of a song.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lyrics {
+    /// Every line says when it is sung, and they are in that order.
+    pub synced: bool,
+    /// The lines.
+    pub lines: Vec<LyricLine>,
+}
+
+impl Lyrics {
+    /// The line being sung at `position`; `None` without timing or before the
+    /// first one.
+    pub fn line_at(&self, position: std::time::Duration) -> Option<usize> {
+        if !self.synced {
+            return None;
+        }
+        self.lines
+            .partition_point(|l| l.at.is_some_and(|at| at <= position))
+            .checked_sub(1)
+    }
+}

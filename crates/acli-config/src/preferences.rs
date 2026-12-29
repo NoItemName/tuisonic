@@ -46,6 +46,8 @@ pub struct Preferences {
     pub theme: Option<String>,
     /// Last ReplayGain mode chosen, `off`, `track` or `album`.
     pub replaygain: Option<String>,
+    /// Last position of the scrobbling switch.
+    pub scrobble: Option<bool>,
 }
 
 impl Preferences {
@@ -111,11 +113,12 @@ impl Preferences {
                 }),
             theme: text("theme"),
             replaygain: text("replaygain"),
+            scrobble: flag("scrobble"),
         }
     }
 
     /// Every key of the table and the value to write under it.
-    fn entries(&self) -> [(&'static str, Option<Value>); 14] {
+    fn entries(&self) -> [(&'static str, Option<Value>); 15] {
         let flag = |value: Option<bool>| value.map(Value::from);
         let text = |value: &Option<String>| value.as_deref().map(Value::from);
         [
@@ -138,6 +141,7 @@ impl Preferences {
             ),
             ("theme", text(&self.theme)),
             ("replaygain", text(&self.replaygain)),
+            ("scrobble", flag(self.scrobble)),
         ]
     }
 

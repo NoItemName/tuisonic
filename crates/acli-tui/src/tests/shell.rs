@@ -399,6 +399,7 @@ fn memory(settings: Settings, still: bool) -> (Memory, Saved) {
         themes: Vec::new(),
         warnings: Vec::new(),
         save: Box::new(move |s| sink.borrow_mut().push(s.clone())),
+        queue: QueueMemory::default(),
     };
     (memory, saved)
 }
@@ -820,7 +821,7 @@ fn settings_changes_are_saved_and_browse_only_when_chosen() {
     assert_eq!(ui.player.count("play"), 0);
 
     // The animations row replaces the level forced from outside.
-    for _ in 0..8 {
+    for _ in 0..9 {
         ui.key(KeyCode::Down);
     }
     ui.enter();
@@ -836,7 +837,7 @@ fn settings_changes_are_saved_and_browse_only_when_chosen() {
         saved.borrow().last().unwrap().chosen_browse,
         Some(Browse::Folders)
     );
-    assert_eq!(ui.shell.state.settings_panel, Some(11), "stays open");
+    assert_eq!(ui.shell.state.settings_panel, Some(12), "stays open");
     ui.key(KeyCode::Esc);
     assert_eq!(ui.shell.state.settings_panel, None);
 }

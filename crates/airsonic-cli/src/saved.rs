@@ -44,6 +44,8 @@ pub(crate) fn settings(saved: Preferences, config: &Config, volume: f32) -> Sett
     let chosen_browse = saved.browse.as_deref().and_then(Browse::parse);
     let replaygain = config.start_replaygain(&saved);
     let chosen_replaygain = saved.replaygain.as_deref().and_then(GainMode::parse);
+    let scrobble = config.start_scrobble(&saved);
+    let chosen_scrobble = saved.scrobble;
     Settings {
         browse,
         chosen_browse,
@@ -63,6 +65,8 @@ pub(crate) fn settings(saved: Preferences, config: &Config, volume: f32) -> Sett
         theme: saved.theme,
         replaygain,
         chosen_replaygain,
+        scrobble,
+        chosen_scrobble,
     }
 }
 
@@ -84,6 +88,7 @@ pub(crate) fn preferences(settings: &Settings) -> Preferences {
             .then(|| settings.hidden_folders.iter().cloned().collect()),
         theme: settings.theme.clone(),
         replaygain: settings.chosen_replaygain.map(|m| m.name().to_owned()),
+        scrobble: settings.chosen_scrobble,
     }
 }
 
@@ -113,7 +118,7 @@ fn shorten(path: &Path, home: Option<&Path>) -> String {
 }
 
 /// The address without any `user[:password]@` part, which must not be shown.
-fn without_credentials(url: &str) -> String {
+pub(crate) fn without_credentials(url: &str) -> String {
     let start = url.find("//").map_or(0, |i| i + 2);
     let (scheme, rest) = url.split_at(start);
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
@@ -139,6 +144,8 @@ pub(crate) fn memory(
         themes: Vec::new(),
         warnings: Vec::new(),
         save: Box::new(move |settings| store(preferences(settings))),
+        // Filled in once the account is known.
+        queue: Default::default(),
     }
 }
 

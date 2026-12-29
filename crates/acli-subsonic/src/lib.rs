@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acli_domain::{
-    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Format,
+    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Format, Lyrics,
     MusicFolder, MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, ScanStatus,
-    SearchResults, SecretUrl, ServerProfile, Song, SourceError, Track, Transcode,
+    SearchResults, SecretUrl, ServerProfile, Song, SongId, SourceError, Track, Transcode,
 };
 use async_trait::async_trait;
 use futures_util::future::try_join_all;
@@ -414,6 +414,38 @@ impl MusicSource for SubsonicSource {
 
     fn profile(&self) -> ServerProfile {
         lock(&self.profile).clone()
+    }
+
+    async fn scrobble(&self, id: &SongId, submission: bool) -> Result<(), SourceError> {
+        let submission = if submission { "true" } else { "false" };
+        let params = [("id", id.as_str()), ("submission", submission)];
+        self.http.get("scrobble", &params).await?;
+        Ok(())
+    }
+
+    async fn lyrics(&self, song: &Song) -> Result<Option<Lyrics>, SourceError> {
+        let id = song.id.as_str();
+        if self.profile().synced_lyrics() {
+            match self.http.get("getLyricsBySongId", &[("id", id)]).await {
+                Err(SourceError::Unsupported) => {}
+                Err(SourceError::NotFound) => {}
+                result => {
+                    if let Some(found) = map::structured_lyrics(child(&result?, "lyricsList")) {
+                        return Ok(Some(found));
+                    }
+                }
+            }
+        }
+        // The standard way goes by names; `id` is for servers that take it.
+        let params = [
+            ("artist", song.artist.as_deref().unwrap_or_default()),
+            ("title", song.title.as_str()),
+            ("id", id),
+        ];
+        match self.http.get("getLyrics", &params).await {
+            Err(SourceError::Unsupported | SourceError::NotFound) => Ok(None),
+            result => Ok(map::plain_lyrics(child(&result?, "lyrics"))),
+        }
     }
 
     async fn start_scan(&self) -> Result<ScanStatus, SourceError> {

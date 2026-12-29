@@ -47,6 +47,9 @@ pub struct Playback {
     /// `off` (the default), `track` or `album`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaygain: Option<String>,
+    /// Tell the server what was played; off by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrobble: Option<bool>,
 }
 
 /// Contents of `config.toml`.
@@ -90,6 +93,15 @@ impl Config {
         named(&saved.replaygain)
             .or_else(|| named(&self.playback.as_ref()?.replaygain))
             .unwrap_or_default()
+    }
+
+    /// Whether plays are told to the server: the switch as last set, else as
+    /// configured, else not.
+    pub fn start_scrobble(&self, saved: &Preferences) -> bool {
+        saved
+            .scrobble
+            .or_else(|| self.playback.as_ref()?.scrobble)
+            .unwrap_or(false)
     }
 
     /// The browse mode to start with: the last one chosen, else the
@@ -278,7 +290,7 @@ fn check_playback(table: &toml::Table) -> Result<(), ConfigError> {
             ("max_bitrate", _, Some(rate)) if rate <= 0 || u32::try_from(rate).is_err() => {
                 return Err(ConfigError::InvalidBitRate(rate));
             }
-            ("format" | "replaygain" | "max_bitrate", ..) => {}
+            ("format" | "replaygain" | "max_bitrate" | "scrobble", ..) => {}
             (other, ..) => return Err(ConfigError::UnknownKey(format!("playback.{other}"))),
         }
     }

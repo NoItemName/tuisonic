@@ -27,6 +27,30 @@ fn song(n: u32) -> Song {
     }
 }
 
+#[test]
+fn a_restored_queue_is_told_as_paused_and_play_pause_starts_it() {
+    let mut start = state();
+    start.restore_queue(&acli_app::Snapshot {
+        songs: vec![song(1), song(2)].into(),
+        order: [0, 1].into(),
+        current: Some(1),
+        position: Duration::from_secs(30),
+    });
+    let mut desk = Desk::new(start);
+    let now = told(&desk.ask("now_playing", json!({})));
+    assert_eq!(
+        (&now["state"], &now["position_seconds"]),
+        (&json!("paused"), &json!(30))
+    );
+
+    let reply = desk.ask("play_pause", json!({}));
+    let actions = desk.apply();
+    assert_eq!(actions, [Action::PlayPause]);
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Playing, 30);
+    assert_eq!(told(&reply)["state"], json!("playing"));
+}
+
 fn found() -> SearchResults {
     SearchResults {
         artists: vec![Artist {

@@ -83,6 +83,7 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::CycleViz
         | Action::CycleMotion
         | Action::FullScreen
+        | Action::Lyrics
         | Action::ToggleCover
         | Action::ToggleBrowse
         | Action::Help
@@ -123,8 +124,8 @@ fn from_the_keyboard(a: Action) -> bool {
 fn every_keyboard_action_has_a_key() {
     let bound: Vec<Action> = BINDINGS.iter().map(|b| b.action).collect();
     assert!(bound.iter().all(|a| from_the_keyboard(*a)));
-    // 38 plain actions, with five sections for Go.
-    assert_eq!(bound.len(), 42);
+    // 39 plain actions, with five sections for Go.
+    assert_eq!(bound.len(), 43);
     for section in Section::ALL {
         assert!(bound.contains(&Action::Go(section)));
     }
