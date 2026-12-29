@@ -3,9 +3,7 @@
 //! The menu keeps a copy of the row it was opened on, so a list that changes
 //! under it cannot make it act on another one.
 
-use acli_domain::{
-    Album, Artist, Change, Folder, MAX_RATING, Mark, MusicFolder, Playlist, Song, Target, Text,
-};
+use acli_domain::{Album, Artist, Change, Folder, MAX_RATING, Mark, Playlist, Song, Target, Text};
 
 use crate::update::{add, fetch, open, play_index, remove_at, toast};
 use crate::{Action, Effect, Focus, Load, Request, Row, Section, State, Within, marks, playlists};
@@ -32,8 +30,6 @@ pub enum Subject {
     Playlist(Playlist),
     /// A directory.
     Folder(Folder),
-    /// A library root.
-    MusicFolder(MusicFolder),
 }
 
 /// Something the menu offers. Which ones depends on the row.
@@ -106,7 +102,6 @@ impl Subject {
             Self::Artist(a) => &a.name,
             Self::Playlist(p) => &p.name,
             Self::Folder(f) => &f.name,
-            Self::MusicFolder(m) => &m.name,
         }
     }
 
@@ -117,7 +112,7 @@ impl Subject {
             Self::Album(a) => Target::Album(a.id.clone()),
             Self::Artist(a) => Target::Artist(a.id.clone()),
             Self::Folder(f) => Target::Folder(f.id.clone()),
-            Self::Playlist(_) | Self::MusicFolder(_) => return None,
+            Self::Playlist(_) => return None,
         })
     }
 
@@ -128,7 +123,7 @@ impl Subject {
             Self::Album(a) => a.mark,
             Self::Artist(a) => a.mark,
             Self::Folder(f) => f.mark,
-            Self::Playlist(_) | Self::MusicFolder(_) => Mark::default(),
+            Self::Playlist(_) => Mark::default(),
         }
     }
 
@@ -144,7 +139,7 @@ impl Subject {
             Self::Album(a) => f(&target, &mut a.mark),
             Self::Artist(a) => f(&target, &mut a.mark),
             Self::Folder(d) => f(&target, &mut d.mark),
-            Self::Playlist(_) | Self::MusicFolder(_) => {}
+            Self::Playlist(_) => {}
         }
     }
 
@@ -157,7 +152,7 @@ impl Subject {
             Self::Album(_) | Self::Playlist(_) | Self::Folder(_) => {
                 vec![Play, Append, PlayNext, Open]
             }
-            Self::Artist(_) | Self::MusicFolder(_) => vec![Open],
+            Self::Artist(_) => vec![Open],
         };
         match self {
             Self::Song { song, .. } => {
@@ -249,11 +244,10 @@ impl State {
             return None;
         };
         Some(match items.row(page.cursor)? {
-            Row::Header(_) => return None,
+            Row::Header(_) | Row::Switch(_) | Row::Failed(_) => return None,
             Row::Artist(a) => Subject::Artist(a.clone()),
             Row::Album(a) => Subject::Album(a.clone()),
             Row::Playlist(p) => Subject::Playlist(p.clone()),
-            Row::MusicFolder(m) => Subject::MusicFolder(m.clone()),
             Row::Folder(f) => Subject::Folder(f.clone()),
             Row::Song(found) => {
                 let (list, index) = items.songs_from(page.cursor)?;
@@ -354,7 +348,6 @@ fn run(state: &mut State, menu: Menu, command: Command, fx: &mut Vec<Effect>) {
         Command::Open => {
             let request = match &subject {
                 Subject::Artist(a) => Request::ArtistAlbums(a.id.clone()),
-                Subject::MusicFolder(m) => Request::FolderIndex(m.id.clone()),
                 Subject::Folder(f) => Request::Directory(f.id.clone()),
                 _ => match songs {
                     Some(request) => request,

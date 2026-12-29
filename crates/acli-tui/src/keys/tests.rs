@@ -160,6 +160,7 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::CloseSettings
         | Action::SettingsMove(_)
         | Action::SettingsActivate(_)
+        | Action::ToggleRoot(_)
         | Action::Focus(_)
         | Action::Select(..)
         | Action::Scroll(..)

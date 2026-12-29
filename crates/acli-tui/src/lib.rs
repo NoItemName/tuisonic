@@ -35,9 +35,9 @@ use acli_app::{
 };
 use acli_art::Mood;
 use acli_domain::{
-    AlbumOrder, Change, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent,
-    PlaylistJob, PlaylistReport, SearchResults, Song, SongId, SourceError, Target, scrobble_failed,
-    unknown_theme,
+    AlbumOrder, Change, CoverId, Directory, FolderId, MusicFolderId, MusicSource, PlayState,
+    Player, PlayerEvent, PlaylistJob, PlaylistReport, SearchResults, Song, SongId, SourceError,
+    Target, scrobble_failed, unknown_theme,
 };
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -853,6 +853,9 @@ impl Shell {
                     let row = hits.scroll + usize::from(at.y - hits.list.y);
                     if hits.below_rows(row) {
                         Some(Action::Focus(Focus::List))
+                    } else if self.state.switch_at(row) {
+                        // A switch takes every click, as in the settings.
+                        Some(Action::ToggleRoot(row))
                     } else if double {
                         Some(Action::Enter)
                     } else {
@@ -948,11 +951,32 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
         Request::StartScan => Items::Scan(source.start_scan().await?),
         Request::ScanStatus => Items::Scan(source.scan_status().await?),
         Request::FolderIndex(id) => Items::Directory(source.folder_index(Some(&id)).await?),
+        Request::FolderRoots { shown, hidden } => {
+            Items::Directory(merged_index(source, &shown, &hidden).await?)
+        }
         Request::Directory(id) => Items::Directory(source.directory(&id).await?),
         Request::FolderSongs(id) => Items::Songs(folder_songs(source, id).await?),
         Request::Lyrics(song) => Items::Lyrics(source.lyrics(&song).await?),
         Request::Favorites => Items::Favorites(source.starred().await?),
     })
+}
+
+/// The top level of the shown roots as one. Some servers ignore the root they
+/// are asked for, so what they answer for the hidden ones is taken out.
+async fn merged_index(
+    source: &dyn MusicSource,
+    shown: &[MusicFolderId],
+    hidden: &[MusicFolderId],
+) -> Result<Directory, SourceError> {
+    let mut found = Vec::new();
+    for id in shown {
+        found.push(source.folder_index(Some(id)).await?);
+    }
+    let mut left_out = Vec::new();
+    for id in hidden {
+        left_out.push(source.folder_index(Some(id)).await?);
+    }
+    Ok(Directory::merged(found, &left_out))
 }
 
 /// The songs under a folder: its own first, then each subfolder's in order.

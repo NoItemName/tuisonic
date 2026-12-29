@@ -1,6 +1,6 @@
 //! Favorites, ratings, the favorites section and the context menu.
 
-use acli_domain::{Change, Mark, SourceError, Starred, Target};
+use acli_domain::{Change, SourceError, Starred, Target};
 
 use super::*;
 use crate::{Command, MenuEntry, Setting, Snapshot, Subject, Vacancy};
@@ -380,13 +380,6 @@ fn every_row_offers_what_fits_it() {
         folder.commands(true),
         [Play, Append, PlayNext, Open, Favorite, Rate, AddToList]
     );
-    let root = Subject::MusicFolder(MusicFolder {
-        id: MusicFolderId("m1".into()),
-        name: "Music".into(),
-    });
-    assert_eq!(root.commands(true), [Open]);
-    assert_eq!((root.name(), root.target()), ("Music", None));
-    assert_eq!(root.mark(), Mark::default());
     let mut by = album(1);
     by.artist_id = Some(ArtistId("ar1".into()));
     assert!(Subject::Album(by).commands(false).contains(&GoArtist));

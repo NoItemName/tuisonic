@@ -268,5 +268,7 @@ fn folder_browsing_knows_its_roots_at_once() {
     state.hidden_folders.insert("m1".into());
     let fx = update(&mut state, Msg::Init);
     assert!(reply(&mut state, &fx, roots(&["m1"])).is_empty());
-    assert_eq!(state.vacancy(), Some(Vacancy::Hidden));
+    // The switch of the hidden root is there to show it again.
+    assert_eq!(state.vacancy(), None);
+    assert!(state.switch_at(0));
 }

@@ -183,6 +183,16 @@ Las letras con tiempos (servidores OpenSubsonic con `songLyrics`) resaltan la
 línea actual y se desplazan solas; un clic en una línea salta ahí. Las demás se
 piden con `getLyrics` y se desplazan con `j` `k`, `RePág`, `AvPág` o la rueda.
 
+### Carpetas
+
+Si el servidor tiene varias carpetas de música, la vista por carpetas no hace
+falta recorrerlas: arriba hay un interruptor por carpeta (`[x]` visible, `[ ]`
+oculta), que se cambia con `Enter` o con un clic, y debajo está el contenido de
+todas las visibles junto, ordenado por nombre. Son los mismos interruptores que
+los del panel de ajustes (`o`), y ocultar una carpeta vale para toda la
+biblioteca. Con una sola carpeta se muestra directamente su contenido. Si el
+servidor no distingue carpetas al listarlas, ocultar una deja la vista vacía.
+
 ### Menú contextual
 
 El clic derecho sobre una fila (o `i` sobre la fila del cursor) abre lo que se

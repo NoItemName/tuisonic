@@ -98,7 +98,7 @@ fn answer(request: &Request) -> Items {
             id: MusicFolderId("m1".into()),
             name: "Music".into(),
         }]),
-        Request::FolderIndex(_) => Items::Directory(Directory {
+        Request::FolderIndex(_) | Request::FolderRoots { .. } => Items::Directory(Directory {
             folders: vec![folder(1)],
             songs: Vec::new(),
         }),
@@ -2207,11 +2207,224 @@ fn reply_roots(state: &mut State, fx: &[Effect], ids: &[&str]) -> Vec<Effect> {
     send(state, Msg::Loaded(generation, Ok(roots(ids))))
 }
 
-fn shown_roots(state: &State) -> Vec<String> {
-    let Some(Load::Ready(Items::MusicFolders(shown))) = state.page().map(|p| &p.content) else {
-        panic!("no roots on screen");
+/// The rows on screen: switches as `[x] name`, then folders and songs.
+fn rows(state: &State) -> Vec<String> {
+    let Some(Load::Ready(items)) = state.page().map(|p| &p.content) else {
+        panic!("no rows on screen");
     };
-    shown.iter().map(|r| r.name.clone()).collect()
+    (0..items.len())
+        .filter_map(|i| items.row(i))
+        .map(|row| match row {
+            Row::Switch(s) if s.shown => format!("[x] {}", s.root.name),
+            Row::Switch(s) => format!("[ ] {}", s.root.name),
+            Row::Folder(f) => format!("{}/", f.name),
+            Row::Song(s) => s.title.clone(),
+            Row::Header(text) => format!("({})", text.get(state.lang)),
+            Row::Failed(e) => format!("!{e}"),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect()
+}
+
+fn at(state: &State) -> usize {
+    state.page().unwrap().cursor
+}
+
+fn ids(of: &[&str]) -> Vec<MusicFolderId> {
+    of.iter().map(|id| MusicFolderId((*id).into())).collect()
+}
+
+fn merged_of(shown: &[&str], hidden: &[&str]) -> Request {
+    Request::FolderRoots {
+        shown: ids(shown),
+        hidden: ids(hidden),
+    }
+}
+
+fn named(id: &str, name: &str) -> acli_domain::Folder {
+    acli_domain::Folder {
+        id: FolderId(id.into()),
+        name: name.into(),
+        ..folder(1)
+    }
+}
+
+/// Answers the only fetch in `fx` with these folders and songs.
+fn reply_contents(state: &mut State, fx: &[Effect], folders: &[&str], songs: &[u32]) {
+    let (generation, _) = fetches(fx)[0].clone();
+    let found = Directory {
+        folders: folders.iter().map(|n| named(n, n)).collect(),
+        songs: songs.iter().map(|n| song(*n)).collect(),
+    };
+    send(state, Msg::Loaded(generation, Ok(Items::Directory(found))));
+}
+
+/// Folders mode on a server with the roots `a` and `b`, everything read.
+fn two_roots() -> State {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    reply_contents(&mut state, &fx, &["x", "y"], &[1, 2]);
+    state
+}
+
+#[test]
+fn several_roots_are_switches_over_their_contents() {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    assert_eq!(fetches(&fx)[0].1, merged_of(&["a", "b"], &[]));
+    assert_eq!(rows(&state), ["[x] a", "[x] b", "(Cargando…)"]);
+    reply_contents(&mut state, &fx, &["x"], &[1]);
+    assert_eq!(rows(&state), ["[x] a", "[x] b", "x/", "Song 1"]);
+    assert_eq!(at(&state), 2);
+}
+
+#[test]
+fn a_switch_toggled_from_the_list_keeps_the_cursor() {
+    let mut state = two_roots();
+    act(&mut state, Action::Top);
+    act(&mut state, Action::Down);
+
+    let fx = act(&mut state, Action::Enter);
+    assert!(state.hidden_folders.contains("b"));
+    assert_eq!(state.settings_panel, None);
+    assert_eq!(state.settings([None, None]).hidden_folders.len(), 1);
+    assert_eq!(rows(&state), ["[x] a", "[ ] b", "(Cargando…)"]);
+    assert_eq!(at(&state), 1);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    assert_eq!(fetches(&fx)[0].1, merged_of(&["a"], &["b"]));
+    reply_contents(&mut state, &fx, &["x"], &[]);
+    assert_eq!(rows(&state), ["[x] a", "[ ] b", "x/"]);
+    assert_eq!(at(&state), 1);
+
+    // The mouse toggles the row it is on, wherever the cursor was.
+    state.focus = Focus::Sidebar;
+    let fx = act(&mut state, Action::ToggleRoot(0));
+    assert_eq!((state.focus, at(&state)), (Focus::List, 0));
+    assert!(state.hidden_folders.contains("a"));
+    // With no root left nothing is asked for: it would bring everything.
+    assert!(fetches(&reply_roots(&mut state, &fx, &["a", "b"])).is_empty());
+    assert_eq!(rows(&state), ["[ ] a", "[ ] b"]);
+    assert_eq!(at(&state), 0);
+    assert!(fetches(&act(&mut state, Action::ToggleRoot(5))).is_empty());
+}
+
+#[test]
+fn a_late_answer_does_not_replace_a_newer_selection() {
+    let mut state = two_roots();
+    act(&mut state, Action::Top);
+    let fx = act(&mut state, Action::Enter);
+    let old = reply_roots(&mut state, &fx, &["a", "b"]);
+    let fx = act(&mut state, Action::Enter);
+    reply_contents(&mut state, &old, &["stale"], &[]);
+    assert_eq!(rows(&state), ["[x] a", "[x] b", "(Cargando…)"]);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    reply_contents(&mut state, &fx, &["new"], &[]);
+    assert_eq!(rows(&state), ["[x] a", "[x] b", "new/"]);
+    assert_eq!(at(&state), 0);
+}
+
+#[test]
+fn the_loading_note_is_not_a_place_for_the_cursor() {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    assert!(state.subject().is_none());
+    act(&mut state, Action::Down);
+    act(&mut state, Action::Bottom);
+    assert_eq!(at(&state), 2);
+    act(&mut state, Action::Up);
+    act(&mut state, Action::Down);
+    assert_eq!(at(&state), 1);
+    // Having moved to a switch, the cursor stays there.
+    reply_contents(&mut state, &fx, &["x"], &[]);
+    assert_eq!(at(&state), 1);
+}
+
+#[test]
+fn a_switch_takes_no_queueing_marks_or_menu() {
+    let mut state = two_roots();
+    act(&mut state, Action::Top);
+    assert!(state.subject().is_none());
+    assert!(!state.usable(Action::Append) && !state.usable(Action::ContextMenu));
+    for action in [
+        Action::Append,
+        Action::PlayNext,
+        Action::ContextMenu,
+        Action::ToggleFavorite,
+        Action::Rate,
+        Action::SetRating(3),
+        Action::AddToPlaylist,
+    ] {
+        assert!(act(&mut state, action).is_empty(), "{action:?}");
+    }
+    assert!(state.menu.is_none() && state.dialog.is_none());
+    assert!(state.queue.entries.is_empty());
+}
+
+#[test]
+fn the_contents_under_the_switches_are_played_and_marked() {
+    let mut state = two_roots();
+    assert_eq!(rows(&state)[2..], ["x/", "y/", "Song 1", "Song 2"]);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(fetches(&fx)[0].1, Request::Directory(FolderId("x".into())));
+    act(&mut state, Action::Back);
+
+    act(&mut state, Action::ToggleFavorite);
+    let marked = state.subject().unwrap().mark();
+    assert!(marked.starred);
+
+    act(&mut state, Action::Bottom);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(plays(&fx).len(), 1);
+    assert_eq!(state.queue.current, Some(1));
+    assert_eq!(state.queue.entries.len(), 2);
+}
+
+#[test]
+fn contents_that_cannot_be_read_leave_the_switches() {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    let (generation, _) = fetches(&fx)[0];
+    send(&mut state, Msg::Loaded(generation, Err("sin red".into())));
+    assert_eq!(rows(&state), ["[x] a", "[x] b", "!sin red"]);
+    assert_eq!(at(&state), 2);
+
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(fetches(&fx)[0].1, merged_of(&["a", "b"], &[]));
+    assert_eq!(rows(&state)[2], "(Cargando…)");
+    let (generation, _) = fetches(&fx)[0];
+    send(&mut state, Msg::Loaded(generation, Err("sin red".into())));
+
+    // Choosing the section again retries too, from the roots.
+    let fx = act(&mut state, Action::Go(Section::Artists));
+    assert_eq!(fetches(&fx)[0].1, Request::MusicFolders);
+}
+
+#[test]
+fn a_lone_hidden_root_can_be_shown_again() {
+    let mut state = State::default();
+    state.hidden_folders.insert("a".into());
+    let fx = act(&mut state, Action::ToggleBrowse);
+    assert!(fetches(&reply_roots(&mut state, &fx, &["a"])).is_empty());
+    assert_eq!(rows(&state), ["[ ] a"]);
+    let fx = act(&mut state, Action::Enter);
+    let fx = reply_roots(&mut state, &fx, &["a"]);
+    let index = Request::FolderIndex(MusicFolderId("a".into()));
+    assert_eq!(fetches(&fx)[0].1, index);
+    answer_all(&mut state, &fx);
+    assert_eq!(rows(&state), ["Dir 1/"]);
+    assert_eq!(at(&state), 0);
+}
+
+#[test]
+fn a_server_with_no_roots_lists_nothing() {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    assert!(fetches(&reply_roots(&mut state, &fx, &[])).is_empty());
+    assert!(rows(&state).is_empty());
 }
 
 #[test]
@@ -2250,8 +2463,9 @@ fn hidden_roots_are_left_out_but_still_listed_in_the_panel() {
     let mut state = State::default();
     state.hidden_folders.extend(["b".into(), "gone".into()]);
     let fx = act(&mut state, Action::ToggleBrowse);
-    reply_roots(&mut state, &fx, &["a", "b", "c"]);
-    assert_eq!(shown_roots(&state), ["a", "c"]);
+    let fx = reply_roots(&mut state, &fx, &["a", "b", "c"]);
+    assert_eq!(fetches(&fx)[0].1, merged_of(&["a", "c"], &["b"]));
+    assert_eq!(rows(&state)[..3], ["[x] a", "[ ] b", "[x] c"]);
     assert_eq!(state.music_folders.len(), 3);
     assert_eq!(state.settings_rows(), root_row(3));
 }
@@ -2267,12 +2481,12 @@ fn switching_a_root_reloads_the_folders() {
     assert!(state.hidden_folders.contains("b"));
     assert_eq!(state.settings_panel, Some(root_row(1)));
     reply_roots(&mut state, &fx, &["a", "b", "c"]);
-    assert_eq!(shown_roots(&state), ["a", "c"]);
+    assert_eq!(rows(&state)[..3], ["[x] a", "[ ] b", "[x] c"]);
 
     let fx = act(&mut state, Action::Enter);
     assert!(state.hidden_folders.is_empty());
     reply_roots(&mut state, &fx, &["a", "b", "c"]);
-    assert_eq!(shown_roots(&state), ["a", "b", "c"]);
+    assert_eq!(rows(&state)[..3], ["[x] a", "[x] b", "[x] c"]);
 
     act(&mut state, Action::Bottom);
     assert_eq!(state.settings_panel, Some(root_row(2)));
@@ -2281,18 +2495,19 @@ fn switching_a_root_reloads_the_folders() {
 }
 
 #[test]
-fn a_single_shown_root_is_skipped_and_none_leaves_the_list_empty() {
-    let mut state = State::default();
-    state.hidden_folders.insert("b".into());
-    let fx = act(&mut state, Action::ToggleBrowse);
-    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
-    let index = Request::FolderIndex(MusicFolderId("a".into()));
-    assert_eq!(fetches(&fx)[0].1, index);
-
+fn the_panel_and_the_switches_agree() {
+    let mut state = two_roots();
     act(&mut state, Action::OpenSettings);
     let fx = act(&mut state, Action::SettingsActivate(root_row(0)));
-    reply_roots(&mut state, &fx, &["a", "b"]);
-    assert!(shown_roots(&state).is_empty());
+    assert_eq!(rows(&state), ["[ ] a", "[x] b", "(Cargando…)"]);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    reply_contents(&mut state, &fx, &["y"], &[]);
+    assert_eq!(rows(&state), ["[ ] a", "[x] b", "y/"]);
+    assert_eq!(at(&state), 2);
+    let fx = act(&mut state, Action::SettingsActivate(root_row(1)));
+    assert!(fetches(&reply_roots(&mut state, &fx, &["a", "b"])).is_empty());
+    assert_eq!(rows(&state), ["[ ] a", "[ ] b"]);
+    assert_eq!(at(&state), 0);
 }
 
 #[test]

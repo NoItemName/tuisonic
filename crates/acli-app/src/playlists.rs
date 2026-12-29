@@ -196,7 +196,7 @@ fn ids(songs: &[Song]) -> Vec<SongId> {
 
 /// Whether the row holds songs that can go to a list.
 pub(crate) fn has_songs(subject: &Subject) -> bool {
-    !matches!(subject, Subject::Artist(_) | Subject::MusicFolder(_))
+    !matches!(subject, Subject::Artist(_))
 }
 
 /// Offers the lists for the songs of a row.
@@ -208,7 +208,7 @@ pub(crate) fn add_subject(state: &mut State, subject: &Subject, fx: &mut Vec<Eff
         Subject::Album(a) => Request::AlbumSongs(a.id.clone()),
         Subject::Folder(f) => Request::FolderSongs(f.id.clone()),
         Subject::Playlist(p) => Request::PlaylistSongs(p.id.clone()),
-        Subject::Artist(_) | Subject::MusicFolder(_) => return,
+        Subject::Artist(_) => return,
     };
     pick(state, Load::Loading, Some(request), fx);
 }

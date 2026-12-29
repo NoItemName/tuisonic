@@ -252,6 +252,8 @@ pub enum Action {
     Select(Focus, usize),
     /// Move the cursor of an area without focusing it.
     Scroll(Focus, isize),
+    /// Show or hide the library root whose switch is on this row of the list.
+    ToggleRoot(usize),
     /// Seek to a fraction of the track.
     SeekRatio(f32),
     /// Type a search character.
@@ -350,6 +352,13 @@ pub enum Request {
     MusicFolders,
     /// The top level of one library root.
     FolderIndex(MusicFolderId),
+    /// The top level of several library roots, as one.
+    FolderRoots {
+        /// The roots to show.
+        shown: Vec<MusicFolderId>,
+        /// The roots whose content must not show up.
+        hidden: Vec<MusicFolderId>,
+    },
     /// The contents of a directory.
     Directory(FolderId),
     /// Every song under a directory, subdirectories included.
@@ -380,8 +389,10 @@ pub enum Items {
     Playlists(Vec<Playlist>),
     /// Grouped search results.
     Search(SearchResults),
-    /// Library roots.
+    /// Library roots, as the server lists them; not a list on screen.
     MusicFolders(Vec<MusicFolder>),
+    /// The top level of the folders: a switch per root over their contents.
+    Library(Library),
     /// Subdirectories followed by songs.
     Directory(Directory),
     /// Progress of the library scan; not a list.
@@ -390,6 +401,52 @@ pub enum Items {
     Lyrics(Option<Lyrics>),
     /// Starred folders, artists, albums and songs, in groups.
     Favorites(Starred),
+}
+
+/// A library root and whether it is shown.
+#[derive(Clone, Debug)]
+pub struct Switch {
+    /// The root.
+    pub root: MusicFolder,
+    /// Its contents are listed.
+    pub shown: bool,
+}
+
+/// The switches of the roots and, under them, what the shown ones hold.
+#[derive(Clone, Debug)]
+pub struct Library {
+    /// One per root of the server.
+    pub switches: Vec<Switch>,
+    /// What the shown roots hold, read after the switches are on screen.
+    pub contents: Load<Directory>,
+}
+
+impl Library {
+    pub(crate) fn len(&self) -> usize {
+        self.switches.len()
+            + match &self.contents {
+                Load::Ready(d) => d.folders.len() + d.songs.len(),
+                Load::Loading | Load::Failed(_) => 1,
+            }
+    }
+
+    fn row(&self, i: usize) -> Option<Row<'_>> {
+        let Some(i) = i.checked_sub(self.switches.len()) else {
+            return self.switches.get(i).map(Row::Switch);
+        };
+        match &self.contents {
+            Load::Ready(d) => directory_row(d, i),
+            Load::Loading => (i == 0).then_some(Row::Header(Text::Loading)),
+            Load::Failed(e) => (i == 0).then_some(Row::Failed(e)),
+        }
+    }
+}
+
+fn directory_row(d: &Directory, i: usize) -> Option<Row<'_>> {
+    match d.folders.get(i) {
+        Some(folder) => Some(Row::Folder(folder)),
+        None => d.songs.get(i - d.folders.len()).map(Row::Song),
+    }
 }
 
 /// One row of a list.
@@ -405,8 +462,10 @@ pub enum Row<'a> {
     Song(&'a Song),
     /// A playlist.
     Playlist(&'a Playlist),
-    /// A library root.
-    MusicFolder(&'a MusicFolder),
+    /// The switch of a library root.
+    Switch(&'a Switch),
+    /// The contents under the switches could not be read.
+    Failed(&'a str),
     /// A directory.
     Folder(&'a Folder),
 }
@@ -421,9 +480,9 @@ impl Items {
             Self::Playlists(v) => v.len(),
             Self::Search(r) => grouped_len(r),
             Self::Favorites(s) => folders_len(s) + grouped_len(&s.found),
-            Self::MusicFolders(v) => v.len(),
+            Self::Library(l) => l.len(),
             Self::Directory(d) => d.folders.len() + d.songs.len(),
-            Self::Scan(_) | Self::Lyrics(_) => 0,
+            Self::MusicFolders(_) | Self::Scan(_) | Self::Lyrics(_) => 0,
         }
     }
 
@@ -435,16 +494,13 @@ impl Items {
     /// The row at `i`.
     pub fn row(&self, i: usize) -> Option<Row<'_>> {
         match self {
-            Self::Scan(_) | Self::Lyrics(_) => None,
+            Self::MusicFolders(_) | Self::Scan(_) | Self::Lyrics(_) => None,
             Self::Artists(v) => v.get(i).map(Row::Artist),
             Self::Albums(v) => v.get(i).map(Row::Album),
             Self::Songs(v) => v.get(i).map(Row::Song),
             Self::Playlists(v) => v.get(i).map(Row::Playlist),
-            Self::MusicFolders(v) => v.get(i).map(Row::MusicFolder),
-            Self::Directory(d) => match d.folders.get(i) {
-                Some(folder) => Some(Row::Folder(folder)),
-                None => d.songs.get(i - d.folders.len()).map(Row::Song),
-            },
+            Self::Library(l) => l.row(i),
+            Self::Directory(d) => directory_row(d, i),
             Self::Search(r) => grouped_row(r, i),
             Self::Favorites(s) => match folders_len(s) {
                 0 => grouped_row(&s.found, i),
@@ -461,6 +517,10 @@ impl Items {
         let (songs, first) = match self {
             Self::Songs(s) => (s, 0),
             Self::Directory(d) => (&d.songs, d.folders.len()),
+            Self::Library(Library {
+                switches,
+                contents: Load::Ready(d),
+            }) => (&d.songs, switches.len() + d.folders.len()),
             Self::Search(r) => (&r.songs, self.len() - r.songs.len()),
             Self::Favorites(s) => (&s.found.songs, self.len() - s.found.songs.len()),
             _ => return None,
@@ -736,6 +796,14 @@ impl State {
     /// Rows of the settings panel that can be changed.
     pub fn settings_rows(&self) -> usize {
         Setting::ALL.len() + self.music_folders.len()
+    }
+
+    /// Whether this row of the list is the switch of a library root.
+    pub fn switch_at(&self, row: usize) -> bool {
+        matches!(
+            self.page().map(|p| &p.content),
+            Some(Load::Ready(items)) if matches!(items.row(row), Some(Row::Switch(_)))
+        )
     }
 
     /// Mutable version of [`State::page`].

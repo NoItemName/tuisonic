@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Album, AlbumId, AlbumOrder, ArtistId, CoverId, Lang, PlayState, Player, PlayerStatus,
-    PlaylistId, Reason, SecretUrl, SongId, SourceError, Track, Waveform,
+    Album, AlbumId, AlbumOrder, ArtistId, CoverId, Directory, Folder, FolderId, Lang, PlayState,
+    Player, PlayerStatus, PlaylistId, Reason, SecretUrl, SongId, SourceError, Track, Waveform,
 };
 
 const SECRET: &str = "https://music.example.test/rest/stream?u=sesame&t=abc&s=xyz";
@@ -231,4 +231,33 @@ fn playback_reasons_are_told_in_the_chosen_language() {
         "el servidor rechazó la transmisión (HTTP 403)",
         "the server refused the stream (HTTP 403)",
     );
+}
+
+#[test]
+fn directories_are_merged_by_name_keeping_one_of_each_id() {
+    let folder = |id: &str, name: &str| Folder {
+        id: FolderId(id.into()),
+        name: name.into(),
+        artist: None,
+        cover: None,
+        mark: Default::default(),
+    };
+    let holding = |folders: Vec<Folder>| Directory {
+        folders,
+        songs: Vec::new(),
+    };
+    let merged = Directory::merged(
+        vec![
+            holding(vec![folder("1", "beta"), folder("2", "Alfa")]),
+            holding(vec![
+                folder("1", "beta"),
+                folder("3", "alfa"),
+                folder("4", "gone"),
+            ]),
+        ],
+        &[holding(vec![folder("4", "gone")])],
+    );
+    let ids: Vec<_> = merged.folders.iter().map(|f| f.id.as_str()).collect();
+    // Equal names keep the order the roots came in.
+    assert_eq!(ids, ["2", "3", "1"]);
 }

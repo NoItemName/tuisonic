@@ -665,8 +665,124 @@ fn the_roots_are_listed_only_when_there_are_several() {
     assert!(ui.screen().contains("Carpeta/"), "{}", ui.screen());
 
     let ui = by_folders(2);
-    assert_eq!(ui.library.asked("index"), 0);
-    assert!(ui.screen().contains("Música/"), "{}", ui.screen());
+    assert_eq!(ui.library.asked("index"), 2);
+    let screen = ui.screen();
+    // Two roots of the same name are two switches; the folder both answer with
+    // is listed once.
+    assert_eq!(screen.matches("[x] Música").count(), 2, "{screen}");
+    assert_eq!(screen.matches("Carpeta/").count(), 1, "{screen}");
+}
+
+fn named(id: &str) -> Folder {
+    Folder {
+        id: FolderId(id.into()),
+        name: id.into(),
+        artist: None,
+        cover: None,
+        mark: Default::default(),
+    }
+}
+
+/// What a root holds: these folders, and a loose song for each number.
+fn contents(folders: &[&str], songs: &[u32]) -> Directory {
+    Directory {
+        folders: folders.iter().map(|n| named(n)).collect(),
+        songs: songs.iter().map(|n| song(*n)).collect(),
+    }
+}
+
+/// Two roots with contents of their own, browsed by folders.
+fn two_roots() -> Ui {
+    let settings = Settings {
+        browse: Browse::Folders,
+        ..Settings::default()
+    };
+    let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+    ui.library.set().roots = 2;
+    ui.library.set().tree.extend([
+        ("root m0".into(), contents(&["delta", "Bravo"], &[2])),
+        ("root m1".into(), contents(&["charlie", "alfa"], &[1])),
+    ]);
+    ui.shell.recall(memory(settings, false).0);
+    ui.start();
+    ui.settle();
+    ui
+}
+
+/// The names of the folders and songs listed, in order.
+fn listed(ui: &Ui) -> Vec<String> {
+    let Some(acli_app::Load::Ready(items)) = ui.shell.state.page().map(|p| &p.content) else {
+        panic!("nothing on screen");
+    };
+    (0..items.len())
+        .filter_map(|i| match items.row(i)? {
+            acli_app::Row::Folder(f) => Some(f.name.clone()),
+            acli_app::Row::Song(s) => Some(s.id.0.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A click on the `n`th row of the list, without waiting after the last one.
+fn click_row(ui: &mut Ui, n: u16) {
+    let list = ui.shell.hits.list;
+    ui.send(Event::Mouse(crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column: list.x + 2,
+        row: list.y + n,
+        modifiers: KeyModifiers::NONE,
+    }));
+    ui.settle();
+}
+
+#[test]
+fn the_shown_roots_are_merged_by_name() {
+    let ui = two_roots();
+    assert_eq!(
+        listed(&ui),
+        ["alfa", "Bravo", "charlie", "delta", "s1", "s2"]
+    );
+}
+
+#[test]
+fn every_click_on_a_switch_toggles_it() {
+    let mut ui = two_roots();
+    click_row(&mut ui, 1);
+    assert!(ui.screen().contains("[ ] Música"), "{}", ui.screen());
+    assert_eq!(listed(&ui), ["Bravo", "delta", "s2"]);
+    assert!(ui.shell.state.settings_panel.is_none());
+    // A second click right away is another toggle, not an opening.
+    click_row(&mut ui, 1);
+    assert!(!ui.screen().contains("[ ] Música"), "{}", ui.screen());
+    assert_eq!(listed(&ui).len(), 6);
+    assert_eq!(ui.shell.state.page().map(|p| p.cursor), Some(1));
+}
+
+#[test]
+fn a_failed_reload_is_told_under_the_switches() {
+    let mut ui = two_roots();
+    ui.library.set().error = Some(SourceError::Auth);
+    click_row(&mut ui, 0);
+    let screen = ui.screen();
+    assert!(
+        screen.contains("[ ] Música") && screen.contains('✖'),
+        "{screen}"
+    );
+    // Entering the note asks again.
+    ui.library.set().error = None;
+    ui.keys("G");
+    ui.enter();
+    assert_eq!(listed(&ui), ["alfa", "charlie", "s1"]);
+}
+
+#[test]
+fn a_server_that_ignores_the_root_shows_nothing_of_a_hidden_one() {
+    let mut ui = by_folders(2);
+    // The cursor starts on the contents, under the switches.
+    ui.keys("g");
+    ui.enter();
+    assert!(ui.screen().contains("[ ] Música"), "{}", ui.screen());
+    assert!(!ui.screen().contains("Carpeta/"), "{}", ui.screen());
 }
 
 #[test]

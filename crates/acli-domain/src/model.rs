@@ -1,5 +1,6 @@
 //! Music library models. Fields a server may omit are `Option`.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::time::Duration;
 
@@ -111,6 +112,32 @@ pub struct Directory {
     pub folders: Vec<Folder>,
     /// Songs directly inside.
     pub songs: Vec<Song>,
+}
+
+impl Directory {
+    /// Several directories as one, by name whatever the case, without what
+    /// `left_out` holds. An id is listed once; equal names are not enough.
+    pub fn merged(found: Vec<Self>, left_out: &[Self]) -> Self {
+        let mut folders: HashSet<_> = left_out
+            .iter()
+            .flat_map(|d| d.folders.iter().map(|f| f.id.clone()))
+            .collect();
+        let mut songs: HashSet<_> = left_out
+            .iter()
+            .flat_map(|d| d.songs.iter().map(|s| s.id.clone()))
+            .collect();
+        let mut all = Self::default();
+        for directory in found {
+            let new = directory.folders.into_iter();
+            all.folders
+                .extend(new.filter(|f| folders.insert(f.id.clone())));
+            let new = directory.songs.into_iter();
+            all.songs.extend(new.filter(|s| songs.insert(s.id.clone())));
+        }
+        all.folders.sort_by_cached_key(|f| f.name.to_lowercase());
+        all.songs.sort_by_cached_key(|s| s.title.to_lowercase());
+        all
+    }
 }
 
 /// An artist.

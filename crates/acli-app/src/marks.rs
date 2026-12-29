@@ -9,7 +9,7 @@ use std::mem::{Discriminant, discriminant};
 use acli_domain::{Change, Mark, SourceError, Target, Text, mark_failed};
 
 use crate::update::toast;
-use crate::{Effect, Items, Load, State, Subject};
+use crate::{Effect, Items, Library, Load, State, Subject};
 
 /// A mark not yet settled with the server.
 #[derive(Debug)]
@@ -170,7 +170,11 @@ impl Items {
             Self::Artists(v) => artists = v,
             Self::Albums(v) => albums = v,
             Self::Songs(v) => songs = v,
-            Self::Directory(d) => (folders, songs) = (&mut d.folders, &mut d.songs),
+            Self::Directory(d)
+            | Self::Library(Library {
+                contents: Load::Ready(d),
+                ..
+            }) => (folders, songs) = (&mut d.folders, &mut d.songs),
             Self::Search(r) => {
                 (artists, albums, songs) = (&mut r.artists, &mut r.albums, &mut r.songs);
             }
@@ -179,7 +183,11 @@ impl Items {
                 let r = &mut s.found;
                 (artists, albums, songs) = (&mut r.artists, &mut r.albums, &mut r.songs);
             }
-            Self::Playlists(_) | Self::MusicFolders(_) | Self::Scan(_) | Self::Lyrics(_) => {}
+            Self::Playlists(_)
+            | Self::MusicFolders(_)
+            | Self::Library(_)
+            | Self::Scan(_)
+            | Self::Lyrics(_) => {}
         }
         for d in folders {
             f(&Target::Folder(d.id.clone()), &mut d.mark);

@@ -263,15 +263,19 @@ impl MusicSource for Library {
     }
     async fn folder_index(&self, root: Option<&MusicFolderId>) -> Result<Directory, SourceError> {
         let root = root.map_or("", MusicFolderId::as_str);
-        self.answer(format!("index {root}"), |_| Directory {
-            folders: vec![Folder {
-                id: FolderId("d0".into()),
-                name: "Carpeta".into(),
-                artist: None,
-                cover: None,
-                mark: Default::default(),
-            }],
-            songs: Vec::new(),
+        // A root with no contents of its own in `tree` answers as every other.
+        self.answer(format!("index {root}"), |c| {
+            let own = c.tree.get(&format!("root {root}")).cloned();
+            own.unwrap_or_else(|| Directory {
+                folders: vec![Folder {
+                    id: FolderId("d0".into()),
+                    name: "Carpeta".into(),
+                    artist: None,
+                    cover: None,
+                    mark: Default::default(),
+                }],
+                songs: Vec::new(),
+            })
         })
     }
     async fn directory(&self, id: &FolderId) -> Result<Directory, SourceError> {

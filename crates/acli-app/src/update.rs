@@ -1,14 +1,13 @@
 use std::time::Duration;
 
 use acli_domain::{
-    Browse, Change, MusicFolderId, PlayState, PlayerEvent, Text, playback_failed, queued,
-    search_title,
+    Browse, Change, Directory, PlayState, PlayerEvent, Text, playback_failed, queued, search_title,
 };
 
 use crate::{
-    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, RemoteSearch,
-    Repeat, Request, Row, Scan, Section, Setting, State, Subject, Toast, Vacancy, Viz, listen,
-    lyrics, marks, menu, playlists, scan,
+    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Library, Load, Motion, Msg, Page,
+    RemoteSearch, Repeat, Request, Row, Scan, Section, Setting, State, Subject, Switch, Toast,
+    Vacancy, Viz, listen, lyrics, marks, menu, playlists, scan,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -133,9 +132,29 @@ fn go(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
     let reload = stack.is_empty()
         || (matches!(section, Section::Favorites | Section::Playlists) && stack.len() == 1)
         || (again && section == Section::Random)
-        || matches!(stack.first().map(|p| &p.content), Some(Load::Failed(_)));
+        || matches!(
+            stack.first().map(|p| &p.content),
+            Some(
+                Load::Failed(_)
+                    | Load::Ready(Items::Library(Library {
+                        contents: Load::Failed(_),
+                        ..
+                    }))
+            )
+        );
     if reload {
-        let root = page(state, state.section_title(section).into(), request, fx);
+        let mut root = page(state, state.section_title(section).into(), request, fx);
+        // The roots are read again, but the known switches stay on screen.
+        if root.request == Request::MusicFolders
+            && let Some(switches) = switches(state)
+        {
+            // Past the switches: on the first row of what comes.
+            root.cursor = switches.len();
+            root.content = Load::Ready(Items::Library(Library {
+                switches,
+                contents: Load::Loading,
+            }));
+        }
         state.stacks[section.index()] = vec![root];
     } else if again {
         state.stacks[section.index()].truncate(1);
@@ -258,19 +277,10 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
     if state.folders_fetch == Some(generation) {
         state.folders_fetch = None;
     }
-    // Keep every root for the settings panel; the pages only get the shown ones.
-    let result = result.map(|items| match items {
-        Items::MusicFolders(mut roots) => {
-            state.music_folders.clone_from(&roots);
-            roots.retain(|r| !state.hidden_folders.contains(r.id.as_str()));
-            Items::MusicFolders(roots)
-        }
-        other => other,
-    });
-    if let Ok(Items::MusicFolders(roots)) = &result
-        && let [only] = roots.as_slice()
-    {
-        return skip_roots(state, generation, only.id.clone(), fx);
+    // Kept for the settings panel and for the switches of the folders.
+    if let Ok(Items::MusicFolders(roots)) = &result {
+        state.music_folders.clone_from(roots);
+        return show_roots(state, generation, fx);
     }
     let Some(page) = state
         .stacks
@@ -290,6 +300,13 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
                 (Load::Ready(Items::Albums(old)), Items::Albums(new)) if page.loading_more => {
                     old.extend(new);
                 }
+                (Load::Ready(Items::Library(library)), Items::Directory(found)) => {
+                    library.contents = Load::Ready(found);
+                    // With nothing under them, the first switch.
+                    if page.cursor >= library.len() {
+                        page.cursor = 0;
+                    }
+                }
                 (content, items) => {
                     // Start on the first selectable row.
                     page.cursor =
@@ -304,13 +321,34 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
             page.more = false;
             toast(state, e);
         }
-        Err(e) => page.content = Load::Failed(e),
+        Err(e) => match &mut page.content {
+            // The switches stay: one of them may be what fails.
+            Load::Ready(Items::Library(library)) => library.contents = Load::Failed(e),
+            content => *content = Load::Failed(e),
+        },
     }
 }
 
-/// A lone music folder is not worth a level of its own: the page waiting for
-/// the roots shows its index instead.
-fn skip_roots(state: &mut State, generation: u64, root: MusicFolderId, fx: &mut Vec<Effect>) {
+/// A switch for each root, unless there is nothing to switch: a lone root is
+/// only listed while it is hidden.
+fn switches(state: &State) -> Option<Vec<Switch>> {
+    let switches: Vec<_> = state
+        .music_folders
+        .iter()
+        .map(|root| Switch {
+            shown: !state.hidden_folders.contains(root.id.as_str()),
+            root: root.clone(),
+        })
+        .collect();
+    (switches.len() > 1 || switches.iter().any(|s| !s.shown)).then_some(switches)
+}
+
+/// Turns the page waiting for the roots into the top of the folders: the
+/// switches, and under them what the shown roots hold. A lone music folder is
+/// not worth a switch: the page shows its index instead.
+fn show_roots(state: &mut State, generation: u64, fx: &mut Vec<Effect>) {
+    let switches = switches(state);
+    let lone = state.music_folders.first().map(|r| r.id.clone());
     let next = state.last_generation + 1;
     let Some(page) = state
         .stacks
@@ -320,7 +358,50 @@ fn skip_roots(state: &mut State, generation: u64, root: MusicFolderId, fx: &mut 
     else {
         return;
     };
-    page.request = Request::FolderIndex(root);
+    let request = match switches {
+        None => {
+            page.cursor = 0;
+            page.content = Load::Loading;
+            match lone {
+                Some(root) => Request::FolderIndex(root),
+                None => {
+                    page.content = Load::Ready(Items::Directory(Directory::default()));
+                    return;
+                }
+            }
+        }
+        Some(switches) => {
+            // The cursor stays on its switch; otherwise it waits past them.
+            let on_switch = matches!(
+                &page.content,
+                Load::Ready(Items::Library(old)) if page.cursor < old.switches.len()
+            ) && page.cursor < switches.len();
+            if !on_switch {
+                page.cursor = switches.len();
+            }
+            let (shown, hidden): (Vec<_>, Vec<_>) = switches.iter().partition(|s| s.shown);
+            let ids = |of: Vec<&Switch>| of.iter().map(|s| s.root.id.clone()).collect();
+            let (shown, hidden): (Vec<_>, Vec<_>) = (ids(shown), ids(hidden));
+            // Asking for no root would bring everything.
+            let none = shown.is_empty();
+            if none && !on_switch {
+                page.cursor = 0;
+            }
+            page.content = Load::Ready(Items::Library(Library {
+                switches,
+                contents: if none {
+                    Load::Ready(Directory::default())
+                } else {
+                    Load::Loading
+                },
+            }));
+            if none {
+                return;
+            }
+            Request::FolderRoots { shown, hidden }
+        }
+    };
+    page.request = request;
     page.generation = next;
     state.last_generation = next;
     fx.push(Effect::Fetch(next, page.request.clone()));
@@ -464,7 +545,10 @@ fn move_to(state: &mut State, to: isize) {
     if matches!(items.row(i), Some(Row::Header(_))) {
         i = if forward || i == 0 { i + 1 } else { i - 1 };
     }
-    page.cursor = i;
+    // A header that ends the list has nothing past it.
+    if i as isize <= last {
+        page.cursor = i;
+    }
 }
 
 fn cursor(state: &State) -> isize {
@@ -502,22 +586,15 @@ fn enter(state: &mut State, fx: &mut Vec<Effect>) {
             let Some(page) = state.page() else { return };
             let items = match &page.content {
                 Load::Ready(items) => items,
-                Load::Failed(_) => {
-                    let request = page.request.clone();
-                    let generation = fetch(state, request, fx);
-                    if let Some(p) = state.page_mut() {
-                        p.generation = generation;
-                        p.content = Load::Loading;
-                    }
-                    return;
-                }
+                Load::Failed(_) => return retry(state, fx),
                 Load::Loading => return,
             };
             let (title, request) = match items.row(page.cursor) {
                 Some(Row::Artist(a)) => (a.name.clone(), Request::ArtistAlbums(a.id.clone())),
                 Some(Row::Album(a)) => (a.name.clone(), Request::AlbumSongs(a.id.clone())),
                 Some(Row::Playlist(p)) => (p.name.clone(), Request::PlaylistSongs(p.id.clone())),
-                Some(Row::MusicFolder(m)) => (m.name.clone(), Request::FolderIndex(m.id.clone())),
+                Some(Row::Switch(_)) => return toggle_root(state, page.cursor, fx),
+                Some(Row::Failed(_)) => return retry(state, fx),
                 Some(Row::Folder(f)) => (f.name.clone(), Request::Directory(f.id.clone())),
                 Some(Row::Song(_)) => {
                     // Play the list of songs from the selected one.
@@ -535,6 +612,21 @@ fn enter(state: &mut State, fx: &mut Vec<Effect>) {
             };
             let next = self::page(state, title, request, fx);
             state.stacks[state.section.index()].push(next);
+        }
+    }
+}
+
+/// Asks again for what could not be read.
+fn retry(state: &mut State, fx: &mut Vec<Effect>) {
+    let Some(request) = state.page().map(|p| p.request.clone()) else {
+        return;
+    };
+    let generation = fetch(state, request, fx);
+    if let Some(page) = state.page_mut() {
+        page.generation = generation;
+        match &mut page.content {
+            Load::Ready(Items::Library(library)) => library.contents = Load::Loading,
+            content => *content = Load::Loading,
         }
     }
 }
@@ -642,6 +734,7 @@ fn ambient_allows(action: Action) -> bool {
             | Action::PageUp
             | Action::PageDown
             | Action::Enter
+            | Action::ToggleRoot(_)
             | Action::FocusNext
             | Action::FocusPrev
             | Action::Go(_)
@@ -888,6 +981,29 @@ fn toggle_folder(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
     };
     let id = root.id.as_str().to_string();
     state.settings_panel = Some(index);
+    flip_root(state, id, fx);
+}
+
+/// Shows or hides the root whose switch is on `row` of the list.
+fn toggle_root(state: &mut State, row: usize, fx: &mut Vec<Effect>) {
+    let Some(Load::Ready(items)) = state.page().map(|p| &p.content) else {
+        return;
+    };
+    let Some(Row::Switch(switch)) = items.row(row) else {
+        return;
+    };
+    let id = switch.root.id.as_str().to_string();
+    state.focus = Focus::List;
+    flip_root(state, id, fx);
+    // Still on that switch, to go on switching.
+    if state.switch_at(row)
+        && let Some(page) = state.page_mut()
+    {
+        page.cursor = row;
+    }
+}
+
+fn flip_root(state: &mut State, id: String, fx: &mut Vec<Effect>) {
     if !state.hidden_folders.remove(&id) {
         state.hidden_folders.insert(id);
     }
@@ -971,6 +1087,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             }
         }
         Action::Enter => enter(state, fx),
+        Action::ToggleRoot(row) => toggle_root(state, row, fx),
         Action::FocusNext | Action::FocusPrev => {
             let mut areas = vec![Focus::Sidebar, Focus::List, Focus::Now];
             areas.retain(|f| match f {

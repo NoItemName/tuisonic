@@ -854,7 +854,20 @@ fn row(
             vec![Span::raw(p.name.clone())],
             p.song_count.map(|n| song_count(lang, n)),
         ),
-        Row::MusicFolder(m) => (vec![Span::raw(format!("{}/", m.name))], None),
+        Row::Switch(s) => {
+            let mark = if s.shown { "[x]" } else { "[ ]" };
+            (vec![Span::raw(format!("{mark} {}", s.root.name))], None)
+        }
+        Row::Failed(e) => {
+            let color = if style.is_some() {
+                Style::new()
+            } else {
+                Style::new().fg(theme.error)
+            };
+            let line = Paragraph::new(format!(" ✖ {e}"));
+            f.render_widget(line.style(style.unwrap_or(color)), area);
+            return;
+        }
         Row::Folder(d) => (vec![Span::raw(format!("{}/", d.name))], None),
         Row::Song(s) => {
             let n = number.or(s.track.map(|t| t as usize));
@@ -875,7 +888,7 @@ fn row(
         Row::Album(a) => a.mark,
         Row::Folder(d) => d.mark,
         Row::Song(s) => s.mark,
-        Row::Header(_) | Row::Playlist(_) | Row::MusicFolder(_) => Mark::default(),
+        Row::Header(_) | Row::Playlist(_) | Row::Switch(_) | Row::Failed(_) => Mark::default(),
     });
     if !marked.is_empty() {
         marked = format!(" {marked}  ");
