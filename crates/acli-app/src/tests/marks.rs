@@ -638,3 +638,10 @@ fn what_the_menu_plays_beats_an_album_still_on_its_way() {
     assert!(plays(&send(&mut state, late)).is_empty());
     assert_eq!(state.queue.entries.len(), queued);
 }
+
+#[test]
+fn a_rating_the_server_does_not_tell_can_be_removed() {
+    let mut state = songs_listed();
+    let fx = act(&mut state, Action::SetRating(0));
+    assert_eq!(writes(&fx), [(target(20), Change::Rate(0))]);
+}

@@ -361,10 +361,22 @@ impl SubsonicSource {
             match self.http.get("getStarred2", &params).await {
                 Err(SourceError::Unsupported) => {}
                 result => {
-                    return Ok(Starred {
-                        folders: Vec::new(),
-                        found: map::search_results(child(&result?, "starred2")),
+                    let found = map::search_results(child(&result?, "starred2"));
+                    // Airsonic keeps the stars of directories apart, and lists them
+                    // only here.
+                    let mut folders = match self.http.get("getStarred", &params).await {
+                        Ok(value) => map::starred_folders(child(&value, "starred")).folders,
+                        Err(SourceError::Unsupported) => Vec::new(),
+                        Err(error) => return Err(error),
+                    };
+                    // Others repeat the same items. The id alone may be of something
+                    // else.
+                    folders.retain(|f| {
+                        let same = |id: &str, name: &str| f.id.as_str() == id && f.name == name;
+                        !found.artists.iter().any(|a| same(a.id.as_str(), &a.name))
+                            && !found.albums.iter().any(|a| same(a.id.as_str(), &a.name))
                     });
+                    return Ok(Starred { folders, found });
                 }
             }
         }

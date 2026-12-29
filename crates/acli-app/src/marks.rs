@@ -59,7 +59,9 @@ pub(crate) fn request(state: &mut State, subject: &Subject, change: Change, fx: 
         write.wanted = change;
     } else {
         let confirmed = current(subject.mark(), change);
-        if confirmed == change {
+        // Airsonic keeps the rating of some folders without telling it: there may
+        // be one to remove.
+        if confirmed == change && change != Change::Rate(0) {
             return;
         }
         let write = Write {

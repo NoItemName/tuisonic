@@ -225,3 +225,29 @@ async fn albums_found_by_the_old_search_are_starred_as_folders() {
     source.mark(&album, Change::Star(true)).await.unwrap();
     assert_eq!(pairs(&queries(&server, "star").await[0]), [("id", "d2")]);
 }
+
+#[tokio::test]
+async fn starred_directories_join_the_favorites_by_tags_once() {
+    let server = MockServer::start().await;
+    on(
+        &server,
+        "getStarred2",
+        ok(r#""starred2":{"artist":[{"id":"2","name":"Ana"}],
+            "album":[{"id":"al1","name":"One"}],"song":[{"id":"s1"}]}"#),
+    )
+    .await;
+    // The album is the same one; the directory 2 is not the artist 2.
+    on(
+        &server,
+        "getStarred",
+        ok(r#""starred":{"artist":[{"id":"2","name":"Rock"}],
+            "album":[{"id":"al1","title":"One","isDir":true}],"song":[{"id":"s1"}]}"#),
+    )
+    .await;
+    let starred = source(&server).starred().await.unwrap();
+    let names: Vec<_> = starred.folders.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["Rock"]);
+    let found = &starred.found;
+    assert_eq!((found.artists.len(), found.albums.len()), (1, 1));
+    assert_eq!(found.songs.len(), 1);
+}
