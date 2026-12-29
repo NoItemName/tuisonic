@@ -12,9 +12,9 @@ mod tests;
 mod transcoded;
 mod wave;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -101,6 +101,9 @@ pub struct NativePlayer {
     commands: Sender<Command>,
     controls: Arc<Controls>,
     status: Arc<Mutex<PlayerStatus>>,
+    ahead: engine::Ahead,
+    /// Seeks asked for so far.
+    seeks: AtomicU64,
     wave: wave::Shown,
     thread: Option<JoinHandle<()>>,
 }
@@ -121,10 +124,12 @@ impl NativePlayer {
         let (ready, opened) = channel();
         let controls = Arc::new(Controls::new(VOLUME));
         let status = Arc::new(Mutex::new(PlayerStatus::default()));
+        let ahead = engine::Ahead::default();
         let wave = wave::Shown::default();
         let setup = engine::Setup {
             controls: controls.clone(),
             status: status.clone(),
+            ahead: ahead.clone(),
             wave: wave.clone(),
             events,
             backend,
@@ -142,6 +147,8 @@ impl NativePlayer {
                 commands,
                 controls,
                 status,
+                ahead,
+                seeks: AtomicU64::new(0),
                 wave,
                 thread: Some(thread),
             },
@@ -152,6 +159,10 @@ impl NativePlayer {
     fn send(&self, command: Command) {
         // The engine only disappears on drop.
         let _ = self.commands.send(command);
+    }
+
+    fn ahead(&self) -> MutexGuard<'_, Option<(u64, Duration)>> {
+        self.ahead.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -166,6 +177,7 @@ impl Drop for NativePlayer {
 
 impl Player for NativePlayer {
     fn play(&self, track: Track) {
+        *self.ahead() = None;
         // Unpausing must not let the old track out before the engine gets here.
         self.controls.flush.fetch_add(1, Ordering::AcqRel);
         self.controls.paused.store(false, Ordering::Release);
@@ -185,11 +197,16 @@ impl Player for NativePlayer {
     }
 
     fn stop(&self) {
+        *self.ahead() = None;
         self.send(Command::Stop);
     }
 
     fn seek(&self, position: Duration) {
-        self.send(Command::Seek(position));
+        let number = self.seeks.fetch_add(1, Ordering::Relaxed) + 1;
+        // The status tells the new position from now on, so that a seek worked
+        // out from it, as when a key is held down, starts from the last one.
+        *self.ahead() = Some((number, position));
+        self.send(Command::Seek(number, position));
     }
 
     fn set_replaygain(&self, mode: GainMode) {
@@ -206,7 +223,11 @@ impl Player for NativePlayer {
     }
 
     fn status(&self) -> PlayerStatus {
-        let mut status = *self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        let published = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut status = *published;
+        if let (Some(_), Some((_, position))) = (status.token, *self.ahead()) {
+            status.position = status.duration.map_or(position, |d| position.min(d));
+        }
         status.volume = self.controls.volume();
         status
     }

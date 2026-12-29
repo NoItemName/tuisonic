@@ -271,7 +271,6 @@ cargo deny check   # requiere cargo-deny
 - macOS no se compiló nunca. Necesita la versión 14.2 o posterior y todavía no
   tiene controles multimedia.
 - Navidrome no se probó todavía.
-- Todavía no hay ReplayGain ni transcodificación pedida al servidor.
 - El decodificador de Opus es un proyecto joven. Si falla, el plan B es usar
   libopus.
 - Los cortes de red y el cambio de salida de audio se probaron con simulaciones,

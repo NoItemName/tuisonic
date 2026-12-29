@@ -351,12 +351,23 @@ impl Seek for Source {
     }
 }
 
+impl Source {
+    /// The length to tell the decoder. Knowing it, a decoder may look at the
+    /// end before playing, which in a transcoded stream means waiting for all
+    /// of it; so there it is only told once everything is here.
+    fn told_len(&self) -> Option<u64> {
+        let s = self.shared.lock();
+        let len = s.len?;
+        (s.resume || s.filled_to(0).unwrap_or(0) >= len).then_some(len)
+    }
+}
+
 impl MediaSource for Source {
     fn is_seekable(&self) -> bool {
-        self.shared.lock().len.is_some()
+        self.told_len().is_some()
     }
     fn byte_len(&self) -> Option<u64> {
-        self.shared.lock().len
+        self.told_len()
     }
 }
 

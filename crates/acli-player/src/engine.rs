@@ -16,16 +16,22 @@ use crate::wave::{Shown, Waves};
 pub(crate) struct Setup {
     pub(crate) controls: Arc<Controls>,
     pub(crate) status: Arc<Mutex<PlayerStatus>>,
+    pub(crate) ahead: Ahead,
     pub(crate) wave: Shown,
     pub(crate) events: Sender<PlayerEvent>,
     pub(crate) backend: Box<dyn Backend>,
     pub(crate) tuning: Tuning,
 }
+
+/// The last seek asked for, numbered, until the published status includes it.
+/// Locked after the status when both are.
+pub(crate) type Ahead = Arc<Mutex<Option<(u64, Duration)>>>;
+
 pub(crate) enum Command {
     Play(Track),
     Prepare(Option<Track>),
     Stop,
-    Seek(Duration),
+    Seek(u64, Duration),
     ReplayGain(GainMode),
     Shutdown,
 }
@@ -59,6 +65,9 @@ struct Engine {
     tuning: Tuning,
     controls: Arc<Controls>,
     status: Arc<Mutex<PlayerStatus>>,
+    ahead: Ahead,
+    /// Number of the last seek carried out.
+    sought: u64,
     events: Sender<PlayerEvent>,
     out: Output,
     /// Frames written to the ring.
@@ -85,6 +94,7 @@ pub(crate) fn run(
     let Setup {
         controls,
         status,
+        ahead,
         wave,
         events,
         backend,
@@ -115,6 +125,8 @@ pub(crate) fn run(
         tuning,
         controls,
         status,
+        ahead,
+        sought: 0,
         events,
         out,
         pushed: 0,
@@ -185,7 +197,10 @@ impl Engine {
                 }
                 self.prepared = track.map(|t| (t, None));
             }
-            Command::Seek(to) => self.seek(to),
+            Command::Seek(number, to) => {
+                self.seek(to);
+                self.sought = number;
+            }
             // Heard once what is already queued has played.
             Command::ReplayGain(mode) => self.replaygain = mode,
             Command::Shutdown => {}
@@ -450,5 +465,8 @@ impl Engine {
         status.position = self.position();
         status.duration = self.current.as_ref().and_then(|c| c.duration);
         status.sample_rate = self.out.rate;
+        let mut ahead = self.ahead.lock().unwrap_or_else(PoisonError::into_inner);
+        // One asked for since is still to come.
+        ahead.take_if(|(number, _)| *number <= self.sought);
     }
 }

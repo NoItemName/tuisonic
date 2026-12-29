@@ -267,3 +267,20 @@ fn the_waveform_covers_the_whole_track_after_a_seek() {
     assert!(wave.peaks.iter().all(|&p| p > 0.5), "{:?}", wave.peaks);
     assert_eq!(rig.player.status().duration, Some(Duration::from_secs(4)));
 }
+
+#[test]
+fn it_plays_before_the_rest_arrives_when_the_length_is_announced() {
+    for format in [Format::Opus, Format::Ogg, Format::Mp3] {
+        let server = live();
+        let mut rig = Rig::new(RATE, 1);
+        let name = format!("steps.{}", format.name());
+        server.script(&name, [Fault::SizedStall(9000)]);
+        rig.player.play(track(&server, 1, format, false));
+        // The rest is held back until this much was heard.
+        rig.until_heard(secs(0.3));
+        server.release();
+        rig.until_event("Finished(1)");
+        let off = rig.heard.len().abs_diff(secs(4.0));
+        assert!(off < secs(0.06), "{name}: {} frames", rig.heard.len());
+    }
+}

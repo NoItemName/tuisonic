@@ -564,3 +564,29 @@ fn damaged_frames_are_skipped_rather_than_failing_the_track() {
         rig.heard.len()
     );
 }
+
+#[test]
+fn seeks_worked_out_from_the_status_add_up() {
+    let server = Server::new();
+    let mut rig = Rig::new(48000, 1);
+    rig.player.play(server.track(1, "mono.wav"));
+    rig.until_event("Started(1)");
+    rig.player.pause();
+    rig.player.seek(Duration::ZERO);
+    let step = Duration::from_millis(10);
+    // As fast as a key repeats, and faster than the engine takes them.
+    for n in 1..=20 {
+        rig.player.seek(rig.player.status().position + step);
+        assert_eq!(rig.player.status().position, step * n);
+    }
+    let last = rig.player.status().position;
+    wait_for("the engine", || {
+        rig.device.pull(0);
+        rig.player.ahead().is_none()
+    });
+    assert_eq!(rig.player.status().position, last);
+    // A new track starts from its own beginning.
+    rig.player.seek(Duration::from_millis(500));
+    rig.player.play(server.track(2, "mono.wav"));
+    assert!(rig.player.ahead().is_none());
+}

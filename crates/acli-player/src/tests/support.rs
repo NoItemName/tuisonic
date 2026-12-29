@@ -314,6 +314,8 @@ pub(super) enum Fault {
     Drop(usize),
     /// Sends this many body bytes and waits for `release`.
     Stall(usize),
+    /// The same from a transcoder that announces the length beforehand.
+    SizedStall(usize),
     /// Hangs up without answering.
     Refuse,
     Status(u16),
@@ -542,7 +544,8 @@ fn respond(served: &Served, mut stream: TcpStream) {
         }
         _ => {}
     }
-    if served.live.load(Ordering::SeqCst) {
+    let sized = matches!(fault, Some(Fault::SizedStall(_)));
+    if served.live.load(Ordering::SeqCst) && !sized {
         respond_live(served, stream, mime, body, fault);
         return;
     }
@@ -589,7 +592,7 @@ fn respond(served: &Served, mut stream: TcpStream) {
             let _ = stream.write_all(&rest[..n.min(rest.len())]);
             return;
         }
-        Some(Fault::Stall(n) | Fault::NoLengthStall(n)) => Some(n),
+        Some(Fault::Stall(n) | Fault::NoLengthStall(n) | Fault::SizedStall(n)) => Some(n),
         _ => wall,
     };
     let Some(n) = stall.map(|n| n.min(rest.len())) else {
