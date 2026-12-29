@@ -47,8 +47,19 @@ El binario queda en `target/release/airsonic-cli`.
 airsonic-cli
 ```
 
-La primera vez pide servidor, usuario y contraseña. Con `airsonic-cli login` y
-`airsonic-cli logout` se cambian o borran esos datos.
+La primera vez se abre una pantalla para escribir el servidor
+(`https://…`), el usuario y la contraseña, que no se muestra. `Tab`,
+`Shift+Tab` y las flechas cambian de campo, `Enter` conecta y `Esc` cancela la
+conexión en curso o sale; también se puede pegar y usar el mouse. Si algo falla
+(dirección inválida, sin red, contraseña rechazada), lo dice ahí mismo y se
+puede reintentar. Al conectar sigue directo a la biblioteca.
+
+La misma pantalla aparece con `airsonic-cli login`, para cambiar esos datos, y
+al abrir el programa cuando falta la contraseña o el servidor la rechaza, con el
+servidor y el usuario ya escritos. `airsonic-cli logout` borra la contraseña
+guardada. La contraseña queda en el llavero del sistema; si no hay llavero vale
+solo para esa vez y no se guarda en ningún archivo. Sin una terminal
+interactiva (entrada o salida redirigida) los datos se piden por consola.
 
 La configuración vive en `~/.config/airsonic-cli/config.toml`:
 
@@ -60,9 +71,25 @@ password_command = ["pass", "show", "airsonic"]
 ```
 
 La contraseña se busca en este orden: variable `AIRSONIC_PASSWORD`,
-`password_command`, llavero del sistema y, por último, un pedido interactivo.
-Las variables `AIRSONIC_URL` y `AIRSONIC_USER` reemplazan los valores del
+`password_command`, llavero del sistema y, por último, la pantalla de inicio de
+sesión. Las variables `AIRSONIC_URL` y `AIRSONIC_USER` reemplazan los valores del
 archivo.
+
+La tabla `[playback]`, opcional, cambia cómo se piden y a qué nivel suenan las
+canciones:
+
+```toml
+[playback]
+format = "opus"        # original (por defecto), opus, mp3 u ogg
+max_bitrate = 192      # kbps; solo si se transcodifica
+replaygain = "track"   # off (por defecto), track o album
+```
+
+Con un formato distinto del original, el servidor convierte cada canción al
+enviarla. Si el servidor no permite empezar por la mitad (Airsonic, por
+ejemplo), adelantar espera a que la descarga llegue a ese punto. ReplayGain
+iguala el volumen entre canciones o álbumes sin saturar; también se cambia en el
+panel de ajustes, y lo elegido ahí gana sobre este archivo.
 
 En el mismo archivo, la tabla `[state]` guarda lo que la interfaz recuerda entre
 sesiones (volumen, paneles, carpetas ocultas, etc.). El programa solo toca sus

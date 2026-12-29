@@ -228,7 +228,9 @@ fn on_a_terminal(
         while !text(&seen).contains(prompt) {
             assert!(more(&mut seen), "ended before {prompt}: {}", text(&seen));
         }
-        writeln!(keyboard, "{answer}").unwrap();
+        // A line feed right after Escape would read as Alt+Enter.
+        let end = if answer.ends_with('\u{1b}') { "" } else { "\n" };
+        write!(keyboard, "{answer}{end}").unwrap();
     }
     while more(&mut seen) {}
     (child.wait().unwrap().success(), text(&seen))
@@ -245,28 +247,58 @@ fn available(program: &str, test: &str) -> bool {
     found
 }
 
+/// What a plain terminal answers when asked what it can do.
 #[cfg(target_os = "linux")]
-fn login_on_a_terminal(home: &Path, answers: &[(&str, &str)]) -> (bool, String) {
-    let line = format!("'{}' login", env!("CARGO_BIN_EXE_airsonic-cli"));
-    on_a_terminal(&command(home), None, &line, answers)
-}
+const PLAIN_TERMINAL: (&str, &str) = ("\u{1b}[5n", "\u{1b}[?62c\u{1b}[6;20;10t\u{1b}[0n");
 
-/// `login` connects and then opens the interface, so this answers the
-/// questions and quits it, playing into ALSA's `null` device.
+/// Runs the program with `arguments` on a terminal, playing into ALSA's `null`
+/// device, and answers each thing it shows.
 #[cfg(target_os = "linux")]
-fn login_and_quit(home: &Path, answers: &[(&str, &str)]) -> (bool, String) {
+fn interact(home: &Path, arguments: &str, answers: &[(&str, &str)]) -> (bool, String) {
     let alsa = home.join("alsa.conf");
     fs::write(&alsa, "pcm.!default { type null }\n").unwrap();
     let mut like = command(home);
     like.env("ALSA_CONFIG_PATH", alsa).env("TERM", "xterm");
     let line = format!(
-        "stty cols 120 rows 40 && exec '{}' login",
+        "stty cols 120 rows 40 && exec '{}' {arguments}",
         env!("CARGO_BIN_EXE_airsonic-cli")
     );
-    let mut all = answers.to_vec();
-    all.push(("\u{1b}[5n", "\u{1b}[?62c\u{1b}[6;20;10t\u{1b}[0n"));
-    all.push(("╭", "zq"));
+    let mut all = vec![PLAIN_TERMINAL];
+    all.extend_from_slice(answers);
     on_a_terminal(&like, None, &line, &all)
+}
+
+/// Fills the login view with `typed` and, once in the library, quits.
+#[cfg(target_os = "linux")]
+fn login_and_quit(home: &Path, arguments: &str, typed: &str) -> (bool, String) {
+    interact(
+        home,
+        arguments,
+        &[("[ Conectar ]", typed), ("Biblioteca", "zq")],
+    )
+}
+
+/// A server that rejects the first password and accepts the next one.
+#[cfg(target_os = "linux")]
+fn strict_server() -> (Runtime, MockServer) {
+    let answer = |body: &str| ResponseTemplate::new(200).set_body_raw(body, "application/json");
+    let rejected = r#"{"subsonic-response":{"status":"failed","error":{"code":40}}}"#;
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(path("/rest/ping"))
+            .respond_with(answer(rejected))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/rest/ping"))
+            .respond_with(answer(r#"{"subsonic-response":{"status":"ok"}}"#))
+            .mount(&server)
+            .await;
+        server
+    });
+    (runtime, server)
 }
 
 /// The whole program, playing into ALSA's `null` device (no hardware, no sound)
@@ -317,34 +349,21 @@ fn a_real_login_writes_the_server_but_never_the_password() {
     let (_runtime, server) = server();
     let home = TempDir::new().unwrap();
 
-    let (success, screen) = login_and_quit(
-        home.path(),
-        &[
-            ("Servidor", &server.uri()),
-            ("Usuario", "ana"),
-            ("Contraseña de ana", "sesame"),
-        ],
-    );
+    let typed = format!("{}\nana\nsesame", server.uri());
+    let (success, screen) = login_and_quit(home.path(), "login", &typed);
 
     assert!(success, "{screen}");
-    assert!(screen.contains("Conectado."), "{screen}");
     assert!(screen.contains("No hay un llavero disponible"), "{screen}");
     assert!(!screen.contains("sesame"), "echoed: {screen}");
     let config = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
     assert!(config.contains(&server.uri()) && config.contains("\"ana\""));
     assert!(!config.contains("sesame") && !config.contains("password"));
 
-    // The next login offers what was saved.
-    let (success, screen) = login_and_quit(
-        home.path(),
-        &[
-            ("Servidor", ""),
-            ("Usuario", ""),
-            ("Contraseña de ana", "sesame"),
-        ],
-    );
+    // The next login offers what was saved: only the password is missing.
+    let (success, screen) = login_and_quit(home.path(), "login", "sesame");
     assert!(success, "{screen}");
-    assert!(screen.contains(&format!("[{}]", server.uri())), "{screen}");
+    assert!(screen.contains(&server.uri()), "{screen}");
+    assert!(!screen.contains("sesame"), "echoed: {screen}");
     // Only `[state]` moves: quitting toggled shuffle once more.
     let again = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
     let before_state = |text: &str| text.split("[state]").next().map(str::to_owned);
@@ -359,18 +378,85 @@ fn control_c_at_the_password_cancels_the_login() {
     }
     let home = TempDir::new().unwrap();
 
-    let (success, screen) = login_on_a_terminal(
-        home.path(),
-        &[
-            ("Servidor", "http://127.0.0.1:1"),
-            ("Usuario", "ana"),
-            ("Contraseña de ana", "sesa\u{3}"),
-        ],
-    );
+    let typed = "http://127.0.0.1:1\nana\nsesa\u{3}";
+    let (success, screen) = interact(home.path(), "login", &[("[ Conectar ]", typed)]);
 
     assert!(!success);
     assert!(screen.contains("Error: cancelado"), "{screen}");
     assert!(!screen.contains("sesa"), "echoed: {screen}");
+    assert!(!home.path().join("airsonic-cli").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_first_start_retries_a_wrong_password_and_goes_on_to_the_library() {
+    if !available("script", "the first start test") {
+        return;
+    }
+    let (_runtime, server) = strict_server();
+    let home = TempDir::new().unwrap();
+
+    let typed = format!("{}\nana\nwrong", server.uri());
+    let (success, screen) = interact(
+        home.path(),
+        "",
+        &[
+            ("[ Conectar ]", &typed),
+            ("incorrectos", "sesame"),
+            ("Biblioteca", "zq"),
+        ],
+    );
+
+    assert!(success, "{screen}");
+    assert!(!screen.contains("sesame") && !screen.contains("wrong"));
+    let config = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
+    assert!(config.contains(&server.uri()) && !config.contains("sesame"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rejected_password_opens_the_view_with_the_account_filled_in() {
+    if !available("script", "the rejected password test") {
+        return;
+    }
+    let (_runtime, server) = strict_server();
+    // A password command that prints the wrong one.
+    let home = with_config(&server.uri());
+    let file = home.path().join("airsonic-cli/config.toml");
+    let mut config = fs::read_to_string(&file).unwrap();
+    config.push_str("password_command = [\"echo\", \"stale\"]\n"); // secret-scan:allow
+    fs::write(&file, &config).unwrap();
+
+    let (success, screen) = login_and_quit(home.path(), "", "sesame");
+
+    assert!(success, "{screen}");
+    assert!(screen.contains("incorrectos"), "{screen}");
+    assert!(screen.contains(&server.uri()), "{screen}");
+    assert!(!screen.contains("sesame") && !screen.contains("stale"));
+    // The account did not change, so the file is left as it was.
+    let after = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        after.split("\n[state]").next().unwrap().trim(),
+        config.trim()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn escape_leaves_the_first_start_without_saving_anything() {
+    if !available("script", "the escape test") {
+        return;
+    }
+    let home = TempDir::new().unwrap();
+
+    let (success, screen) = interact(home.path(), "", &[("[ Conectar ]", "\u{1b}")]);
+
+    assert!(!success);
+    assert!(screen.contains("Error: cancelado"), "{screen}");
+    // Back to the normal screen, with the modes off again.
+    for reset in ["\u{1b}[?1049l", "\u{1b}[?2004l", "\u{1b}[?1000l"] {
+        assert!(screen.contains(reset), "{reset:?}: {screen:?}");
+    }
     assert!(!home.path().join("airsonic-cli").exists());
 }
 

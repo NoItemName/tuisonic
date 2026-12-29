@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use acli_config::{Config, ConfigError, Server};
 use acli_domain::{
-    Lang, MusicSource, SourceError, Text, could_not_connect, missing_value, no_keyring,
+    Lang, MusicSource, Reason, SourceError, Text, could_not_connect, missing_value, no_keyring,
     password_prompt,
 };
 use acli_subsonic::{SubsonicSource, Transcoding};
+use acli_tui::{Attempt, Credentials, Field, Prompt, Refusal};
 use secrecy::SecretString;
 use tokio::runtime::Runtime;
 
@@ -103,6 +104,126 @@ impl Console<'_> {
     }
 }
 
+/// What opening the interface starts from.
+pub(crate) enum Opening {
+    /// A checked connection.
+    Ready(Arc<dyn MusicSource>),
+    /// The login view has to ask first.
+    Ask(Prompt),
+}
+
+/// Connects to the configured server if its password is at hand and accepted;
+/// otherwise says what the login view starts with. Never asks on the console.
+pub(crate) fn opening(profile: &dyn Profile, runtime: &Runtime, lang: Lang) -> Result<Opening> {
+    let config = profile.load()?;
+    let Some(server) = profile.server(&config) else {
+        return Ok(Opening::Ask(prompt(config.server.as_ref())));
+    };
+    let mut ask = prompt(Some(&server));
+    let Some(password) = profile.find_password(&server)? else {
+        return Ok(Opening::Ask(ask));
+    };
+    let source = SubsonicSource::new(&server.url, &server.username, password)?
+        .transcoding(transcoding(&config));
+    match runtime.block_on(source.ping()) {
+        Ok(()) => Ok(Opening::Ready(Arc::new(source))),
+        Err(error @ SourceError::Auth) => {
+            ask.problem = Some(refusal(&error, lang));
+            Ok(Opening::Ask(ask))
+        }
+        Err(error) => Err(could_not_connect(lang, &error.message(lang)).into()),
+    }
+}
+
+/// The login view with the data of `server` already written.
+pub(crate) fn prompt(server: Option<&Server>) -> Prompt {
+    Prompt {
+        server: server.map(|s| s.url.clone()).unwrap_or_default(),
+        username: server.map(|s| s.username.clone()).unwrap_or_default(),
+        problem: None,
+    }
+}
+
+/// The message of a failed connection and the field it points at.
+fn refusal(error: &SourceError, lang: Lang) -> Refusal {
+    let (field, message) = match error {
+        SourceError::Auth => (
+            Some(Field::Password),
+            Text::BadCredentials.get(lang).to_owned(),
+        ),
+        other => {
+            let invalid = matches!(other, SourceError::Network(Reason::InvalidAddress));
+            (
+                invalid.then_some(Field::Server),
+                could_not_connect(lang, &other.message(lang)),
+            )
+        }
+    };
+    Refusal { field, message }
+}
+
+/// Checks what was entered in the login view.
+pub(crate) fn attempt(
+    credentials: Credentials,
+    transcoding: Option<Transcoding>,
+    lang: Lang,
+) -> Attempt {
+    Box::pin(async move {
+        // The address is written to the configuration file as typed.
+        if holds_credentials(&credentials.server) {
+            return Err(Refusal {
+                field: Some(Field::Server),
+                message: Text::CredentialsInUrl.get(lang).to_owned(),
+            });
+        }
+        let source = SubsonicSource::new(
+            &credentials.server,
+            &credentials.username,
+            credentials.password,
+        )
+        .map_err(|error| refusal(&error, lang))?
+        .transcoding(transcoding);
+        source.ping().await.map_err(|error| refusal(&error, lang))?;
+        Ok(Arc::new(source) as Arc<dyn MusicSource>)
+    })
+}
+
+/// Saves an accepted login: the password in the keyring and the server in the
+/// configuration, unless it is what the view was opened with (`shown`), which
+/// may come from the environment. Returns whether the password was stored.
+pub(crate) fn keep(
+    profile: &dyn Profile,
+    entered: &Credentials,
+    shown: Option<(String, String)>,
+) -> Result<bool> {
+    let mut config = profile.load()?;
+    let server = account(
+        config.server.as_ref(),
+        entered.server.clone(),
+        entered.username.clone(),
+    );
+    let stored = profile.store_password(&server, &entered.password).is_ok();
+    let unchanged = shown.is_some_and(|(url, user)| url == server.url && user == server.username);
+    if !unchanged {
+        config.server = Some(server);
+        profile.save(&config)?;
+    }
+    Ok(stored)
+}
+
+/// The server entry for an address and a user. The `password_command` of the
+/// `current` one stays only if both are the same.
+fn account(current: Option<&Server>, url: String, username: String) -> Server {
+    let password_command = current
+        .filter(|s| s.url == url && s.username == username)
+        .and_then(|s| s.password_command.clone());
+    Server {
+        url,
+        username,
+        password_command,
+    }
+}
+
 /// A checked connection to the configured server, asking for whatever is missing.
 pub(crate) fn open(
     profile: &dyn Profile,
@@ -127,7 +248,7 @@ pub(crate) fn open(
 }
 
 /// What the configuration asks to have transcoded.
-fn transcoding(config: &Config) -> Option<Transcoding> {
+pub(crate) fn transcoding(config: &Config) -> Option<Transcoding> {
     let (format, max_bit_rate) = config.transcoding()?;
     Some(Transcoding {
         format,
@@ -156,14 +277,7 @@ pub(crate) fn login(
         Text::UserPrompt.get(lang),
         current.as_ref().map(|s| s.username.as_str()),
     )?;
-    let password_command = current
-        .filter(|s| s.url == url && s.username == username)
-        .and_then(|s| s.password_command);
-    let server = Server {
-        url,
-        username,
-        password_command,
-    };
+    let server = account(current.as_ref(), url, username);
     let password = console.ask_password(&server)?;
     let asked = transcoding(&config);
     let source = connect(runtime, &server, password.clone(), asked, lang)?;

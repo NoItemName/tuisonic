@@ -16,16 +16,16 @@ use std::sync::Arc;
 
 use acli_config::{Config, Preferences};
 use acli_desktop::MediaControls;
-use acli_domain::{Lang, MusicSource, Player, Text};
+use acli_domain::{Lang, Player, Text, no_keyring};
 use acli_player::NativePlayer;
-use acli_tui::Remote;
+use acli_tui::{Remote, Screen};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use secrecy::SecretString;
 
 use crate::control::{Control, Remotes};
 use crate::desktop::Desktop;
 use crate::error::{Result, bail, report};
-use crate::session::{Console, System};
+use crate::session::{Console, Opening, System};
 
 /// Terminal music client for Subsonic-compatible servers.
 #[derive(Debug, Parser)]
@@ -111,38 +111,85 @@ fn run(cli: Cli, lang: Lang) -> Result<()> {
         output: &mut output,
         password: &mut |prompt| read_password(prompt, lang),
     };
-    match cli.command {
-        Some(Command::Login) => {
-            let source = session::login(&System, &mut console, &runtime)?;
-            interface(source, &runtime, lang)
+    // Without a terminal on both ends, whatever is missing is asked on the console.
+    let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let opening = match cli.command {
+        Some(Command::Logout) => return session::logout(&System, &mut console),
+        Some(Command::Login) if interactive => {
+            let config = Config::load()?;
+            Opening::Ask(session::prompt(config.server.as_ref()))
         }
-        Some(Command::Logout) => session::logout(&System, &mut console),
-        _ => {
-            let source = session::open(&System, &mut console, &runtime)?;
-            interface(source, &runtime, lang)
-        }
-    }
+        Some(Command::Login) => Opening::Ready(session::login(&System, &mut console, &runtime)?),
+        _ if interactive => session::opening(&System, &runtime, lang)?,
+        _ => Opening::Ready(session::open(&System, &mut console, &runtime)?),
+    };
+    // `login` always writes the server; otherwise only what was changed.
+    let login = matches!(cli.command, Some(Command::Login));
+    drop(input);
+    interface(opening, login, &runtime, lang)
 }
 
-/// Plays through the sound card and takes over the terminal.
+/// Takes over the terminal, asks for the server if needed and plays through
+/// the sound card.
 fn interface(
-    source: Arc<dyn MusicSource>,
+    opening: Opening,
+    login: bool,
     runtime: &tokio::runtime::Runtime,
     lang: Lang,
 ) -> Result<()> {
-    let (player, events) = NativePlayer::new()?;
+    // Before the screen: the audio libraries may print while opening. With the
+    // login view ahead, it waits, so that logging in needs no sound device.
+    let audio = match opening {
+        Opening::Ready(_) => Some(NativePlayer::new()?),
+        Opening::Ask(_) => None,
+    };
+    let (preferences, warning) = Preferences::load();
+    if let Some(warning) = warning {
+        eprintln!("{}", warning.message(lang));
+    }
+    let (themes, problems) = acli_config::load_themes();
+    let mut warnings: Vec<_> = problems.iter().map(|p| p.message(lang)).collect();
+    let mut screen = Screen::open(lang)?;
+    // Told after the screen is given back.
+    let mut not_kept = None;
+    let source = match opening {
+        Opening::Ready(source) => source,
+        Opening::Ask(prompt) => {
+            let shown = (!login).then(|| (prompt.server.clone(), prompt.username.clone()));
+            let asked = session::transcoding(&Config::load()?);
+            let mut connect = |credentials| session::attempt(credentials, asked, lang);
+            let Some(entered) = screen.login(
+                prompt,
+                preferences.theme.as_deref(),
+                &themes,
+                runtime.handle().clone(),
+                &mut connect,
+            )?
+            else {
+                bail!("{}", Text::Cancelled.get(lang));
+            };
+            if !session::keep(&System, &entered.credentials, shown)? {
+                warnings.push(Text::PasswordNotKept.get(lang).to_owned());
+                not_kept = Some(Config::path()?.display().to_string());
+            }
+            entered.source
+        }
+    };
+    let (player, events) = match audio {
+        Some(audio) => audio,
+        None => NativePlayer::new()?,
+    };
+    // Only now, so that nothing outside reaches the program before it is logged in.
     let desktop = MediaControls::start()
         .map(|(controls, commands)| Box::new(Desktop { controls, commands }) as Box<dyn Remote>);
     let mut remotes: Vec<_> = desktop.into_iter().collect();
     // Its socket is removed when the interface drops it.
     let control = Control::open(&control::user_places());
-    let no_control = control.is_err();
+    if control.is_err() {
+        warnings.push(Text::NoControl.get(lang).to_owned());
+    }
     if let Ok(Some(control)) = control {
         remotes.push(Box::new(control));
-    }
-    let (preferences, warning) = Preferences::load();
-    if let Some(warning) = warning {
-        eprintln!("{}", warning.message(lang));
     }
     let mut memory = saved::memory(
         preferences,
@@ -154,21 +201,20 @@ fn interface(
         // Failing to remember is not worth interrupting the music.
         |preferences| drop(preferences.save()),
     );
-    let (themes, problems) = acli_config::load_themes();
     memory.themes = themes;
-    memory.warnings = problems.iter().map(|p| p.message(lang)).collect();
-    if no_control {
-        memory.warnings.push(Text::NoControl.get(lang).to_owned());
-    }
-    acli_tui::run(
+    memory.warnings = warnings;
+    let result = screen.run(
         source,
         Arc::new(player),
         events,
         runtime.handle().clone(),
         Some(Box::new(Remotes(remotes))),
         memory,
-        lang,
-    )?;
+    );
+    if let Some(config_file) = not_kept {
+        println!("{}", no_keyring(lang, &config_file));
+    }
+    result?;
     Ok(())
 }
 

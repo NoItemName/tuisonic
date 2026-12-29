@@ -8,17 +8,24 @@ use std::{
     time::{Duration, Instant},
 };
 
-use acli_domain::{Lang, MusicSource, Player, PlayerEvent, background_failed};
+use acli_domain::{Lang, MusicSource, Player, PlayerEvent, ThemeSpec, background_failed};
 use crossterm::{
     event::{
-        self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
+        self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+        EnableFocusChange, EnableMouseCapture, Event,
     },
     execute,
 };
+use ratatui::{DefaultTerminal, backend::Backend};
 use ratatui_image::picker::{Picker, ProtocolType, cap_parser::QueryStdioOptions};
 use tokio::runtime::Handle;
 
-use crate::{Input, Memory, Remote, Shell, cover, stage};
+use crate::{
+    Input, Memory, Remote, Shell, cover,
+    login::{Connect, End, Entered, Prompt, View},
+    stage,
+    theme::Themes,
+};
 
 /// How long the terminal has to answer the capability query.
 const QUERY_MS: i32 = 800;
@@ -90,44 +97,112 @@ impl Background {
     }
 }
 
-/// Runs the interface in `lang` until the user quits. The terminal is restored on exit,
-/// on error and on a panic of this thread.
-pub fn run(
-    source: Arc<dyn MusicSource>,
-    player: Arc<dyn Player>,
-    events: Receiver<PlayerEvent>,
-    runtime: Handle,
-    remote: Option<Box<dyn Remote>>,
-    memory: Memory,
+/// The terminal taken over by the interface. Dropping it gives it back, also
+/// on error; a panic of this thread does the same.
+pub struct Screen {
+    terminal: DefaultTerminal,
+    graphics: cover::Graphics,
+    background: Arc<Background>,
     lang: Lang,
-) -> io::Result<()> {
-    let mut terminal = ratatui::try_init()?;
-    // ratatui restores the screen on panic; mouse capture is ours to undo.
-    let previous = std::panic::take_hook();
-    let background = Arc::new(Background::new());
-    let elsewhere = Arc::clone(&background);
-    std::panic::set_hook(Box::new(move |info| {
-        if elsewhere.take(info.location().map(ToString::to_string)) {
-            return;
-        }
-        let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
-        previous(info);
-    }));
-    // Before anything reads the terminal: the answer comes on standard input.
-    let graphics = graphics();
-    let result = execute!(io::stdout(), EnableMouseCapture, EnableFocusChange).and_then(|()| {
-        let scenery = stage::Scenery::load(memory.art.as_deref(), lang);
+}
+
+impl Screen {
+    /// Takes over the terminal to show the interface in `lang`.
+    pub fn open(lang: Lang) -> io::Result<Self> {
+        let terminal = ratatui::try_init()?;
+        // ratatui restores the screen on panic; the rest is ours to undo.
+        let previous = std::panic::take_hook();
+        let background = Arc::new(Background::new());
+        let elsewhere = Arc::clone(&background);
+        std::panic::set_hook(Box::new(move |info| {
+            if elsewhere.take(info.location().map(ToString::to_string)) {
+                return;
+            }
+            release();
+            previous(info);
+        }));
+        let mut screen = Self {
+            terminal,
+            graphics: cover::Graphics::default(),
+            background,
+            lang,
+        };
+        // Before anything reads the terminal: the answer comes on standard input.
+        screen.graphics = graphics();
+        execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)?;
+        Ok(screen)
+    }
+
+    /// Asks for the server, user and password until a connection is made.
+    /// `None` if the user gave up. `theme` and `themes` choose the colours.
+    pub fn login<'a>(
+        &mut self,
+        prompt: Prompt,
+        theme: Option<&str>,
+        themes: &[ThemeSpec],
+        runtime: Handle,
+        connect: &'a mut Connect<'a>,
+    ) -> io::Result<Option<Entered>> {
+        let mut known = Themes::default();
+        known.add(themes);
+        let theme = known.get(theme.unwrap_or_default());
+        let mut view = View::new(prompt, self.lang, theme, runtime, connect);
+        // Pasted text arrives whole, and a line break in it submits nothing.
+        execute!(io::stdout(), EnableBracketedPaste)?;
+        let end = loop {
+            match view.turn(&mut self.terminal, &mut Keyboard) {
+                Ok(None) => {}
+                Ok(Some(end)) => break Ok(end),
+                Err(error) => break Err(error),
+            }
+        };
+        execute!(io::stdout(), DisableBracketedPaste)?;
+        Ok(match end? {
+            End::Entered(entered) => Some(entered),
+            End::Left => None,
+        })
+    }
+
+    /// Runs the interface until the user quits.
+    pub fn run(
+        mut self,
+        source: Arc<dyn MusicSource>,
+        player: Arc<dyn Player>,
+        events: Receiver<PlayerEvent>,
+        runtime: Handle,
+        remote: Option<Box<dyn Remote>>,
+        memory: Memory,
+    ) -> io::Result<()> {
+        let scenery = stage::Scenery::load(memory.art.as_deref(), self.lang);
         let mut shell = Shell::new(source, player, runtime, scenery, Instant::now());
-        shell.state.lang = lang;
+        shell.state.lang = self.lang;
         shell.remote = remote;
         shell.recall(memory);
-        shell.graphics = graphics;
-        shell.main_loop(&mut terminal, &events, &mut Keyboard)
-    });
-    let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
-    ratatui::try_restore()?;
-    let _ = background.report(io::stderr(), lang);
-    result
+        shell.graphics = std::mem::take(&mut self.graphics);
+        // Whatever was on screen, such as the login view, is drawn over in full.
+        // Not `Terminal::clear`, which asks the terminal where the cursor is.
+        self.terminal.backend_mut().clear()?;
+        self.terminal.swap_buffers();
+        shell.main_loop(&mut self.terminal, &events, &mut Keyboard)
+    }
+}
+
+/// Undoes the modes ratatui does not know about.
+fn release() {
+    let _ = execute!(
+        io::stdout(),
+        DisableBracketedPaste,
+        DisableMouseCapture,
+        DisableFocusChange
+    );
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        release();
+        let _ = ratatui::try_restore();
+        let _ = self.background.report(io::stderr(), self.lang);
+    }
 }
 
 #[cfg(test)]

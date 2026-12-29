@@ -319,13 +319,12 @@ fn main() -> std::io::Result<()> {
         warnings: Vec::new(),
         save: Box::new(|_| {}),
     };
-    acli_tui::run(
+    acli_tui::Screen::open(acli_domain::Lang::Es)?.run(
         Arc::new(Library),
         Arc::new(player),
         receiver,
         runtime.handle().clone(),
         None,
         memory,
-        acli_domain::Lang::Es,
     )
 }

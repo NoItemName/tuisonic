@@ -3,6 +3,7 @@
 mod art;
 mod cover;
 mod keys;
+mod login;
 mod memory;
 mod panel;
 mod prompt;
@@ -60,9 +61,10 @@ enum Reply {
     Encoded(String, Size, Option<Protocol>),
 }
 
+pub use login::{Attempt, Connect, Credentials, Entered, Field, Prompt, Refusal};
 pub use memory::{About, Memory};
 pub use prompt::read_hidden;
-pub use terminal::run;
+pub use terminal::Screen;
 
 /// Control of the running interface from outside, such as the desktop's.
 pub trait Remote {

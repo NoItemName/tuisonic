@@ -199,6 +199,13 @@ texts! {
     // Command line.
     UseEsOrEn => "usá es o en", "use es or en";
     ServerPrompt => "Servidor (https://…)", "Server (https://…)";
+    LoginTitle => "Conectar al servidor", "Connect to the server";
+    Password => "Contraseña", "Password";
+    ConnectButton => "[ Conectar ]", "[ Connect ]";
+    LeaveButton => "[ Salir (Esc) ]", "[ Quit (Esc) ]";
+    Connecting => "Conectando…", "Connecting…";
+    LoginHint => "Tab cambia de campo · Enter conecta", "Tab moves between fields · Enter connects";
+    PasswordNotKept => "Sin llavero: la contraseña no se guardó", "No keyring: the password was not saved";
     UserPrompt => "Usuario", "Username";
     CredentialsInUrl => "no pongas usuario ni contraseña en la dirección del servidor",
         "do not put a user name or password in the server address";

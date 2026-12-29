@@ -356,3 +356,168 @@ fn credentials_inside_the_address_are_refused_and_never_saved() {
     let run = do_login(&Fake::default(), &runtime, &format!("{path}\nana\n"));
     assert!(!format!("{:?}", run.result).contains("no pongas"));
 }
+
+fn asked(profile: &Fake, runtime: &Runtime) -> Prompt {
+    match opening(profile, runtime, Lang::Es) {
+        Ok(Opening::Ask(prompt)) => prompt,
+        Ok(Opening::Ready(_)) => panic!("did not ask"),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+const REJECTS: &str = r#"{"subsonic-response":{"status":"failed","error":{"code":40}}}"#;
+
+fn entered(server: &str, username: &str) -> Credentials {
+    Credentials {
+        server: server.to_owned(),
+        username: username.to_owned(),
+        password: SecretString::from(SECRET),
+    }
+}
+
+#[test]
+fn a_known_password_opens_without_the_login_view() {
+    let runtime = Runtime::new().unwrap();
+    let server = accepting(&runtime);
+    let profile = Fake {
+        password: Some("sesame"),
+        ..configured(&server.uri())
+    };
+    let ready = opening(&profile, &runtime, Lang::Es).unwrap();
+    assert!(matches!(ready, Opening::Ready(_)));
+    assert!(profile.saved.borrow().is_none());
+}
+
+#[test]
+fn the_login_view_is_asked_for_with_what_is_known() {
+    let runtime = Runtime::new().unwrap();
+
+    let first = asked(&Fake::default(), &runtime);
+    assert_eq!((first.server.as_str(), first.username.as_str()), ("", ""));
+    assert_eq!(first.problem, None);
+
+    let missing = asked(&configured("https://music.example.com"), &runtime);
+    assert_eq!(missing.server, "https://music.example.com");
+    assert_eq!(missing.username, "ana");
+    assert_eq!(missing.problem, None);
+
+    let server = server_answering(&runtime, REJECTS);
+    let profile = Fake {
+        password: Some("old"),
+        ..configured(&server.uri())
+    };
+    let rejected = asked(&profile, &runtime);
+    assert_eq!(rejected.username, "ana");
+    assert_eq!(
+        rejected.problem,
+        Some(Refusal {
+            field: Some(Field::Password),
+            message: "usuario o contraseña incorrectos".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn a_server_that_is_down_is_an_error_when_the_password_is_known() {
+    let runtime = Runtime::new().unwrap();
+    for url in ["http://127.0.0.1:1", "nonsense"] {
+        let profile = Fake {
+            password: Some("sesame"),
+            ..configured(url)
+        };
+        let Err(error) = opening(&profile, &runtime, Lang::Es) else {
+            panic!("{url} opened");
+        };
+        let message = error.to_string();
+        assert!(!message.contains("sesame"), "{message}");
+    }
+}
+
+#[test]
+fn an_attempt_says_which_field_to_correct() {
+    let runtime = Runtime::new().unwrap();
+    let wrong = server_answering(&runtime, REJECTS);
+    let inside = "http://ana:hunter2@127.0.0.1:1"; // secret-scan:allow
+    for (url, field, expected) in [
+        (wrong.uri(), Some(Field::Password), "incorrectos"),
+        ("nonsense".to_owned(), Some(Field::Server), "no es válida"),
+        (inside.to_owned(), Some(Field::Server), "no pongas usuario"),
+        ("http://127.0.0.1:1".to_owned(), None, "no se pudo conectar"),
+    ] {
+        let Err(refusal) = runtime.block_on(attempt(entered(&url, "ana"), None, Lang::Es)) else {
+            panic!("{url} connected");
+        };
+        assert_eq!(refusal.field, field, "{url}");
+        assert!(refusal.message.contains(expected), "{}", refusal.message);
+        let shown = format!("{refusal:?}");
+        assert!(!shown.contains(SECRET) && !shown.contains("hunter2"));
+    }
+
+    let right = accepting(&runtime);
+    let asked = Some(Transcoding {
+        format: acli_domain::Format::Opus,
+        max_bit_rate: None,
+    });
+    let done = runtime.block_on(attempt(entered(&right.uri(), "ana"), asked, Lang::En));
+    let Ok(source) = done else {
+        panic!("refused");
+    };
+    // What `[playback]` asks for holds after this login too.
+    let track = source.track(1, &song());
+    assert!(track.url.expose().contains("format=opus"));
+}
+
+#[test]
+fn an_accepted_login_is_kept_as_login_keeps_it() {
+    let url = "https://music.example.com";
+    // Another account: saved, without the old account's command.
+    let profile = configured(url);
+    assert!(keep(&profile, &entered(url, "bea"), None).unwrap());
+    let saved = profile.saved.borrow().clone().unwrap().server.unwrap();
+    assert_eq!(
+        (saved.username.as_str(), saved.password_command),
+        ("bea", None)
+    );
+    assert_eq!(profile.stored.borrow()[0].1, SECRET);
+    assert!(!format!("{:?}", profile.saved.borrow()).contains(SECRET));
+
+    // `login` writes the file even for the same account.
+    let profile = configured(url);
+    keep(&profile, &entered(url, "ana"), None).unwrap();
+    assert_eq!(*profile.saved.borrow(), Some(profile.config.clone()));
+
+    // What was shown and not changed is not written; a change is.
+    let shown = || Some((url.to_owned(), "ana".to_owned()));
+    let profile = configured(url);
+    keep(&profile, &entered(url, "ana"), shown()).unwrap();
+    assert!(profile.saved.borrow().is_none());
+    keep(&profile, &entered(url, "bea"), shown()).unwrap();
+    assert!(profile.saved.borrow().is_some());
+
+    // Without a keyring the server is saved and the password is not.
+    let profile = Fake {
+        no_keyring: true,
+        ..Fake::default()
+    };
+    assert!(!keep(&profile, &entered(url, "ana"), None).unwrap());
+    assert!(profile.saved.borrow().is_some());
+    assert!(profile.stored.borrow().is_empty());
+}
+
+fn song() -> acli_domain::Song {
+    acli_domain::Song {
+        id: acli_domain::SongId("1".into()),
+        title: "Uno".into(),
+        artist: None,
+        album: None,
+        album_id: None,
+        cover: None,
+        track: None,
+        disc: None,
+        year: None,
+        duration: None,
+        suffix: Some("flac".into()),
+        bit_rate: None,
+        replay_gain: acli_domain::ReplayGain::default(),
+    }
+}
