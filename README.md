@@ -37,6 +37,23 @@ Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Ver el
   música.
 - Scrobbling opcional, apagado por defecto.
 
+## Qué necesitás
+
+Para usarlo, no para compilarlo:
+
+- **Un servidor** con la API Subsonic o Airsonic, o rusonic. La conversión de
+  formato la hace el servidor, así que el programa no necesita ffmpeg.
+- **Sonido en Linux:** ALSA, o PipeWire con su puente `pipewire-alsa`
+  (`libasound2` en Debian o Ubuntu, `alsa-lib` en Arch).
+- **Carátulas en imagen real:** una terminal con gráficos Kitty, Sixel o iTerm2
+  (Kitty, WezTerm, foot, iTerm2, entre otras). En cualquier otra se ven con
+  medios bloques.
+- **Llavero (opcional):** un servicio Secret Service, como GNOME Keyring, KWallet
+  o KeePassXC con esa API activada. Sin llavero, la contraseña se pide al abrir
+  o sale de `password_command`; no se guarda en ningún archivo.
+- **D-Bus de sesión (opcional):** para el control por `playerctl` y las teclas
+  multimedia.
+
 ## Compilar desde el código fuente
 
 Requisitos: Rust 1.90 o superior, cabeceras de alsa-lib (`libasound2-dev` en
