@@ -387,10 +387,18 @@ async fn a_list_that_changed_is_left_alone() {
         PlaylistEdit::Delete {
             seen_name: "Mix 1".into(),
             seen_count: Some(3),
+            seen: None,
+        },
+        // As many songs, but others.
+        PlaylistEdit::Delete {
+            seen_name: "Mix 1".into(),
+            seen_count: None,
+            seen: Some(["x", "b"].map(|id| SongId(id.into())).into()),
         },
         PlaylistEdit::Delete {
             seen_name: "Old".into(),
             seen_count: None,
+            seen: None,
         },
     ];
     for change in stale {
@@ -462,6 +470,7 @@ async fn success_is_only_told_after_reading_it_back() {
     let delete = PlaylistEdit::Delete {
         seen_name: "Mix 1".into(),
         seen_count: Some(3),
+        seen: None,
     };
     assert_result!(
         edit(&setup, delete.clone()).await,
@@ -500,6 +509,7 @@ async fn what_cannot_be_read_back_is_not_confirmed() {
         PlaylistEdit::Delete {
             seen_name: "Mix 1".into(),
             seen_count: None,
+            seen: None,
         },
     ] {
         let setup = setup(&["a"]).await;
@@ -581,6 +591,7 @@ async fn deleting_is_checked_in_the_list_of_lists() {
         PlaylistEdit::Delete {
             seen_name: "Mix 1".into(),
             seen_count: Some(1),
+            seen: None,
         },
     )
     .await;

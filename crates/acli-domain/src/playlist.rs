@@ -37,6 +37,8 @@ pub enum PlaylistEdit {
         seen_name: String,
         /// How many songs it had then, when known.
         seen_count: Option<u32>,
+        /// The entries on screen, if it was open.
+        seen: Option<Vec<SongId>>,
     },
 }
 

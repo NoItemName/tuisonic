@@ -12,6 +12,8 @@ use crate::{
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
+/// Failures in a row before playback gives up.
+const PATIENCE: u8 = 3;
 /// Seeking stops this far from the end: reaching it would start the next song,
 /// even when paused, and a held key would run through the queue.
 const SEEK_MARGIN: Duration = Duration::from_secs(1);
@@ -126,9 +128,10 @@ fn go(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
         return;
     }
     let stack = &state.stacks[section.index()];
-    // Favorites change from anywhere: their top is always read again.
+    // Favorites and playlists change from anywhere, even other clients: their
+    // top is always read again.
     let reload = stack.is_empty()
-        || (section == Section::Favorites && stack.len() == 1)
+        || (matches!(section, Section::Favorites | Section::Playlists) && stack.len() == 1)
         || (again && section == Section::Random)
         || matches!(stack.first().map(|p| &p.content), Some(Load::Failed(_)));
     if reload {
@@ -345,6 +348,8 @@ fn prepare(state: &State, fx: &mut Vec<Effect>) {
         PlayState::Stopped => None,
         // Nothing is loaded yet for a restored queue.
         _ if state.held.is_some() => None,
+        // Too many failed in a row: the current one is left to finish.
+        _ if state.failures >= PATIENCE => None,
         _ => state.queue.following().map(|e| (e.token, e.song.clone())),
     };
     fx.push(Effect::PrepareNext(next));
@@ -391,7 +396,7 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
         }
         PlayerEvent::Finished(token) if current == Some(token) => {
             match state.queue.step(1, false) {
-                Some(i) if state.failures < 3 => play_index(state, i, fx),
+                Some(i) if state.failures < PATIENCE => play_index(state, i, fx),
                 _ => {
                     state.failures = 0;
                     state.queue.clear_broken();
@@ -411,17 +416,13 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
                 if state.queue.following().is_some_and(|e| e.token == token) {
                     state.failures += 1;
                     state.queue.mark_broken(token);
-                    if state.failures < 3 {
-                        prepare(state, fx);
-                    } else {
-                        fx.push(Effect::PrepareNext(None));
-                    }
+                    prepare(state, fx);
                 }
                 return;
             }
             state.failures += 1;
             match state.queue.step(1, true) {
-                Some(i) if state.failures < 3 => play_index(state, i, fx),
+                Some(i) if state.failures < PATIENCE => play_index(state, i, fx),
                 _ => {
                     state.failures = 0;
                     stop(state, fx);
@@ -1315,6 +1316,8 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
                     Action::MoveDown => playlists::shift(state, within, true, fx),
                     _ => playlists::remove(state, within, fx),
                 }
+            } else {
+                playlists::refuse_entries(state);
             }
         }
         // Only meaningful while a dialog is open.

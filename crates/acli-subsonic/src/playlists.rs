@@ -334,11 +334,13 @@ impl SubsonicSource {
             PlaylistEdit::Delete {
                 seen_name,
                 seen_count,
+                seen,
             } => {
                 let count = u32::try_from(before.songs.len()).ok();
                 let counted = before.playlist.song_count.or(count);
                 if before.playlist.name != *seen_name
                     || seen_count.is_some_and(|n| Some(n) != counted)
+                    || seen.as_ref().is_some_and(|seen| *seen != ids)
                 {
                     return Ok(before.report(PlaylistResult::Changed));
                 }

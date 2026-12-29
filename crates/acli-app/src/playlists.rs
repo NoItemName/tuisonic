@@ -81,6 +81,8 @@ pub enum Dialog {
         name: String,
         /// Its songs, when known.
         count: Option<u32>,
+        /// Its entries, if it is open.
+        seen: Option<Vec<SongId>>,
         /// "Yes" is highlighted; it starts on "no".
         yes: bool,
     },
@@ -265,14 +267,35 @@ pub(crate) fn delete(state: &mut State, list: &Playlist) {
     if list.read_only {
         return refuse(state, list);
     }
+    let seen = state
+        .page()
+        .and_then(|page| match (&page.request, &page.content) {
+            (Request::PlaylistSongs(id), Load::Ready(Items::Songs(songs))) if *id == list.id => {
+                Some(ids(songs))
+            }
+            _ => None,
+        });
     state.typing = false;
     state.help = false;
     state.dialog = Some(Dialog::Delete {
         id: list.id.clone(),
         name: list.name.clone(),
         count: list.song_count,
+        seen,
         yes: false,
     });
+}
+
+/// Says why the entries of the open list cannot be changed, if it is not the
+/// user's.
+pub(crate) fn refuse_entries(state: &mut State) {
+    let open = matches!(
+        state.page().map(|p| &p.request),
+        Some(Request::PlaylistSongs(_))
+    );
+    if let Some(list) = state.target_list().filter(|p| open && p.read_only) {
+        refuse(state, &list);
+    }
 }
 
 /// Takes one entry out of the open list.
@@ -354,6 +377,7 @@ fn choose(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
             id,
             name,
             count,
+            seen,
             yes,
         }) => {
             // Row 0 is "yes"; any other one closes the question.
@@ -361,6 +385,7 @@ fn choose(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
                 let edit = PlaylistEdit::Delete {
                     seen_name: name.clone(),
                     seen_count: count,
+                    seen: seen.clone(),
                 };
                 let job = PlaylistJob::Edit {
                     id: id.clone(),
@@ -372,6 +397,7 @@ fn choose(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
                         id,
                         name,
                         count,
+                        seen,
                         yes,
                     });
                 }

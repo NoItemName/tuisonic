@@ -1633,6 +1633,8 @@ fn three_failed_prepared_tracks_leave_nothing_prepared() {
         last = prepared(&fx);
     }
     assert_eq!(last, Some(None), "after the limit nothing is prepared");
+    let fx = act(&mut state, Action::Repeat);
+    assert_eq!(prepared(&fx), Some(None), "nor after a change of the queue");
 }
 
 #[test]

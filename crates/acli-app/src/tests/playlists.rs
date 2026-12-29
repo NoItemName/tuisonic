@@ -357,6 +357,7 @@ fn deleting_asks_first_and_starts_on_no() {
     let job = edit(PlaylistEdit::Delete {
         seen_name: "List 1".into(),
         seen_count: Some(2),
+        seen: None,
     });
     assert_eq!(jobs(&fx), std::slice::from_ref(&job));
     done(&mut state, job, PlaylistResult::Done, PlaylistNow::Gone);
@@ -399,7 +400,9 @@ fn somebody_elses_list_is_not_offered_for_editing() {
     go(&mut state, Action::Enter);
     for action in [Action::RemoveFromPlaylist, Action::MoveDown] {
         assert!(!state.usable(action));
+        state.toasts.clear();
         assert!(act(&mut state, action).is_empty());
+        assert!(last_toast(&state).unwrap().contains("no es tuya"));
     }
     let fx = act(&mut state, Action::AddToPlaylist);
     answer_all(&mut state, &fx);
@@ -528,4 +531,26 @@ fn rows_without_songs_offer_nothing_to_add() {
     assert!(!state.usable(Action::AddToPlaylist));
     assert!(act(&mut state, Action::AddToPlaylist).is_empty());
     assert!(state.dialog.is_none());
+}
+
+#[test]
+fn deleting_an_open_list_tells_what_was_seen() {
+    let mut state = inside();
+    act(&mut state, Action::DeletePlaylist);
+    act(&mut state, Action::Up);
+    let fx = act(&mut state, Action::Enter);
+    let sent = jobs(&fx);
+    assert!(matches!(
+        &sent[0],
+        PlaylistJob::Edit { edit: PlaylistEdit::Delete { seen: Some(seen), .. }, .. }
+            if *seen == ids(&[10, 11])
+    ));
+}
+
+#[test]
+fn the_lists_are_read_again_on_each_visit() {
+    let mut state = lists();
+    act(&mut state, Action::Go(Section::Artists));
+    let fx = act(&mut state, Action::Go(Section::Playlists));
+    assert!(fetches(&fx).iter().any(|(_, r)| *r == Request::Playlists));
 }
