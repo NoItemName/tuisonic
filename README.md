@@ -27,7 +27,8 @@ Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Ver el
 - Búsqueda siempre visible arriba, que busca mientras se escribe.
 - Control por D-Bus (MPRIS): reproducir, pausar, siguiente, anterior, posición
   y volumen.
-- Mouse: clic, doble clic, rueda y forma de onda.
+- Mouse: clic, doble clic, clic derecho, rueda y forma de onda.
+- Favoritos y puntajes guardados en el servidor, y menú contextual en cada fila.
 - Guarda entre sesiones el volumen, la mezcla, los paneles y las preferencias, y
   al volver a abrir muestra la última cola en pausa donde quedó.
 - Letra de la canción en la pantalla completa; si tiene tiempos, sigue a la
@@ -106,7 +107,8 @@ servidor lo rechaza, se avisa una vez y la música sigue.
 La cola se guarda en esta máquina, no en el servidor:
 `~/.local/state/airsonic-cli/queue.json` (permisos 0600), con las canciones, el
 tema actual, la posición y el orden de la mezcla, sin contraseñas ni direcciones
-firmadas. Se escribe al cambiar la cola, cada 15 segundos mientras suena y al
+firmadas. Los favoritos y puntajes que guarda pueden quedar viejos si se
+cambiaron desde otro cliente. Se escribe al cambiar la cola, cada 15 segundos mientras suena y al
 salir. Al abrir aparece en pausa, sin pedir el audio hasta reproducir. Solo se
 restaura con el mismo servidor y usuario.
 
@@ -144,13 +146,16 @@ con `es`, inglés en cualquier otro caso.
 | `j` `k` / flechas | Moverse |
 | `h` `l` / `Enter` | Volver / entrar o reproducir |
 | `Tab` | Cambiar de panel |
-| `1` a `5` | Artistas, álbumes, aleatorio, playlists, cola |
+| `1` a `6` | Artistas, álbumes, aleatorio, playlists, cola, favoritos |
 | `Espacio` | Pausar o seguir |
 | `n` `p` | Siguiente / anterior |
 | `,` `.` | Retroceder / avanzar 10 s |
 | `-` `+` | Bajar / subir volumen |
 | `z` `r` | Mezcla / repetición |
 | `a` `A` | Encolar al final / reproducir a continuación |
+| `i` | Menú de la fila (o clic derecho) |
+| `s` `*` | Marcar o quitar favorito: la fila / lo que suena |
+| `R` | Puntuar la fila |
 | `/` | Buscar |
 | `B` | Navegar por etiquetas o por carpetas (la elección con `B` se recuerda); `Retroceso` sube de carpeta |
 | `t` `e` `c` | Mostrar u ocultar biblioteca / escenario / carátula |
@@ -170,6 +175,25 @@ aparecen los relámpagos. La ayuda (`?`) muestra la lista completa.
 Las letras con tiempos (servidores OpenSubsonic con `songLyrics`) resaltan la
 línea actual y se desplazan solas; un clic en una línea salta ahí. Las demás se
 piden con `getLyrics` y se desplazan con `j` `k`, `RePág`, `AvPág` o la rueda.
+
+### Menú contextual
+
+El clic derecho sobre una fila (o `i` sobre la fila del cursor) abre lo que se
+puede hacer con ella: reproducir, encolar, reproducir a continuación, abrir, ir
+al artista o al álbum, favorito, puntuar y quitar de la cola, según el tipo. En
+la pantalla completa y en el panel «Reproduciendo» actúa sobre lo que suena. Se
+maneja con las flechas y `Enter`, con las teclas que muestra o con un clic;
+`Esc` o un clic afuera lo cierran.
+
+### Favoritos y puntajes
+
+Se guardan en el servidor, solo cuando lo pedís. Las filas, lo que suena y el
+modo ambiente muestran `♥` y `★1` a `★5`. El cambio se ve enseguida; si el
+servidor lo rechaza, se deshace y se avisa. El puntaje se elige en el menú, con
+`R` o en la paleta. Solo se puntúan canciones y carpetas: la API no permite
+puntuar sin ambigüedad los álbumes y artistas navegados por etiquetas. La
+sección `6` lista los favoritos, sin las carpetas ocultas. Con un servidor sin
+favoritos se avisa una vez y queda el puntaje.
 
 ### Paleta de comandos
 
@@ -195,7 +219,8 @@ shuffle = []
 
 Las acciones son `up`, `down`, `top`, `bottom`, `page_up`, `page_down`,
 `back`, `enter`, `focus_next`, `focus_prev`, `go_artists`, `go_albums`,
-`go_random`, `go_playlists`, `go_queue`, `play_pause`, `next`, `previous`,
+`go_random`, `go_playlists`, `go_queue`, `go_favorites`, `context_menu`,
+`favorite`, `favorite_playing`, `rate`, `play_pause`, `next`, `previous`,
 `seek_back`, `seek_forward`, `volume_down`, `volume_up`, `shuffle`, `repeat`,
 `append`, `play_next`, `remove`, `search`, `toggle_library`, `toggle_stage`,
 `ambient`, `gallery`, `shuffle_art`, `visualiser`, `full_screen`, `motion`,

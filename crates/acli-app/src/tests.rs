@@ -13,6 +13,7 @@ use crate::{
     Settings, State, Viz, update,
 };
 
+mod marks;
 mod session;
 
 // ---------------------------------------------------------------- fixtures
@@ -32,6 +33,8 @@ fn song(n: u32) -> Song {
         suffix: None,
         bit_rate: None,
         replay_gain: Default::default(),
+        artist_id: None,
+        mark: Default::default(),
     }
 }
 
@@ -44,6 +47,7 @@ fn artist(n: u32) -> Artist {
         id: ArtistId(format!("ar{n}")),
         name: format!("Artist {n}"),
         album_count: Some(1),
+        mark: Default::default(),
     }
 }
 
@@ -58,6 +62,7 @@ fn album(n: u32) -> Album {
         duration: None,
         year: None,
         genre: None,
+        mark: Default::default(),
     }
 }
 
@@ -79,6 +84,7 @@ fn folder(n: u32) -> Folder {
         name: format!("Dir {n}"),
         artist: None,
         cover: None,
+        mark: Default::default(),
     }
 }
 
@@ -113,6 +119,7 @@ fn answer(request: &Request) -> Items {
         }),
         Request::StartScan | Request::ScanStatus => Items::Scan(Default::default()),
         Request::Lyrics(_) => Items::Lyrics(None),
+        Request::Favorites => Items::Favorites(Default::default()),
     }
 }
 
@@ -707,11 +714,11 @@ fn sidebar_moves_switch_sections_and_stay_in_range() {
     for _ in 0..10 {
         act(&mut state, Action::Down);
     }
-    assert_eq!(state.section, Section::Queue);
+    assert_eq!(state.section, Section::Favorites);
     act(&mut state, Action::Top);
     assert_eq!(state.section, Section::Artists);
     act(&mut state, Action::Bottom);
-    assert_eq!(state.section, Section::Queue);
+    assert_eq!(state.section, Section::Favorites);
 }
 
 #[test]

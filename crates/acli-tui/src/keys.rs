@@ -188,6 +188,13 @@ pub(crate) const BINDINGS: &[Binding] = &[
         Action::Go(Section::Queue),
         Text::Queue,
     ),
+    bind(
+        "go_favorites",
+        &[C('6')],
+        "6",
+        Action::Go(Section::Favorites),
+        Text::Favorites,
+    ),
     named(
         "play_pause",
         &[C(' ')],
@@ -242,6 +249,28 @@ pub(crate) const BINDINGS: &[Binding] = &[
         Action::Remove,
         Text::Remove,
     ),
+    bind(
+        "context_menu",
+        &[C('i')],
+        "i",
+        Action::ContextMenu,
+        Text::RowMenu,
+    ),
+    bind(
+        "favorite",
+        &[C('s')],
+        "s",
+        Action::ToggleFavorite,
+        Text::ToggleFavorite,
+    ),
+    bind(
+        "favorite_playing",
+        &[C('*')],
+        "*",
+        Action::FavoritePlaying,
+        Text::FavoritePlaying,
+    ),
+    bind("rate", &[C('R')], "R", Action::Rate, Text::RateRow),
     bind("search", &[C('/')], "/", Action::Search, Text::Search),
     bind(
         "toggle_library",

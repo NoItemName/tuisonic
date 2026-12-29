@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use acli_domain::{
     Album, AlbumId, Artist, ArtistId, CoverId, Directory, Folder, FolderId, LyricLine, Lyrics,
-    MusicFolder, MusicFolderId, Playlist, PlaylistId, ReplayGain, SearchResults, Song, SongId,
+    MAX_RATING, Mark, MusicFolder, MusicFolderId, Playlist, PlaylistId, ReplayGain, SearchResults,
+    Song, SongId, Starred,
 };
 use serde_json::Value;
 
@@ -57,11 +58,22 @@ fn duration(value: &Value) -> Option<Duration> {
     number(value, "duration").map(Duration::from_secs)
 }
 
+/// `starred` holds the date it was starred; `userRating`, 1 to 5.
+fn mark(v: &Value) -> Mark {
+    Mark {
+        starred: string(v, "starred").is_some(),
+        rating: number(v, "userRating")
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| (1..=MAX_RATING).contains(n)),
+    }
+}
+
 fn artist(v: &Value) -> Option<Artist> {
     Some(Artist {
         id: ArtistId(string(v, "id")?),
         name: string(v, "name").unwrap_or_default(),
         album_count: small(v, "albumCount"),
+        mark: mark(v),
     })
 }
 
@@ -79,6 +91,7 @@ fn album(v: &Value) -> Option<Album> {
         duration: duration(v),
         year: positive(v, "year"),
         genre: string(v, "genre"),
+        mark: mark(v),
     })
 }
 
@@ -103,6 +116,8 @@ fn song(v: &Value) -> Option<Song> {
         suffix: string(v, "suffix"),
         bit_rate: small(v, "bitRate"),
         replay_gain: replay_gain(child(v, "replayGain")),
+        artist_id: string(v, "artistId").map(ArtistId),
+        mark: mark(v),
     })
 }
 
@@ -150,6 +165,7 @@ fn folder(v: &Value) -> Option<Folder> {
             .unwrap_or_default(),
         artist: string(v, "artist"),
         cover: string(v, "coverArt").map(CoverId),
+        mark: mark(v),
     })
 }
 
@@ -282,6 +298,21 @@ fn signed(value: &Value, key: &str) -> i64 {
         _ => None,
     }
     .unwrap_or(0)
+}
+
+/// The `starred` answer of `getStarred`: artists and albums are directories.
+pub(crate) fn starred_folders(value: &Value) -> Starred {
+    Starred {
+        folders: ["artist", "album"]
+            .iter()
+            .flat_map(|key| list(value, key))
+            .filter_map(folder)
+            .collect(),
+        found: SearchResults {
+            songs: songs(value, "song"),
+            ..SearchResults::default()
+        },
+    }
 }
 
 /// The three lists of a search result.

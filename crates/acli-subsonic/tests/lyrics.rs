@@ -24,6 +24,8 @@ fn song() -> Song {
         suffix: None,
         bit_rate: None,
         replay_gain: Default::default(),
+        artist_id: None,
+        mark: Default::default(),
     }
 }
 

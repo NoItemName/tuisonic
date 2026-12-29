@@ -6,9 +6,9 @@ use std::fmt;
 use async_trait::async_trait;
 
 use crate::{
-    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Lang, Lyrics,
-    MusicFolder, MusicFolderId, Playlist, PlaylistId, Reason, ScanStatus, SearchResults,
-    ServerProfile, Song, SongId, Track,
+    Album, AlbumId, AlbumOrder, Artist, ArtistId, Change, CoverId, Directory, FolderId, Lang,
+    Lyrics, MusicFolder, MusicFolderId, Playlist, PlaylistId, Reason, ScanStatus, SearchResults,
+    ServerProfile, Song, SongId, Starred, Target, Track,
 };
 
 /// A signed URL. It works as a credential, so `Debug` never prints it.
@@ -125,6 +125,16 @@ pub trait MusicSource: Send + Sync {
     ) -> Result<Vec<Album>, SourceError>;
     /// Songs of one album, in playing order.
     async fn album_songs(&self, id: &AlbumId) -> Result<Vec<Song>, SourceError>;
+    /// The user's favorites.
+    async fn starred(&self) -> Result<Starred, SourceError> {
+        Err(SourceError::Unsupported)
+    }
+    /// Stars or rates one item. It writes on the server: only on the user's
+    /// say-so.
+    async fn mark(&self, target: &Target, change: Change) -> Result<(), SourceError> {
+        let _ = (target, change);
+        Err(SourceError::Unsupported)
+    }
     /// Searches the whole library.
     async fn search(&self, query: &str) -> Result<SearchResults, SourceError>;
     /// Random songs.

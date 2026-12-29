@@ -676,6 +676,7 @@ fn a_folder_is_queued_with_its_subfolders_in_order() {
         name: id.into(),
         artist: None,
         cover: None,
+        mark: Default::default(),
     };
     let holding = |n: u32, folders: Vec<Folder>| Directory {
         folders,

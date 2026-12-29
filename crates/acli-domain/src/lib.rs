@@ -1,6 +1,7 @@
 //! Domain models and the traits every backend implements. No I/O here.
 
 mod i18n;
+mod mark;
 mod model;
 mod playback;
 mod player;
@@ -10,6 +11,7 @@ mod source;
 mod theme;
 
 pub use i18n::*;
+pub use mark::*;
 pub use model::*;
 pub use playback::*;
 pub use player::*;

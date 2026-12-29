@@ -28,6 +28,11 @@ fn song(n: u32) -> Song {
             album_peak: Some(1.0),
             fallback_gain: Some(-3.0),
         },
+        artist_id: Some(ArtistId("ar".into())),
+        mark: Mark {
+            starred: true,
+            rating: Some(4),
+        },
     }
 }
 
@@ -44,6 +49,8 @@ fn snapshot() -> Snapshot {
         suffix: None,
         bit_rate: None,
         replay_gain: ReplayGain::default(),
+        artist_id: None,
+        mark: Mark::default(),
         ..song(2)
     };
     Snapshot {
@@ -79,6 +86,19 @@ fn what_is_written_comes_back_for_the_same_account_only() {
     assert!(!text.contains("null,\"title\""), "{text}");
     for secret in ["password", "token", "stream", "&s=", "&t="] {
         assert!(!text.contains(secret), "{secret}: {text}");
+    }
+}
+
+#[test]
+fn a_file_without_the_later_fields_still_loads() {
+    let header = r#""server":"http://music.local:4040","user":"ana""#;
+    let songs = r#"{"id":"1","title":"Uno"},{"id":"2","title":"Dos","rating":9,"starred":"yes"}"#;
+    let text = format!(
+        r#"{{"version":1,{header},"songs":[{songs}],"order":[0,1],"current":0,"position_ms":0}}"#
+    );
+    let found = decode(text.as_bytes(), &account()).expect("readable");
+    for song in found.expect("ours").songs.iter() {
+        assert_eq!((song.mark, &song.artist_id), (Mark::default(), &None));
     }
 }
 

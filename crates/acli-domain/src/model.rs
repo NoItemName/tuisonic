@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use crate::ReplayGain;
+use crate::{Mark, ReplayGain};
 
 macro_rules! id {
     ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
@@ -100,6 +100,8 @@ pub struct Folder {
     pub artist: Option<String>,
     /// Cover art id.
     pub cover: Option<CoverId>,
+    /// Favorite and rating.
+    pub mark: Mark,
 }
 
 /// What a directory holds, in server order.
@@ -120,6 +122,8 @@ pub struct Artist {
     pub name: String,
     /// Number of albums, when known.
     pub album_count: Option<u32>,
+    /// Favorite and rating.
+    pub mark: Mark,
 }
 
 /// An album without its songs.
@@ -143,6 +147,8 @@ pub struct Album {
     pub year: Option<u32>,
     /// Genre.
     pub genre: Option<String>,
+    /// Favorite and rating.
+    pub mark: Mark,
 }
 
 /// A song.
@@ -174,6 +180,10 @@ pub struct Song {
     pub bit_rate: Option<u32>,
     /// Loudness figures; empty when the server sends none.
     pub replay_gain: ReplayGain,
+    /// Artist id.
+    pub artist_id: Option<ArtistId>,
+    /// Favorite and rating.
+    pub mark: Mark,
 }
 
 /// A playlist without its songs.

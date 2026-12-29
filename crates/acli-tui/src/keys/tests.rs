@@ -128,7 +128,12 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::OpenSettings
         | Action::ScanLibrary
         | Action::Quit
+        | Action::ToggleFavorite
+        | Action::FavoritePlaying
+        | Action::Rate
+        | Action::ContextMenu
         // Through the command palette.
+        | Action::SetRating(_)
         | Action::SetTheme(_)
         | Action::SetScene(_) => true,
         // While typing.
@@ -138,6 +143,8 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::SearchCancel => false,
         // Mouse or remote forms of something a key already does.
         Action::SearchBlur
+        | Action::MenuChoose(_)
+        | Action::MenuClose
         | Action::GalleryTab(_)
         | Action::CloseSettings
         | Action::SettingsMove(_)
@@ -165,8 +172,8 @@ fn every_keyboard_action_has_a_key_or_is_in_the_palette() {
     let bound: Vec<Action> = BINDINGS.iter().map(|b| b.action).collect();
     assert!(bound.iter().all(|a| from_the_keyboard(*a)));
     assert!(BINDINGS.iter().all(|b| !b.chords().is_empty()));
-    // 40 plain actions, with five sections for Go.
-    assert_eq!(bound.len(), 44);
+    // 44 plain actions, with six sections for Go.
+    assert_eq!(bound.len(), 49);
     for section in Section::ALL {
         assert!(bound.contains(&Action::Go(section)));
     }

@@ -182,6 +182,7 @@ fn only_the_top_of_an_empty_library_offers_a_scan() {
         id: acli_domain::ArtistId("a".into()),
         name: "A".into(),
         album_count: None,
+        mark: Default::default(),
     };
     reply(&mut state, &fx, Items::Artists(vec![artist]));
     assert_eq!(state.vacancy(), None);

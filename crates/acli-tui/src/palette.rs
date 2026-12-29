@@ -1,7 +1,7 @@
 //! The command palette: every action that can be used now, found by name.
 
 use acli_app::{Action, State};
-use acli_domain::{Text, scene_entry, section_entry, theme_entry};
+use acli_domain::{MAX_RATING, Text, rating_entry, scene_entry, section_entry, theme_entry};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
@@ -69,6 +69,11 @@ pub(crate) fn entries(state: &State, keys: &Keymap, scenery: &Scenery, stage: bo
         keys: String::new(),
         action,
     };
+    if state.usable(Action::SetRating(0)) {
+        for stars in (0..=MAX_RATING).rev() {
+            out.push(plain(rating_entry(lang, stars), Action::SetRating(stars)));
+        }
+    }
     for (i, theme) in state.themes.iter().enumerate() {
         out.push(plain(theme_entry(lang, theme), Action::SetTheme(i)));
     }

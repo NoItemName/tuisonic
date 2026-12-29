@@ -11,9 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acli_domain::{
-    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Format, Lyrics,
-    MusicFolder, MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, ScanStatus,
-    SearchResults, SecretUrl, ServerProfile, Song, SongId, SourceError, Track, Transcode,
+    Album, AlbumId, AlbumOrder, Artist, ArtistId, Change, CoverId, Directory, FolderId, Format,
+    Lyrics, MusicFolder, MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, ScanStatus,
+    SearchResults, SecretUrl, ServerProfile, Song, SongId, SourceError, Starred, Target, Track,
+    Transcode,
 };
 use async_trait::async_trait;
 use futures_util::future::try_join_all;
@@ -44,6 +45,7 @@ pub struct SubsonicSource {
     no_get_artists: AtomicBool,
     no_search3: AtomicBool,
     no_random_songs: AtomicBool,
+    no_starred2: AtomicBool,
     /// Ids of the library roots to leave out.
     hidden: Mutex<BTreeSet<String>>,
     /// The visible albums, as last read.
@@ -81,6 +83,7 @@ impl SubsonicSource {
             no_get_artists: AtomicBool::new(false),
             no_search3: AtomicBool::new(false),
             no_random_songs: AtomicBool::new(false),
+            no_starred2: AtomicBool::new(false),
             hidden: Mutex::default(),
             catalogue: Mutex::default(),
             content: Mutex::default(),
@@ -351,6 +354,25 @@ impl SubsonicSource {
         Ok(results)
     }
 
+    /// The favorites of one root, or of all of them with `None`.
+    async fn starred_of(&self, root: Option<&str>) -> Result<Starred, SourceError> {
+        let params: Vec<_> = root.map(|id| ("musicFolderId", id)).into_iter().collect();
+        if !self.no_starred2.load(Ordering::Relaxed) {
+            match self.http.get("getStarred2", &params).await {
+                Err(SourceError::Unsupported) => {}
+                result => {
+                    return Ok(Starred {
+                        folders: Vec::new(),
+                        found: map::search_results(child(&result?, "starred2")),
+                    });
+                }
+            }
+        }
+        let value = self.http.get("getStarred", &params).await?;
+        self.no_starred2.store(true, Ordering::Relaxed);
+        Ok(map::starred_folders(child(&value, "starred")))
+    }
+
     /// Calls `primary`, or `fallback` once the server is known not to implement it.
     async fn get_or(
         &self,
@@ -519,6 +541,86 @@ impl MusicSource for SubsonicSource {
             songs.retain(|s| !content.has_song(s));
         }
         Ok(songs)
+    }
+
+    async fn starred(&self) -> Result<Starred, SourceError> {
+        let Some(roots) = self.roots().await? else {
+            return self.starred_of(None).await;
+        };
+        if roots.shown.is_empty() {
+            return Ok(Starred::default());
+        }
+        let content = self.content(&roots).await?;
+        let (mut folders, mut artists) = (Vec::new(), Vec::new());
+        let (mut albums, mut songs) = (Vec::new(), Vec::new());
+        for root in &roots.shown {
+            let found = self.starred_of(Some(root)).await?;
+            folders.push(found.folders);
+            artists.push(found.found.artists);
+            albums.push(found.found.albums);
+            songs.push(found.found.songs);
+        }
+        let mut starred = Starred {
+            folders: interleave(folders, |f| f.id.clone()),
+            found: SearchResults {
+                artists: interleave(artists, |a| a.id.clone()),
+                albums: interleave(albums, |a| (a.id.clone(), a.artist_id.clone())),
+                songs: interleave(songs, |s| s.id.clone()),
+            },
+        };
+        // A server may ignore the root: the hidden content is sifted anyway.
+        starred
+            .folders
+            .retain(|f| !content.has_folder(f.id.as_str()));
+        if !content.no_songs() {
+            let found = &mut starred.found;
+            if !found.artists.is_empty() {
+                let all = std::mem::take(&mut found.artists);
+                found.artists = self.catalogue(&roots).await?.artists(all);
+            }
+            found.albums.retain(|a| !content.has_whole_album(a));
+            found.songs.retain(|s| !content.has_song(s));
+        }
+        Ok(starred)
+    }
+
+    async fn mark(&self, target: &Target, change: Change) -> Result<(), SourceError> {
+        // Artists read from `getIndexes`, and albums found by `search`, are
+        // directories.
+        let key_unless = |old: &AtomicBool, key| {
+            if old.load(Ordering::Relaxed) {
+                "id"
+            } else {
+                key
+            }
+        };
+        let artist = key_unless(&self.no_get_artists, "artistId");
+        let album = key_unless(&self.no_search3, "albumId");
+        let (key, id) = match target {
+            Target::Song(id) => ("id", id.as_str()),
+            Target::Folder(id) => ("id", id.as_str()),
+            Target::Album(id) => (album, id.as_str()),
+            Target::Artist(id) => (artist, id.as_str()),
+        };
+        let stars;
+        let (endpoint, params) = match change {
+            Change::Star(true) => ("star", vec![(key, id)]),
+            Change::Star(false) => ("unstar", vec![(key, id)]),
+            Change::Rate(n) if target.rateable() => {
+                stars = n.to_string();
+                ("setRating", vec![("id", id), ("rating", stars.as_str())])
+            }
+            Change::Rate(_) => return Err(SourceError::Unsupported),
+        };
+        self.http
+            .get(endpoint, &params)
+            .await
+            .map_err(profile::forbidden)?;
+        // The albums kept still have the old mark.
+        if matches!(target, Target::Album(_)) {
+            *lock(&self.catalogue) = None;
+        }
+        Ok(())
     }
 
     async fn search(&self, query: &str) -> Result<SearchResults, SourceError> {

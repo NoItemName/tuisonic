@@ -520,5 +520,7 @@ fn song() -> acli_domain::Song {
         suffix: Some("flac".into()),
         bit_rate: None,
         replay_gain: acli_domain::ReplayGain::default(),
+        artist_id: None,
+        mark: Default::default(),
     }
 }

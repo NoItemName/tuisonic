@@ -12,7 +12,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use acli_app::Snapshot;
-use acli_domain::{AlbumId, CoverId, ReplayGain, Song, SongId};
+use acli_domain::{AlbumId, ArtistId, CoverId, MAX_RATING, Mark, ReplayGain, Song, SongId};
 use acli_tui::QueueMemory;
 use serde_json::{Value, json};
 
@@ -80,6 +80,10 @@ fn encode_song(song: &Song) -> Value {
         "album_gain": gain.album_gain,
         "album_peak": gain.album_peak,
         "fallback_gain": gain.fallback_gain,
+        "artist_id": song.artist_id.as_ref().map(ArtistId::as_str),
+        // As last known here: another client may have changed them since.
+        "starred": song.mark.starred.then_some(true),
+        "rating": song.mark.rating,
     });
     if let Value::Object(fields) = &mut fields {
         fields.retain(|_, value| !value.is_null());
@@ -113,6 +117,14 @@ fn decode_song(value: &Value) -> Option<Song> {
             album_gain: gain("album_gain"),
             album_peak: gain("album_peak"),
             fallback_gain: gain("fallback_gain"),
+        },
+        // Files written before these fields were kept have none of them.
+        artist_id: text("artist_id").map(ArtistId),
+        mark: Mark {
+            starred: value["starred"].as_bool().unwrap_or(false),
+            rating: number("rating")
+                .and_then(|n| u8::try_from(n).ok())
+                .filter(|n| (1..=MAX_RATING).contains(n)),
         },
     })
 }

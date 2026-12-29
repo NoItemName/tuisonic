@@ -77,15 +77,20 @@ pub(crate) async fn read(http: &Http, ping: &Value) -> ServerProfile {
     profile
 }
 
-/// `startScan` or `getScanStatus`.
-pub(crate) async fn scan(http: &Http, endpoint: &str) -> Result<ScanStatus, SourceError> {
-    let response = http.get(endpoint, &[]).await.map_err(|error| match error {
+/// Tells a refusal to this user apart from other server errors.
+pub(crate) fn forbidden(error: SourceError) -> SourceError {
+    match error {
         SourceError::Server {
             code: NOT_ALLOWED | HTTP_FORBIDDEN,
             ..
         } => SourceError::Forbidden,
         other => other,
-    })?;
+    }
+}
+
+/// `startScan` or `getScanStatus`.
+pub(crate) async fn scan(http: &Http, endpoint: &str) -> Result<ScanStatus, SourceError> {
+    let response = http.get(endpoint, &[]).await.map_err(forbidden)?;
     let status = child(&response, "scanStatus");
     Ok(ScanStatus {
         scanning: flag(status, "scanning"),

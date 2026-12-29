@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use acli_app::{Action, Focus, Items, Load, Motion, Repeat, Row, Section, State, Viz};
-use acli_domain::{Lang, PlayState, Song, Text, Waveform, album_count, song_count};
+use acli_domain::{Lang, Mark, PlayState, Song, Text, Waveform, album_count, song_count};
 use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
@@ -17,7 +17,7 @@ use crate::{
     About, art,
     cover::Graphics,
     keys::Keymap,
-    lyrics,
+    lyrics, menu,
     palette::{self, Palette},
     panel as settings, scan,
     stage::{KINDS, Scenery},
@@ -82,6 +82,12 @@ pub(crate) struct Hits {
     pub(crate) palette_rows: Rect,
     /// Index of the first visible command.
     pub(crate) palette_scroll: usize,
+    /// The whole context menu, while open.
+    pub(crate) menu: Rect,
+    /// Its rows.
+    pub(crate) menu_rows: Rect,
+    /// Index of the first visible one.
+    pub(crate) menu_scroll: usize,
 }
 
 impl Hits {
@@ -118,6 +124,8 @@ pub(crate) struct View<'a> {
     pub(crate) keys: &'a Keymap,
     /// The command palette, while open.
     pub(crate) palette: Option<&'a Palette>,
+    /// Where the context menu was asked for with the mouse.
+    pub(crate) menu_at: Option<Position>,
 }
 
 impl View<'_> {
@@ -346,6 +354,10 @@ fn overlays(
         gallery(f, area, state, view, accent, theme, hits);
     }
     scan::question(f, area, state, view.keys, accent, theme, hits);
+    if state.menu.is_some() {
+        let anchor = view.menu_at.unwrap_or_else(|| cursor_at(state, hits, area));
+        menu::draw(f, area, anchor, state, view.keys, accent, theme, hits);
+    }
     if state.help {
         help(f, area, state, view.keys, accent, theme);
     }
@@ -359,12 +371,36 @@ fn overlays(
         && view.cover_area.is_some_and(|c| {
             toasted
                 .iter()
-                .chain([&hits.settings, &hits.question, &hits.palette])
+                .chain([&hits.settings, &hits.question, &hits.palette, &hits.menu])
                 .all(|t| !t.intersects(c))
         })
     {
         view.cover(f);
     }
+}
+
+/// Where the menu goes when opened with a key: by the cursor row, or by what
+/// is playing.
+fn cursor_at(state: &State, hits: &Hits, area: Rect) -> Position {
+    if state.full || state.focus == Focus::Now {
+        return Position::new(hits.now.x.max(area.width / 3), hits.now.y.max(2));
+    }
+    let (cursor, scroll) = match state.section {
+        Section::Queue => (state.queue_cursor, state.queue_scroll),
+        _ => state.page().map_or((0, 0), |p| (p.cursor, p.scroll)),
+    };
+    let row = cursor.saturating_sub(scroll) as u16;
+    Position::new(
+        hits.list.x.saturating_add(6),
+        hits.list.y.saturating_add(row),
+    )
+}
+
+/// The favorite and rating of an item, such as `♥ ★3`; empty without them.
+fn marks(mark: Mark) -> String {
+    let rating = mark.rating.map(|n| format!("★{n}"));
+    let parts = [mark.starred.then(|| "♥".to_owned()), rating];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
 /// From this width of the centre area the stage is a column beside the list.
@@ -431,9 +467,12 @@ fn ambient(
     .areas(area);
     let name = current_song(state).map_or_else(
         || Text::NothingPlaying.get(state.lang).to_string(),
-        |s| match &s.artist {
-            Some(a) => format!("{} — {a}", s.title),
-            None => s.title.clone(),
+        |s| {
+            let name = match &s.artist {
+                Some(a) => format!("{} — {a}", s.title),
+                None => s.title.clone(),
+            };
+            format!("{name} {}", marks(s.mark)).trim_end().to_owned()
         },
     );
     text(f, title, fit(name, title.width), accent, true);
@@ -730,7 +769,12 @@ fn list(
         }
     };
     if items.is_empty() {
-        return text(f, inner, Text::NoResults.get(lang), theme.dim, true);
+        let none = match state.section {
+            Section::Favorites if state.no_favorites => Text::NoFavoritesSupport,
+            Section::Favorites if matches!(items, Items::Favorites(_)) => Text::NoFavorites,
+            _ => Text::NoResults,
+        };
+        return text(f, inner, none.get(lang), theme.dim, true);
     }
     page.scroll = follow(page.scroll, page.cursor, rows, items.len());
     hits.scroll = page.scroll;
@@ -807,13 +851,32 @@ fn row(
     };
     left.insert(0, Span::raw(if playing { "▶" } else { " " }));
     let right = right.unwrap_or_default();
-    let width = right.chars().count() as u16 + 1;
+    let mut marked = marks(match item {
+        Row::Artist(a) => a.mark,
+        Row::Album(a) => a.mark,
+        Row::Folder(d) => d.mark,
+        Row::Song(s) => s.mark,
+        Row::Header(_) | Row::Playlist(_) | Row::MusicFolder(_) => Mark::default(),
+    });
+    if !marked.is_empty() {
+        marked = format!(" {marked}  ");
+    }
+    let width = (marked.chars().count() + right.chars().count()) as u16 + 1;
     let [l, r] =
         Layout::horizontal([Constraint::Min(0), Constraint::Length(width)]).areas::<2>(area);
     let base = style.unwrap_or_default();
     f.buffer_mut().set_style(area, base);
     f.render_widget(Paragraph::new(fit_line(left, l.width)), l);
-    f.render_widget(Paragraph::new(format!("{right} ")).style(dim), r);
+    let loud = if style.is_some() {
+        Style::new()
+    } else {
+        Style::new().fg(accent)
+    };
+    let right = Line::from(vec![
+        Span::styled(marked, loud),
+        Span::styled(format!("{right} "), dim),
+    ]);
+    f.render_widget(Paragraph::new(right), r);
 }
 
 /// Cuts `s` to `width` columns, marking the cut.
@@ -863,7 +926,14 @@ fn details(state: &State, accent: Color, theme: Theme, width: u16) -> Vec<Line<'
     let year = s.year.map(|y| format!(" · {y}")).unwrap_or_default();
     vec![
         Line::styled(
-            fit(s.title.clone(), width),
+            // The marks stay in view however long the title is.
+            match marks(s.mark) {
+                none if none.is_empty() => fit(s.title.clone(), width),
+                found => {
+                    let room = width.saturating_sub(found.chars().count() as u16 + 1);
+                    format!("{} {found}", fit(s.title.clone(), room))
+                }
+            },
             Style::new().fg(accent).add_modifier(Modifier::BOLD),
         ),
         Line::raw(fit(s.artist.clone().unwrap_or_default(), width)),
@@ -1049,6 +1119,11 @@ fn bottom(
     let mut spans = vec![Span::styled(format!(" {icon} "), Style::new().fg(accent))];
     match song {
         Some(s) => {
+            // First, so that a long title does not push them out.
+            let found = marks(s.mark);
+            if !found.is_empty() {
+                spans.push(Span::styled(format!("{found} "), Style::new().fg(accent)));
+            }
             spans.push(Span::styled(
                 s.title.clone(),
                 Style::new().add_modifier(Modifier::BOLD),

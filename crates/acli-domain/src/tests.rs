@@ -173,6 +173,7 @@ fn album_values_compare_by_content() {
         duration: None,
         year: None,
         genre: None,
+        mark: Default::default(),
     };
     assert_eq!(album.clone(), album);
 }

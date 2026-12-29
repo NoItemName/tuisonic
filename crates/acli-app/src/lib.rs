@@ -2,6 +2,8 @@
 
 mod listen;
 mod lyrics;
+mod marks;
+mod menu;
 mod queue;
 mod scan;
 mod settings;
@@ -9,6 +11,7 @@ mod state;
 mod update;
 
 pub use lyrics::LyricsPane;
+pub use menu::{Command, Menu, MenuEntry, Subject};
 pub use queue::*;
 pub use scan::{Progress, Scan, Vacancy};
 pub use settings::Settings;

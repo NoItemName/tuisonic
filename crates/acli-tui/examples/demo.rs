@@ -23,6 +23,7 @@ fn album(i: u32) -> Album {
         duration: Some(Duration::from_secs(9 * 200)),
         year: Some(1970 + i % 55),
         genre: None,
+        mark: Default::default(),
     }
 }
 
@@ -41,6 +42,8 @@ fn song(a: &Album, n: u32) -> Song {
         suffix: Some("flac".into()),
         bit_rate: Some(912),
         replay_gain: Default::default(),
+        artist_id: a.artist_id.clone(),
+        mark: Default::default(),
     }
 }
 
@@ -65,6 +68,7 @@ impl MusicSource for Library {
                 id: ArtistId(format!("ar{i}")),
                 name: format!("Artista {i:04}"),
                 album_count: Some(u32::from(i < 500)),
+                mark: Default::default(),
             })
             .collect())
     }

@@ -2,13 +2,13 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, Browse, Directory, Folder, FolderId, GainMode, Lang, Lyrics,
-    MusicFolder, MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId, ScanStatus,
-    SearchResults, Song, SongId, Text,
+    Album, AlbumId, Artist, ArtistId, Browse, Change, Directory, Folder, FolderId, GainMode, Lang,
+    Lyrics, MusicFolder, MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId,
+    ScanStatus, SearchResults, Song, SongId, SourceError, Starred, Target, Text,
 };
 
 use crate::listen::Listen;
-use crate::{LyricsPane, Queue, Scan};
+use crate::{LyricsPane, Menu, Queue, Scan, marks::Writes};
 
 /// Library sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,16 +24,19 @@ pub enum Section {
     Playlists,
     /// The play queue.
     Queue,
+    /// What the user starred.
+    Favorites,
 }
 
 impl Section {
     /// All sections in display order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Artists,
         Self::Albums,
         Self::Random,
         Self::Playlists,
         Self::Queue,
+        Self::Favorites,
     ];
 
     /// Position in [`Section::ALL`].
@@ -49,6 +52,7 @@ impl Section {
             Self::Random => Text::Random,
             Self::Playlists => Text::Playlists,
             Self::Queue => Text::Queue,
+            Self::Favorites => Text::Favorites,
         };
         text.get(lang)
     }
@@ -279,6 +283,21 @@ pub enum Action {
     PlayFound(usize),
     /// Replace the queue with the kept album at this position and play it.
     PlayAlbum(usize),
+    /// Star or unstar the row under the cursor, or the current song when the
+    /// cursor is on what is playing.
+    ToggleFavorite,
+    /// Star or unstar the current song.
+    FavoritePlaying,
+    /// Open the ratings of the row under the cursor.
+    Rate,
+    /// Rate the row under the cursor; 0 removes the rating.
+    SetRating(u8),
+    /// Open the menu of the row under the cursor, or close it.
+    ContextMenu,
+    /// Run this row of the menu.
+    MenuChoose(usize),
+    /// Close the menu.
+    MenuClose,
 }
 
 /// Data requested from the music source.
@@ -317,6 +336,8 @@ pub enum Request {
     ScanStatus,
     /// The words of a song.
     Lyrics(Box<Song>),
+    /// The user's favorites.
+    Favorites,
 }
 
 /// Size of an album page.
@@ -343,6 +364,8 @@ pub enum Items {
     Scan(ScanStatus),
     /// The words of a song, if it has any; not a list.
     Lyrics(Option<Lyrics>),
+    /// Starred folders, artists, albums and songs, in groups.
+    Favorites(Starred),
 }
 
 /// One row of a list.
@@ -372,11 +395,8 @@ impl Items {
             Self::Albums(v) => v.len(),
             Self::Songs(v) => v.len(),
             Self::Playlists(v) => v.len(),
-            Self::Search(r) => [r.artists.len(), r.albums.len(), r.songs.len()]
-                .iter()
-                .filter(|n| **n > 0)
-                .map(|n| n + 1)
-                .sum(),
+            Self::Search(r) => grouped_len(r),
+            Self::Favorites(s) => folders_len(s) + grouped_len(&s.found),
             Self::MusicFolders(v) => v.len(),
             Self::Directory(d) => d.folders.len() + d.songs.len(),
             Self::Scan(_) | Self::Lyrics(_) => 0,
@@ -401,35 +421,72 @@ impl Items {
                 Some(folder) => Some(Row::Folder(folder)),
                 None => d.songs.get(i - d.folders.len()).map(Row::Song),
             },
-            Self::Search(r) => {
-                let mut i = i;
-                if !r.artists.is_empty() {
-                    if i == 0 {
-                        return Some(Row::Header(Text::Artists));
-                    }
-                    if i <= r.artists.len() {
-                        return r.artists.get(i - 1).map(Row::Artist);
-                    }
-                    i -= r.artists.len() + 1;
-                }
-                if !r.albums.is_empty() {
-                    if i == 0 {
-                        return Some(Row::Header(Text::Albums));
-                    }
-                    if i <= r.albums.len() {
-                        return r.albums.get(i - 1).map(Row::Album);
-                    }
-                    i -= r.albums.len() + 1;
-                }
-                if r.songs.is_empty() {
-                    None
-                } else if i == 0 {
-                    Some(Row::Header(Text::Songs))
-                } else {
-                    r.songs.get(i - 1).map(Row::Song)
-                }
-            }
+            Self::Search(r) => grouped_row(r, i),
+            Self::Favorites(s) => match folders_len(s) {
+                0 => grouped_row(&s.found, i),
+                head if i >= head => grouped_row(&s.found, i - head),
+                _ if i == 0 => Some(Row::Header(Text::Folders)),
+                _ => s.folders.get(i - 1).map(Row::Folder),
+            },
         }
+    }
+
+    /// The songs that playing the row at `cursor` would queue, and where that
+    /// row sits among them.
+    pub fn songs_from(&self, cursor: usize) -> Option<(&[Song], usize)> {
+        let (songs, first) = match self {
+            Self::Songs(s) => (s, 0),
+            Self::Directory(d) => (&d.songs, d.folders.len()),
+            Self::Search(r) => (&r.songs, self.len() - r.songs.len()),
+            Self::Favorites(s) => (&s.found.songs, self.len() - s.found.songs.len()),
+            _ => return None,
+        };
+        Some((songs, cursor.saturating_sub(first)))
+    }
+}
+
+/// Rows of the artists, albums and songs, with their headers.
+fn grouped_len(r: &SearchResults) -> usize {
+    [r.artists.len(), r.albums.len(), r.songs.len()]
+        .iter()
+        .filter(|n| **n > 0)
+        .map(|n| n + 1)
+        .sum()
+}
+
+/// Rows of the starred folders, with their header.
+fn folders_len(starred: &Starred) -> usize {
+    match starred.folders.len() {
+        0 => 0,
+        n => n + 1,
+    }
+}
+
+fn grouped_row(r: &SearchResults, mut i: usize) -> Option<Row<'_>> {
+    if !r.artists.is_empty() {
+        if i == 0 {
+            return Some(Row::Header(Text::Artists));
+        }
+        if i <= r.artists.len() {
+            return r.artists.get(i - 1).map(Row::Artist);
+        }
+        i -= r.artists.len() + 1;
+    }
+    if !r.albums.is_empty() {
+        if i == 0 {
+            return Some(Row::Header(Text::Albums));
+        }
+        if i <= r.albums.len() {
+            return r.albums.get(i - 1).map(Row::Album);
+        }
+        i -= r.albums.len() + 1;
+    }
+    if r.songs.is_empty() {
+        None
+    } else if i == 0 {
+        Some(Row::Header(Text::Songs))
+    } else {
+        r.songs.get(i - 1).map(Row::Song)
     }
 }
 
@@ -515,7 +572,7 @@ pub struct State {
     /// Focused area.
     pub focus: Focus,
     /// Browsing stack per section; the queue one stays empty.
-    pub stacks: [Vec<Page>; 5],
+    pub stacks: [Vec<Page>; 6],
     /// Selected row in the queue.
     pub queue_cursor: usize,
     /// First visible queue row, maintained by the view.
@@ -612,6 +669,16 @@ pub struct State {
     pub(crate) last_generation: u64,
     /// Albums or playlists being fetched to be queued: true means play next.
     pub(crate) pending_adds: HashMap<u64, bool>,
+    /// The server has no favorites: they are not offered.
+    pub no_favorites: bool,
+    /// That was already said.
+    pub(crate) told_no_favorites: bool,
+    /// Marks on their way to the server.
+    pub(crate) writes: Writes,
+    /// The context menu, while open.
+    pub menu: Option<Menu>,
+    /// Generation of the songs asked for to be played from the menu.
+    pub(crate) menu_play: Option<u64>,
 }
 
 impl State {
@@ -664,6 +731,8 @@ pub enum Msg {
     Tick(Duration),
     /// Something worth telling the user.
     Notice(String),
+    /// The server answered to a mark.
+    Written(Target, Change, Result<(), SourceError>),
 }
 
 /// Work for the outside world.
@@ -695,4 +764,6 @@ pub enum Effect {
     ShuffleArt,
     /// Pin the next character (tab 0) or scene (tab 1), random included.
     CycleArt(usize),
+    /// Set a mark on the server and reply with [`Msg::Written`].
+    Write(Target, Change),
 }

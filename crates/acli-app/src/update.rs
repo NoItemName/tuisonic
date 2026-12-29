@@ -1,12 +1,14 @@
 use std::time::Duration;
 
 use acli_domain::{
-    Browse, MusicFolderId, PlayState, PlayerEvent, Text, playback_failed, queued, search_title,
+    Browse, Change, MusicFolderId, PlayState, PlayerEvent, Text, playback_failed, queued,
+    search_title,
 };
 
 use crate::{
     ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, RemoteSearch,
-    Repeat, Request, Row, Scan, Section, Setting, State, Toast, Vacancy, Viz, listen, lyrics, scan,
+    Repeat, Request, Row, Scan, Section, Setting, State, Subject, Toast, Vacancy, Viz, listen,
+    lyrics, marks, menu, scan,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -37,6 +39,9 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         }
         Msg::Loaded(generation, result) => loaded(state, generation, result, &mut fx),
         Msg::Notice(text) => toast(state, text),
+        Msg::Written(target, change, result) => {
+            marks::written(state, target, change, result, &mut fx);
+        }
         Msg::Tick(dt) => {
             listen::tick(state, dt, &mut fx);
             for t in &mut state.toasts {
@@ -100,9 +105,26 @@ fn go(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
         Section::Random => Request::Random,
         Section::Playlists => Request::Playlists,
         Section::Queue => return,
+        Section::Favorites => Request::Favorites,
     };
+    if section == Section::Favorites && state.no_favorites {
+        // Nothing to ask for: an empty page, and the view says why.
+        state.stacks[section.index()] = vec![Page {
+            title: state.section_title(section).into(),
+            request,
+            generation: 0,
+            content: Load::Ready(Items::Favorites(Default::default())),
+            cursor: 0,
+            scroll: 0,
+            more: false,
+            loading_more: false,
+        }];
+        return;
+    }
     let stack = &state.stacks[section.index()];
+    // Favorites change from anywhere: their top is always read again.
     let reload = stack.is_empty()
+        || (section == Section::Favorites && stack.len() == 1)
         || (again && section == Section::Random)
         || matches!(stack.first().map(|p| &p.content), Some(Load::Failed(_)));
     if reload {
@@ -165,6 +187,23 @@ fn switch(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
 
 fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx: &mut Vec<Effect>) {
     if scan::loaded(state, generation, &result, fx) || lyrics::loaded(state, generation, &result) {
+        return;
+    }
+    let mut result = result;
+    if let Ok(items) = &mut result {
+        marks::patch(state, items);
+    }
+    if state.menu_play == Some(generation) {
+        state.menu_play = None;
+        match result {
+            Ok(Items::Songs(songs)) if !songs.is_empty() => {
+                state.queue.replace(songs, 0);
+                state.queue_cursor = 0;
+                play_index(state, 0, fx);
+            }
+            Ok(_) => toast(state, Text::EmptyAlbum.get(state.lang)),
+            Err(e) => toast(state, e),
+        }
         return;
     }
     if let Some(next) = state.pending_adds.remove(&generation) {
@@ -240,7 +279,8 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
                 }
                 (content, items) => {
                     // Start on the first selectable row.
-                    page.cursor = usize::from(matches!(items, Items::Search(_)));
+                    page.cursor =
+                        usize::from(matches!(items, Items::Search(_) | Items::Favorites(_)));
                     *content = Load::Ready(items);
                 }
             }
@@ -300,7 +340,7 @@ fn prepare(state: &State, fx: &mut Vec<Effect>) {
     fx.push(Effect::PrepareNext(next));
 }
 
-fn play_index(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
+pub(crate) fn play_index(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
     let Some(e) = state.queue.entries.get(index) else {
         return;
     };
@@ -381,7 +421,12 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
     }
 }
 
-fn add(state: &mut State, songs: Vec<acli_domain::Song>, next: bool, fx: &mut Vec<Effect>) {
+pub(crate) fn add(
+    state: &mut State,
+    songs: Vec<acli_domain::Song>,
+    next: bool,
+    fx: &mut Vec<Effect>,
+) {
     if songs.is_empty() {
         return;
     }
@@ -423,7 +468,7 @@ fn move_by(state: &mut State, area: Focus, delta: isize, fx: &mut Vec<Effect>) {
         Focus::Sidebar => {
             let i = (state.section.index() as isize)
                 .saturating_add(delta)
-                .clamp(0, 4);
+                .clamp(0, Section::ALL.len() as isize - 1);
             let section = Section::ALL[i as usize];
             if section != state.section {
                 switch(state, section, fx);
@@ -438,7 +483,10 @@ fn enter(state: &mut State, fx: &mut Vec<Effect>) {
     match state.focus {
         Focus::Sidebar => state.focus = Focus::List,
         Focus::Now => state.full = true,
-        Focus::List if state.section == Section::Queue => play_index(state, state.queue_cursor, fx),
+        Focus::List if state.section == Section::Queue => {
+            state.menu_play = None;
+            play_index(state, state.queue_cursor, fx);
+        }
         Focus::List => {
             let Some(page) = state.page() else { return };
             let items = match &page.content {
@@ -462,17 +510,11 @@ fn enter(state: &mut State, fx: &mut Vec<Effect>) {
                 Some(Row::Folder(f)) => (f.name.clone(), Request::Directory(f.id.clone())),
                 Some(Row::Song(_)) => {
                     // Play the list of songs from the selected one.
-                    let (songs, index) = match items {
-                        Items::Songs(s) => (s.clone(), page.cursor),
-                        Items::Directory(d) => {
-                            (d.songs.clone(), page.cursor.saturating_sub(d.folders.len()))
-                        }
-                        Items::Search(r) => {
-                            let first = items.len() - r.songs.len();
-                            (r.songs.clone(), page.cursor.saturating_sub(first))
-                        }
-                        _ => return,
+                    let Some((songs, index)) = items.songs_from(page.cursor) else {
+                        return;
                     };
+                    let songs = songs.to_vec();
+                    state.menu_play = None;
                     state.queue.replace(songs, index);
                     state.queue_cursor = index;
                     play_index(state, index, fx);
@@ -483,6 +525,48 @@ fn enter(state: &mut State, fx: &mut Vec<Effect>) {
             let next = self::page(state, title, request, fx);
             state.stacks[state.section.index()].push(next);
         }
+    }
+}
+
+/// Opens a level over the current list, leaving whatever covers it.
+pub(crate) fn open(state: &mut State, title: String, request: Request, fx: &mut Vec<Effect>) {
+    state.full = false;
+    state.focus = Focus::List;
+    // The queue has no levels of its own.
+    if state.section == Section::Queue {
+        switch(state, Section::Albums, fx);
+    }
+    let next = page(state, title, request, fx);
+    state.stacks[state.section.index()].push(next);
+}
+
+pub(crate) fn remove_at(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
+    let was_current = state.queue.remove(index);
+    let last = state.queue.entries.len().saturating_sub(1);
+    // The cursor stays on its entry.
+    if index < state.queue_cursor {
+        state.queue_cursor -= 1;
+    }
+    state.queue_cursor = state.queue_cursor.min(last);
+    if was_current && state.held.is_some() {
+        // Still paused, now on the start of what follows.
+        match state.queue.current_entry() {
+            Some(e) => {
+                let (token, duration) = (e.token, e.song.duration);
+                state.held = Some((token, Duration::ZERO));
+                state.status.token = Some(token);
+                state.status.position = Duration::ZERO;
+                state.status.duration = duration;
+            }
+            None => stop(state, fx),
+        }
+    } else if was_current && state.status.state != PlayState::Stopped {
+        match state.queue.current {
+            Some(i) => play_index(state, i, fx),
+            None => stop(state, fx),
+        }
+    } else {
+        prepare(state, fx);
     }
 }
 
@@ -558,6 +642,10 @@ fn ambient_allows(action: Action) -> bool {
             | Action::FullScreen
             | Action::Lyrics
             | Action::ScanLibrary
+            | Action::ToggleFavorite
+            | Action::Rate
+            | Action::SetRating(_)
+            | Action::ContextMenu
     )
 }
 
@@ -603,6 +691,17 @@ impl State {
                     })
             }
             Action::ScanLibrary => self.scan.is_none() && self.vacancy() == Some(Vacancy::Library),
+            Action::ContextMenu => self
+                .subject()
+                .is_some_and(|s| !s.commands(!self.no_favorites).is_empty()),
+            Action::ToggleFavorite => {
+                !self.no_favorites && self.subject().is_some_and(|s| s.target().is_some())
+            }
+            Action::FavoritePlaying => !self.no_favorites && self.queue.current_entry().is_some(),
+            Action::Rate | Action::SetRating(_) => self
+                .subject()
+                .and_then(|s| s.target())
+                .is_some_and(|t| t.rateable()),
             Action::Back => {
                 let deeper = self.stacks[self.section.index()].len() > 1;
                 self.ambient
@@ -639,7 +738,14 @@ fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
             state.gallery = None;
         }
         Action::Back | Action::Gallery => state.gallery = None,
-        Action::Append | Action::PlayNext | Action::Remove | Action::Focus(_) => {}
+        Action::Append
+        | Action::PlayNext
+        | Action::Remove
+        | Action::Focus(_)
+        | Action::ToggleFavorite
+        | Action::Rate
+        | Action::SetRating(_)
+        | Action::ContextMenu => {}
         // Anything that changes the view closes the gallery first.
         Action::Search
         | Action::Help
@@ -685,7 +791,11 @@ fn in_settings(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool 
         | Action::Remove
         | Action::Focus(_)
         | Action::Select(..)
-        | Action::Scroll(..) => {}
+        | Action::Scroll(..)
+        | Action::ToggleFavorite
+        | Action::Rate
+        | Action::SetRating(_)
+        | Action::ContextMenu => {}
         // Anything that changes the view closes the panel first.
         Action::Search
         | Action::Help
@@ -766,7 +876,12 @@ fn toggle_folder(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
 /// those sections again at the top, now if on screen or on the next visit.
 /// Playlists and the queue are the user's own lists and stay.
 pub(crate) fn reload_library(state: &mut State, fx: &mut Vec<Effect>) {
-    const LIBRARY: [Section; 3] = [Section::Artists, Section::Albums, Section::Random];
+    const LIBRARY: [Section; 4] = [
+        Section::Artists,
+        Section::Albums,
+        Section::Random,
+        Section::Favorites,
+    ];
     if state.stacks.iter().flatten().any(searching) {
         state.query.clear();
         state.search_due = None;
@@ -786,6 +901,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
     if scan::in_question(state, action, fx)
         || in_gallery(state, action, fx)
         || in_settings(state, action, fx)
+        || menu::in_menu(state, action, fx)
         || state.ambient && !ambient_allows(action)
         || lyrics::scroll(state, action)
     {
@@ -877,6 +993,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             }
         }
         Action::Stop => {
+            state.menu_play = None;
             if state.status.state != PlayState::Stopped {
                 stop(state, fx);
             }
@@ -928,6 +1045,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
                 let songs = found.songs.clone();
                 // An album still on its way must not replace this later.
                 state.album_play = None;
+                state.menu_play = None;
                 state.queue.replace(songs, index);
                 state.queue_cursor = index;
                 play_index(state, index, fx);
@@ -943,6 +1061,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             };
             if let Some(id) = found.albums.get(index).map(|a| a.id.clone()) {
                 let generation = fetch(state, Request::AlbumSongs(id), fx);
+                state.menu_play = None;
                 state.album_play = Some((generation, Load::Loading));
             }
         }
@@ -993,28 +1112,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             if state.section != Section::Queue || state.queue.entries.is_empty() {
                 return;
             }
-            let was_current = state.queue.remove(state.queue_cursor);
-            move_to(state, state.queue_cursor as isize);
-            if was_current && state.held.is_some() {
-                // Still paused, now on the start of what follows.
-                match state.queue.current_entry() {
-                    Some(e) => {
-                        let (token, duration) = (e.token, e.song.duration);
-                        state.held = Some((token, Duration::ZERO));
-                        state.status.token = Some(token);
-                        state.status.position = Duration::ZERO;
-                        state.status.duration = duration;
-                    }
-                    None => stop(state, fx),
-                }
-            } else if was_current && state.status.state != PlayState::Stopped {
-                match state.queue.current {
-                    Some(i) => play_index(state, i, fx),
-                    None => stop(state, fx),
-                }
-            } else {
-                prepare(state, fx);
-            }
+            remove_at(state, state.queue_cursor, fx);
         }
         Action::Search => {
             state.full = false;
@@ -1112,6 +1210,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             state.help = false;
             state.settings_panel = None;
             state.gallery = None;
+            state.menu = None;
             if state.scan == Some(Scan::Asking) {
                 state.scan = None;
             }
@@ -1145,5 +1244,30 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             }
         }
         Action::Scroll(area, delta) => move_by(state, area, delta, fx),
+        Action::ToggleFavorite => {
+            if let Some(subject) = state.subject() {
+                menu::toggle_favorite(state, &subject, fx);
+            }
+        }
+        Action::FavoritePlaying => {
+            if let Some(entry) = state.queue.current_entry() {
+                let subject = Subject::Song {
+                    song: Box::new(entry.song.clone()),
+                    queued: Some(entry.token),
+                    list: Vec::new(),
+                    index: 0,
+                };
+                menu::toggle_favorite(state, &subject, fx);
+            }
+        }
+        Action::Rate => menu::show(state, true),
+        Action::SetRating(stars) => {
+            if let Some(subject) = state.subject() {
+                marks::request(state, &subject, Change::Rate(stars), fx);
+            }
+        }
+        Action::ContextMenu => menu::show(state, false),
+        // Only meaningful while the menu is open.
+        Action::MenuChoose(_) | Action::MenuClose => {}
     }
 }

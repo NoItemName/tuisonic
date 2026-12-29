@@ -2,6 +2,7 @@
 //! clock, and a fake library and player.
 
 mod covers;
+mod marks;
 mod mouse;
 mod palette;
 mod render;
@@ -16,9 +17,9 @@ use std::{
 };
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, Directory, Folder, FolderId, Lyrics, MusicFolder,
+    Album, AlbumId, Artist, ArtistId, Change, Directory, Folder, FolderId, Lyrics, MusicFolder,
     MusicFolderId, PlayerStatus, Playlist, PlaylistId, ScanStatus, SecretUrl, ServerProfile,
-    SongId, Track, Waveform,
+    SongId, Starred, Target, Track, Waveform,
 };
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -45,6 +46,8 @@ pub(crate) fn song(n: u32) -> Song {
         suffix: Some("flac".into()),
         bit_rate: Some(912),
         replay_gain: Default::default(),
+        artist_id: None,
+        mark: Default::default(),
     }
 }
 
@@ -59,6 +62,7 @@ pub(crate) fn album(i: u32) -> Album {
         duration: None,
         year: Some(2000),
         genre: None,
+        mark: Default::default(),
     }
 }
 
@@ -80,6 +84,7 @@ pub(crate) struct Catalogue {
     pub(crate) lyrics: Option<Lyrics>,
     /// What the server said about itself.
     pub(crate) profile: ServerProfile,
+    pub(crate) starred: Starred,
 }
 
 pub(crate) struct Library {
@@ -132,6 +137,12 @@ impl MusicSource for Library {
     fn profile(&self) -> ServerProfile {
         self.set().profile.clone()
     }
+    async fn mark(&self, target: &Target, change: Change) -> Result<(), SourceError> {
+        self.answer(format!("mark {target:?} {change:?}"), |_| ())
+    }
+    async fn starred(&self) -> Result<Starred, SourceError> {
+        self.answer("starred".into(), |c| c.starred.clone())
+    }
     async fn scrobble(&self, id: &SongId, submission: bool) -> Result<(), SourceError> {
         self.answer(format!("scrobble {id} {submission}"), |_| ())
     }
@@ -156,6 +167,7 @@ impl MusicSource for Library {
                     id: ArtistId(format!("ar{i}")),
                     name: format!("Artista {i:04}"),
                     album_count: Some(2),
+                    mark: Default::default(),
                 })
                 .collect()
         })
@@ -237,6 +249,7 @@ impl MusicSource for Library {
                 name: "Carpeta".into(),
                 artist: None,
                 cover: None,
+                mark: Default::default(),
             }],
             songs: Vec::new(),
         })
@@ -400,6 +413,7 @@ impl Ui {
                 scan: VecDeque::new(),
                 lyrics: None,
                 profile: ServerProfile::default(),
+                starred: Starred::default(),
             }),
             log: Mutex::default(),
             gate: Semaphore::new(0),

@@ -70,6 +70,24 @@ texts! {
     Queue => "Cola", "Queue";
     Songs => "Canciones", "Songs";
     Folders => "Carpetas", "Folders";
+    // Favorites, ratings and the context menu.
+    Favorites => "Favoritos", "Favorites";
+    NoFavorites => "Todavía no hay favoritos", "No favorites yet";
+    NoFavoritesSupport => "Este servidor no admite favoritos",
+        "This server has no favorites";
+    ToggleFavorite => "Marcar / quitar favorito", "Star / unstar";
+    FavoritePlaying => "Favorito: lo que suena", "Favorite: now playing";
+    RateRow => "Puntuar…", "Rate…";
+    RowMenu => "Menú de la fila", "Row menu";
+    MenuPlay => "Reproducir", "Play";
+    MenuAppend => "Agregar a la cola", "Add to queue";
+    MenuOpen => "Abrir", "Open";
+    MenuGoArtist => "Ir al artista", "Go to artist";
+    MenuGoAlbum => "Ir al álbum", "Go to album";
+    MenuStar => "Marcar favorito", "Add to favorites";
+    MenuUnstar => "Quitar de favoritos", "Remove from favorites";
+    NoRating => "Sin puntaje", "No rating";
+    NotInQueue => "Ese tema ya no está en la cola", "That song is no longer in the queue";
     // Browse modes.
     BrowseTags => "Navegar por etiquetas", "Browsing by tags";
     BrowseFolders => "Navegar por carpetas", "Browsing by folders";
@@ -323,6 +341,23 @@ pub fn builtin_title(name: &str, lang: Lang) -> Option<&'static str> {
 /// Album count of an artist.
 pub fn album_count(lang: Lang, n: u32) -> String {
     format!("{n} {}", lang.pick("álb.", "alb."))
+}
+
+/// A favorite or rating the server did not take, and why.
+pub fn mark_failed(lang: Lang, name: &str, why: &str) -> String {
+    match lang {
+        Lang::Es => format!("No se pudo guardar «{name}»: {why}"),
+        Lang::En => format!("Could not save “{name}”: {why}"),
+    }
+}
+
+/// Palette command that rates the row under the cursor.
+pub fn rating_entry(lang: Lang, stars: u8) -> String {
+    let value = match stars {
+        0 => Text::NoRating.get(lang).to_owned(),
+        n => format!("{n} {}", "★".repeat(usize::from(n))),
+    };
+    format!("{}: {value}", lang.pick("Puntuar", "Rate"))
 }
 
 /// Song count of a playlist.

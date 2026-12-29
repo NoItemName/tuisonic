@@ -131,7 +131,11 @@ pub(crate) fn in_question(state: &mut State, action: Action, fx: &mut Vec<Effect
         | Action::Focus(_)
         | Action::Select(..)
         | Action::Scroll(..)
-        | Action::ScanLibrary => {}
+        | Action::ScanLibrary
+        | Action::ToggleFavorite
+        | Action::Rate
+        | Action::SetRating(_)
+        | Action::ContextMenu => {}
         // Anything that changes the view drops the question.
         Action::Search
         | Action::Help

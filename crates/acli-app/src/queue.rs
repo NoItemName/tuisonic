@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use acli_domain::Song;
+use acli_domain::{Change, Song, SongId};
 
 /// What is kept of the queue from one session to the next. Shuffle and repeat
 /// are among the [`crate::Settings`].
@@ -95,6 +95,16 @@ impl Queue {
     /// Changes whenever the songs or their playback order do.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Sets a favorite or a rating on every entry of the song.
+    pub fn mark(&mut self, id: &SongId, change: Change) {
+        for entry in self.entries.iter_mut().filter(|e| e.song.id == *id) {
+            let before = entry.song.mark;
+            entry.song.mark.apply(change);
+            // The marks are part of what is remembered.
+            self.revision += u64::from(entry.song.mark != before);
+        }
     }
 
     /// The songs and their playback order, as indices.

@@ -24,6 +24,8 @@ fn song(n: u32) -> Song {
         suffix: None,
         bit_rate: None,
         replay_gain: Default::default(),
+        artist_id: None,
+        mark: Default::default(),
     }
 }
 
@@ -57,6 +59,7 @@ fn found() -> SearchResults {
             id: ArtistId("7".into()),
             name: "Banda".into(),
             album_count: None,
+            mark: Default::default(),
         }],
         albums: vec![Album {
             id: AlbumId("9".into()),
@@ -68,6 +71,7 @@ fn found() -> SearchResults {
             duration: None,
             year: None,
             genre: None,
+            mark: Default::default(),
         }],
         songs: vec![song(5), song(6), song(7)],
     }

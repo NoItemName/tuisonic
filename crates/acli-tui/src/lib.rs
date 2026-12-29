@@ -6,6 +6,7 @@ mod keys;
 mod login;
 mod lyrics;
 mod memory;
+mod menu;
 mod palette;
 mod panel;
 mod prompt;
@@ -33,8 +34,8 @@ use acli_app::{
 };
 use acli_art::Mood;
 use acli_domain::{
-    AlbumOrder, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent, SearchResults,
-    Song, SongId, SourceError, scrobble_failed, unknown_theme,
+    AlbumOrder, Change, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent,
+    SearchResults, Song, SongId, SourceError, Target, scrobble_failed, unknown_theme,
 };
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -64,6 +65,7 @@ enum Reply {
     Cover(String, Box<art::Art>),
     Encoded(String, Size, Option<Protocol>),
     Scrobbled(Result<(), String>),
+    Written(Target, Change, Result<(), SourceError>),
 }
 
 pub use keys::{Keymap, KeymapError};
@@ -145,6 +147,8 @@ struct Shell {
     /// The time of the current turn, as told by the input.
     now: Instant,
     started: Instant,
+    /// Where the context menu was asked for with the mouse.
+    menu_at: Option<Position>,
 }
 
 impl Shell {
@@ -165,6 +169,7 @@ impl Shell {
         state.themes = themes.names();
         state.scenes = scenery.scene_names();
         state.scene_shown = scenery.scene_shown();
+        state.no_favorites = !source.profile().favorites();
         if !warnings.is_empty() {
             update(&mut state, Msg::Notice(warnings.join(" · ")));
         }
@@ -196,6 +201,7 @@ impl Shell {
             palette: None,
             now,
             started: now,
+            menu_at: None,
         }
     }
 
@@ -312,6 +318,15 @@ impl Shell {
             Effect::ShuffleArt => self.scenery.shuffle(),
             Effect::CycleArt(tab) => self.scenery.cycle(tab),
             Effect::Scrobble(id, submission) => self.scrobble(id, submission),
+            Effect::Write(target, change) => {
+                let source = Arc::clone(&self.source);
+                let replies = self.replies.0.clone();
+                self.pending += 1;
+                self.runtime.spawn(async move {
+                    let result = source.mark(&target, change).await;
+                    let _ = replies.send(Reply::Written(target, change, result));
+                });
+            }
         }
     }
 
@@ -448,6 +463,9 @@ impl Shell {
                     self.dispatch(Msg::Notice(text));
                 }
                 Reply::Scrobbled(_) => {}
+                Reply::Written(target, change, result) => {
+                    self.dispatch(Msg::Written(target, change, result));
+                }
             }
             pace.dirty = true;
         }
@@ -581,6 +599,7 @@ impl Shell {
             theme: self.themes.get(self.state.theme_name()),
             keys: &self.keys,
             palette: self.palette.as_ref(),
+            menu_at: self.menu_at,
         };
         let mut hits = ui::Hits::default();
         terminal
@@ -615,6 +634,10 @@ impl Shell {
         // In the settings panel Space changes the row, as Enter does.
         if let (Some(row), Action::PlayPause) = (self.state.settings_panel, action) {
             action = Action::SettingsActivate(row);
+        }
+        // Opened with a key, the menu goes next to the cursor.
+        if matches!(action, Action::ContextMenu | Action::Rate) && self.state.menu.is_none() {
+            self.menu_at = None;
         }
         self.dispatch(Msg::Action(action));
         if action == Action::CommandPalette {
@@ -665,6 +688,41 @@ impl Shell {
         }
     }
 
+    /// Moves the cursor to what was clicked and opens its menu.
+    fn right_click(&mut self, at: Position) -> bool {
+        let covered = self.state.settings_panel.is_some()
+            || self.state.gallery.is_some()
+            || self.state.scan == Some(Scan::Asking);
+        if covered {
+            return false;
+        }
+        let row = self.hits.scroll + usize::from(at.y.saturating_sub(self.hits.list.y));
+        if self.hits.list.contains(at) {
+            if self.hits.below_rows(row) {
+                return false;
+            }
+            if self.state.typing {
+                self.dispatch(Msg::Action(Action::SearchBlur));
+            }
+            self.dispatch(Msg::Action(Action::Select(Focus::List, row)));
+            // A header moves the cursor on: that row was not the one clicked.
+            let cursor = match self.state.section {
+                acli_app::Section::Queue => self.state.queue_cursor,
+                _ => self.state.page().map_or(0, |p| p.cursor),
+            };
+            if cursor != row {
+                return true;
+            }
+        } else if self.hits.now.contains(at) {
+            self.dispatch(Msg::Action(Action::Focus(Focus::Now)));
+        } else if !self.state.full {
+            return false;
+        }
+        self.menu_at = Some(at);
+        self.dispatch(Msg::Action(Action::ContextMenu));
+        true
+    }
+
     fn mouse(&mut self, m: MouseEvent) -> bool {
         if self.palette.is_some() {
             let found = self.commands();
@@ -676,6 +734,21 @@ impl Shell {
         }
         if self.state.help {
             return false;
+        }
+        if self.state.menu.is_some() {
+            let action = menu::mouse(m, &self.hits);
+            if let Some(a) = action {
+                self.dispatch(Msg::Action(a));
+            }
+            // A right click outside also opens the menu of what it is on.
+            let again = action == Some(Action::MenuClose)
+                && m.kind == MouseEventKind::Down(MouseButton::Right);
+            if !again {
+                return action.is_some();
+            }
+        }
+        if m.kind == MouseEventKind::Down(MouseButton::Right) {
+            return self.right_click(Position::new(m.column, m.row));
         }
         let at = Position::new(m.column, m.row);
         // A click anywhere else leaves the search box.
@@ -842,6 +915,7 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
         Request::Directory(id) => Items::Directory(source.directory(&id).await?),
         Request::FolderSongs(id) => Items::Songs(folder_songs(source, id).await?),
         Request::Lyrics(song) => Items::Lyrics(source.lyrics(&song).await?),
+        Request::Favorites => Items::Favorites(source.starred().await?),
     })
 }
 
