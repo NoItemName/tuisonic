@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod marks;
+mod playlists;
 mod session;
 
 // ---------------------------------------------------------------- fixtures
@@ -75,6 +76,7 @@ fn playlist(n: u32) -> Playlist {
         id: PlaylistId(format!("pl{n}")),
         name: format!("List {n}"),
         song_count: Some(2),
+        read_only: false,
     }
 }
 

@@ -338,29 +338,47 @@ fn every_row_offers_what_fits_it() {
     act(&mut state, Action::MenuClose);
     go(&mut state, Section::Albums);
     act(&mut state, Action::ContextMenu);
-    assert_eq!(commands(&state), [Play, Append, PlayNext, Open, Favorite]);
+    assert_eq!(
+        commands(&state),
+        [Play, Append, PlayNext, Open, Favorite, AddToList]
+    );
     act(&mut state, Action::ContextMenu);
     assert!(state.menu.is_none(), "the same key closes it");
     go(&mut state, Section::Playlists);
     act(&mut state, Action::ContextMenu);
-    assert_eq!(commands(&state), [Play, Append, PlayNext, Open]);
+    assert_eq!(
+        commands(&state),
+        [Play, Append, PlayNext, Open, RenameList, DeleteList]
+    );
     act(&mut state, Action::Back);
     go(&mut state, Section::Random);
     act(&mut state, Action::ContextMenu);
-    assert_eq!(commands(&state), [Play, Append, PlayNext, Favorite, Rate]);
+    assert_eq!(
+        commands(&state),
+        [Play, Append, PlayNext, Favorite, Rate, AddToList]
+    );
     act(&mut state, Action::Back);
 
     let mut state = queued();
     act(&mut state, Action::ContextMenu);
     assert_eq!(
         commands(&state),
-        [Play, GoArtist, GoAlbum, Favorite, Rate, Remove]
+        [
+            Play,
+            GoArtist,
+            GoAlbum,
+            Favorite,
+            Rate,
+            AddToList,
+            AddQueueToList,
+            Remove
+        ]
     );
 
     let folder = Subject::Folder(folder(1));
     assert_eq!(
         folder.commands(true),
-        [Play, Append, PlayNext, Open, Favorite, Rate]
+        [Play, Append, PlayNext, Open, Favorite, Rate, AddToList]
     );
     let root = Subject::MusicFolder(MusicFolder {
         id: MusicFolderId("m1".into()),
@@ -537,11 +555,11 @@ fn an_open_menu_takes_the_keys_that_would_act_under_it() {
     let mut state = songs_listed();
     act(&mut state, Action::ContextMenu);
     for (action, cursor) in [
-        (Action::Bottom, 4),
-        (Action::Down, 4),
+        (Action::Bottom, 5),
+        (Action::Down, 5),
         (Action::Top, 0),
         (Action::Up, 0),
-        (Action::PageDown, 4),
+        (Action::PageDown, 5),
         (Action::PageUp, 0),
     ] {
         act(&mut state, action);

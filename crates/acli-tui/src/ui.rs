@@ -19,7 +19,7 @@ use crate::{
     keys::Keymap,
     lyrics, menu,
     palette::{self, Palette},
-    panel as settings, scan,
+    panel as settings, playlists, scan,
     stage::{KINDS, Scenery},
     theme::Theme,
     viz::Analyser,
@@ -88,6 +88,12 @@ pub(crate) struct Hits {
     pub(crate) menu_rows: Rect,
     /// Index of the first visible one.
     pub(crate) menu_scroll: usize,
+    /// The whole playlist dialog, while open.
+    pub(crate) dialog: Rect,
+    /// Its rows of choices.
+    pub(crate) dialog_rows: Rect,
+    /// Index of the first visible one.
+    pub(crate) dialog_scroll: usize,
 }
 
 impl Hits {
@@ -358,6 +364,7 @@ fn overlays(
         let anchor = view.menu_at.unwrap_or_else(|| cursor_at(state, hits, area));
         menu::draw(f, area, anchor, state, view.keys, accent, theme, hits);
     }
+    playlists::draw(f, area, state, accent, theme, hits);
     if state.help {
         help(f, area, state, view.keys, accent, theme);
     }
@@ -371,7 +378,13 @@ fn overlays(
         && view.cover_area.is_some_and(|c| {
             toasted
                 .iter()
-                .chain([&hits.settings, &hits.question, &hits.palette, &hits.menu])
+                .chain([
+                    &hits.settings,
+                    &hits.question,
+                    &hits.palette,
+                    &hits.menu,
+                    &hits.dialog,
+                ])
                 .all(|t| !t.intersects(c))
         })
     {
@@ -1316,11 +1329,11 @@ fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color, theme: Theme)
 }
 
 fn help(f: &mut Frame, area: Rect, state: &State, keys: &Keymap, accent: Color, theme: Theme) {
-    let bound = keys.bound();
+    let entries = keys.help_lines(state.lang);
     // As many columns as it takes for every key to be listed.
     let rows = usize::from(area.height.saturating_sub(2)).max(1);
-    let columns = bound.len().div_ceil(rows).max(1);
-    let per = bound.len().div_ceil(columns);
+    let columns = entries.len().div_ceil(rows).max(1);
+    let per = entries.len().div_ceil(columns);
     let width = (44 * columns as u16 + 2).min(area.width);
     let height = (per as u16 + 2).min(area.height);
     let popup = Rect {
@@ -1343,22 +1356,22 @@ fn help(f: &mut Frame, area: Rect, state: &State, keys: &Keymap, accent: Color, 
         theme,
     );
     let areas = Layout::horizontal(vec![Constraint::Fill(1); columns]).split(inner);
-    for (chunk, column) in bound.chunks(per).zip(areas.iter()) {
+    for (chunk, column) in entries.chunks(per).zip(areas.iter()) {
         // A column of space between the texts.
         let room = column.width.saturating_sub(1);
         let lines: Vec<Line> = chunk
             .iter()
-            .map(|b| {
-                let mut label = format!(" {:<10}", b.label(state.lang));
+            .map(|(keys_of, help, action)| {
+                let mut label = format!(" {keys_of:<10}");
                 // A long list of keys still needs a gap before its text.
                 if !label.ends_with(' ') {
                     label.push(' ');
                 }
                 let mut spans = vec![
                     Span::styled(label, Style::new().fg(accent)),
-                    Span::raw(keys.fill(b.binding.help, state.lang)),
+                    Span::raw(keys.fill(*help, state.lang)),
                 ];
-                if b.binding.action == Action::ToggleSidebar {
+                if *action == Some(Action::ToggleSidebar) {
                     let on = if state.hide_sidebar {
                         Text::SidebarHidden
                     } else {

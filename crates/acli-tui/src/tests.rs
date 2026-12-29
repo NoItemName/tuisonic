@@ -5,6 +5,7 @@ mod covers;
 mod marks;
 mod mouse;
 mod palette;
+mod playlists;
 mod render;
 mod scan;
 mod session;
@@ -18,8 +19,8 @@ use std::{
 
 use acli_domain::{
     Album, AlbumId, Artist, ArtistId, Change, Directory, Folder, FolderId, Lyrics, MusicFolder,
-    MusicFolderId, PlayerStatus, Playlist, PlaylistId, ScanStatus, SecretUrl, ServerProfile,
-    SongId, Starred, Target, Track, Waveform,
+    MusicFolderId, PlayerStatus, Playlist, PlaylistId, PlaylistJob, PlaylistNow, PlaylistReport,
+    PlaylistResult, ScanStatus, SecretUrl, ServerProfile, SongId, Starred, Target, Track, Waveform,
 };
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -219,11 +220,30 @@ impl MusicSource for Library {
                 id: PlaylistId("pl0".into()),
                 name: "Domingo".into(),
                 song_count: Some(3),
+                read_only: false,
             }]
         })
     }
     async fn playlist_songs(&self, id: &PlaylistId) -> Result<Vec<Song>, SourceError> {
         self.answer(format!("playlist {id}"), |c| c.songs.clone())
+    }
+    async fn write_playlist(&self, job: PlaylistJob) -> Result<PlaylistReport, SourceError> {
+        let asked = match &job {
+            PlaylistJob::Create { name, songs } => format!("create {name} {}", songs.len()),
+            PlaylistJob::Edit { edit, .. } => format!("write {edit:?}"),
+        };
+        self.answer(asked, |c| PlaylistReport {
+            result: PlaylistResult::Done,
+            now: PlaylistNow::Holds {
+                playlist: Playlist {
+                    id: PlaylistId("pl0".into()),
+                    name: "Domingo".into(),
+                    song_count: Some(c.songs.len() as u32),
+                    read_only: false,
+                },
+                songs: c.songs.clone(),
+            },
+        })
     }
     async fn cover(&self, id: &CoverId, _: u32) -> Result<Vec<u8>, SourceError> {
         let found = self.answer(format!("cover {id}"), |c| {

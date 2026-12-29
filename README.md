@@ -29,6 +29,8 @@ Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Ver el
   y volumen.
 - Mouse: clic, doble clic, clic derecho, rueda y forma de onda.
 - Favoritos y puntajes guardados en el servidor, y menú contextual en cada fila.
+- Edición de listas de reproducción: crear, renombrar, borrar, agregar, quitar
+  y ordenar.
 - Guarda entre sesiones el volumen, la mezcla, los paneles y las preferencias, y
   al volver a abrir muestra la última cola en pausa donde quedó.
 - Letra de la canción en la pantalla completa; si tiene tiempos, sigue a la
@@ -158,6 +160,9 @@ con `es`, inglés en cualquier otro caso.
 | `i` | Menú de la fila (o clic derecho) |
 | `s` `*` | Marcar o quitar favorito: la fila / lo que suena |
 | `R` | Puntuar la fila |
+| `P` `Q` | Agregar a una lista: la fila / la cola entera |
+| `N` `E` `D` | Lista nueva / renombrar / borrar |
+| `X` `K` `J` | Dentro de una lista: quitar el tema / subirlo / bajarlo |
 | `/` | Buscar |
 | `B` | Navegar por etiquetas o por carpetas (la elección con `B` se recuerda); `Retroceso` sube de carpeta |
 | `t` `e` `c` | Mostrar u ocultar biblioteca / escenario / carátula |
@@ -197,6 +202,20 @@ puntuar sin ambigüedad los álbumes y artistas navegados por etiquetas. La
 sección `6` lista los favoritos, sin las carpetas ocultas. Con un servidor sin
 favoritos se avisa una vez y queda el puntaje.
 
+### Listas de reproducción
+
+`P` (o «Agregar a una lista…» en el menú y la paleta) agrega la canción, el
+álbum o la carpeta de la fila; `Q`, la cola entera. El selector incluye «Lista
+nueva…», que pide el nombre. Borrar pregunta antes, nombrando la lista, y
+empieza en «no». Las listas de otros usuarios no se pueden editar.
+
+Para no perder canciones, antes de escribir se vuelve a leer la lista: si cambió
+en el servidor no se toca y se recarga. Después se lee otra vez, y solo se
+informa que salió bien si quedó como se pidió. Tampoco se editan las canciones
+de una lista que tiene temas que el servidor no muestra, ni se envía un
+reemplazo que no entre en un solo pedido. Se probó solo contra servidores
+falsos.
+
 ### Paleta de comandos
 
 `Ctrl+P` lista lo que se puede hacer en ese momento, con su atajo, además de
@@ -224,7 +243,9 @@ Las acciones son `up`, `down`, `top`, `bottom`, `page_up`, `page_down`,
 `go_random`, `go_playlists`, `go_queue`, `go_favorites`, `context_menu`,
 `favorite`, `favorite_playing`, `rate`, `play_pause`, `next`, `previous`,
 `seek_back`, `seek_forward`, `volume_down`, `volume_up`, `shuffle`, `repeat`,
-`append`, `play_next`, `remove`, `search`, `toggle_library`, `toggle_stage`,
+`append`, `play_next`, `remove`, `playlist_add`, `playlist_add_queue`,
+`playlist_new`, `playlist_rename`, `playlist_delete`, `playlist_remove`,
+`move_up`, `move_down`, `search`, `toggle_library`, `toggle_stage`,
 `ambient`, `gallery`, `shuffle_art`, `visualiser`, `full_screen`, `motion`,
 `toggle_cover`, `lyrics`, `toggle_browse`, `scan_library`, `settings`, `command_palette`,
 `help` y `quit`.

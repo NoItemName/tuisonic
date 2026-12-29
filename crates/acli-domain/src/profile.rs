@@ -62,6 +62,17 @@ impl ServerProfile {
         self.speaks(12)
     }
 
+    /// The longest address worth sending. Anything past it is sent as a form
+    /// or not at all.
+    pub fn max_url(&self) -> usize {
+        // airsonic-rs takes nothing but GET, and its HTTP library reads
+        // addresses up to 64 KiB; elsewhere the usual 8 KiB of a server or proxy.
+        match self.server_type.as_deref() {
+            Some("airsonic-rs" | "rusonic") => 60_000,
+            _ => 8_000,
+        }
+    }
+
     /// Whether the API is at least 1.`minor`. A server that says nothing
     /// usable is given the benefit of the doubt.
     fn speaks(&self, minor: u32) -> bool {

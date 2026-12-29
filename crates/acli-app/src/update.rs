@@ -8,7 +8,7 @@ use acli_domain::{
 use crate::{
     ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, RemoteSearch,
     Repeat, Request, Row, Scan, Section, Setting, State, Subject, Toast, Vacancy, Viz, listen,
-    lyrics, marks, menu, scan,
+    lyrics, marks, menu, playlists, scan,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -45,6 +45,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::Written(target, change, result) => {
             marks::written(state, target, change, result, &mut fx);
         }
+        Msg::PlaylistDone(job, result) => playlists::done(state, job, result, &mut fx),
         Msg::Tick(dt) => {
             listen::tick(state, dt, &mut fx);
             for t in &mut state.toasts {
@@ -195,6 +196,12 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
     let mut result = result;
     if let Ok(items) = &mut result {
         marks::patch(state, items);
+    }
+    if playlists::loaded(state, generation, &result) {
+        return;
+    }
+    if let Ok(Items::Playlists(all)) = &result {
+        state.playlists.clone_from(all);
     }
     if state.menu_play == Some(generation) {
         state.menu_play = None;
@@ -650,7 +657,7 @@ fn ambient_allows(action: Action) -> bool {
             | Action::Rate
             | Action::SetRating(_)
             | Action::ContextMenu
-    )
+    ) && !action.edits_playlists()
 }
 
 impl State {
@@ -695,6 +702,14 @@ impl State {
                     })
             }
             Action::ScanLibrary => self.scan.is_none() && self.vacancy() == Some(Vacancy::Library),
+            Action::AddToPlaylist => self.subject().is_some_and(|s| playlists::has_songs(&s)),
+            Action::AddQueueToPlaylist => queued,
+            Action::RenamePlaylist | Action::DeletePlaylist => {
+                self.target_list().is_some_and(|p| !p.read_only)
+            }
+            Action::RemoveFromPlaylist => self.within().is_some(),
+            Action::MoveUp => self.within().is_some_and(|w| w.index > 0),
+            Action::MoveDown => self.within().is_some_and(|w| w.index + 1 < w.seen.len()),
             Action::ContextMenu => self
                 .subject()
                 .is_some_and(|s| !s.commands(!self.no_favorites).is_empty()),
@@ -750,6 +765,7 @@ fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
         | Action::Rate
         | Action::SetRating(_)
         | Action::ContextMenu => {}
+        a if a.edits_playlists() => {}
         // Anything that changes the view closes the gallery first.
         Action::Search
         | Action::Help
@@ -800,6 +816,7 @@ fn in_settings(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool 
         | Action::Rate
         | Action::SetRating(_)
         | Action::ContextMenu => {}
+        a if a.edits_playlists() => {}
         // Anything that changes the view closes the panel first.
         Action::Search
         | Action::Help
@@ -902,7 +919,8 @@ pub(crate) fn reload_library(state: &mut State, fx: &mut Vec<Effect>) {
 }
 
 fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
-    if scan::in_question(state, action, fx)
+    if playlists::in_dialog(state, action, fx)
+        || scan::in_question(state, action, fx)
         || in_gallery(state, action, fx)
         || in_settings(state, action, fx)
         || menu::in_menu(state, action, fx)
@@ -1273,5 +1291,33 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::ContextMenu => menu::show(state, false),
         // Only meaningful while the menu is open.
         Action::MenuChoose(_) | Action::MenuClose => {}
+        Action::AddToPlaylist => {
+            if let Some(subject) = state.subject() {
+                playlists::add_subject(state, &subject, fx);
+            }
+        }
+        Action::AddQueueToPlaylist => playlists::add_queue(state, fx),
+        Action::NewPlaylist => playlists::new_list(state),
+        Action::RenamePlaylist => {
+            if let Some(list) = state.target_list() {
+                playlists::rename(state, &list);
+            }
+        }
+        Action::DeletePlaylist => {
+            if let Some(list) = state.target_list() {
+                playlists::delete(state, &list);
+            }
+        }
+        Action::RemoveFromPlaylist | Action::MoveUp | Action::MoveDown => {
+            if let Some(within) = state.within() {
+                match action {
+                    Action::MoveUp => playlists::shift(state, within, false, fx),
+                    Action::MoveDown => playlists::shift(state, within, true, fx),
+                    _ => playlists::remove(state, within, fx),
+                }
+            }
+        }
+        // Only meaningful while a dialog is open.
+        Action::DialogChar(_) | Action::DialogErase | Action::DialogChoose(_) => {}
     }
 }

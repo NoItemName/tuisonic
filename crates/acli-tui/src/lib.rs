@@ -9,6 +9,7 @@ mod memory;
 mod menu;
 mod palette;
 mod panel;
+mod playlists;
 mod prompt;
 mod scan;
 mod stage;
@@ -35,7 +36,8 @@ use acli_app::{
 use acli_art::Mood;
 use acli_domain::{
     AlbumOrder, Change, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent,
-    SearchResults, Song, SongId, SourceError, Target, scrobble_failed, unknown_theme,
+    PlaylistJob, PlaylistReport, SearchResults, Song, SongId, SourceError, Target, scrobble_failed,
+    unknown_theme,
 };
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -66,6 +68,7 @@ enum Reply {
     Encoded(String, Size, Option<Protocol>),
     Scrobbled(Result<(), String>),
     Written(Target, Change, Result<(), SourceError>),
+    Playlist(PlaylistJob, Box<Result<PlaylistReport, SourceError>>),
 }
 
 pub use keys::{Keymap, KeymapError};
@@ -327,6 +330,15 @@ impl Shell {
                     let _ = replies.send(Reply::Written(target, change, result));
                 });
             }
+            Effect::Playlist(job) => {
+                let source = Arc::clone(&self.source);
+                let replies = self.replies.0.clone();
+                self.pending += 1;
+                self.runtime.spawn(async move {
+                    let result = source.write_playlist(job.clone()).await;
+                    let _ = replies.send(Reply::Playlist(job, Box::new(result)));
+                });
+            }
         }
     }
 
@@ -465,6 +477,9 @@ impl Shell {
                 Reply::Scrobbled(_) => {}
                 Reply::Written(target, change, result) => {
                     self.dispatch(Msg::Written(target, change, result));
+                }
+                Reply::Playlist(job, result) => {
+                    self.dispatch(Msg::PlaylistDone(job, *result));
                 }
             }
             pace.dirty = true;
@@ -615,6 +630,13 @@ impl Shell {
                 if self.palette.is_some() {
                     return self.palette_key(k);
                 }
+                if self.state.naming() && !self.state.help {
+                    let action = playlists::name_key(k);
+                    if let Some(a) = action {
+                        self.dispatch(Msg::Action(a));
+                    }
+                    return action.is_some();
+                }
                 let action = self.keys.action(k, self.state.typing, self.state.help);
                 if let Some(a) = action {
                     self.press(a);
@@ -692,6 +714,7 @@ impl Shell {
     fn right_click(&mut self, at: Position) -> bool {
         let covered = self.state.settings_panel.is_some()
             || self.state.gallery.is_some()
+            || self.state.dialog.is_some()
             || self.state.scan == Some(Scan::Asking);
         if covered {
             return false;
@@ -734,6 +757,13 @@ impl Shell {
         }
         if self.state.help {
             return false;
+        }
+        if self.state.dialog.is_some() {
+            let action = playlists::mouse(m, &self.hits);
+            if let Some(a) = action {
+                self.dispatch(Msg::Action(a));
+            }
+            return action.is_some();
         }
         if self.state.menu.is_some() {
             let action = menu::mouse(m, &self.hits);

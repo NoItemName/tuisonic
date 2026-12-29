@@ -7,8 +7,8 @@ use async_trait::async_trait;
 
 use crate::{
     Album, AlbumId, AlbumOrder, Artist, ArtistId, Change, CoverId, Directory, FolderId, Lang,
-    Lyrics, MusicFolder, MusicFolderId, Playlist, PlaylistId, Reason, ScanStatus, SearchResults,
-    ServerProfile, Song, SongId, Starred, Target, Track,
+    Lyrics, MusicFolder, MusicFolderId, Playlist, PlaylistId, PlaylistJob, PlaylistReport, Reason,
+    ScanStatus, SearchResults, ServerProfile, Song, SongId, Starred, Target, Track,
 };
 
 /// A signed URL. It works as a credential, so `Debug` never prints it.
@@ -133,6 +133,13 @@ pub trait MusicSource: Send + Sync {
     /// say-so.
     async fn mark(&self, target: &Target, change: Change) -> Result<(), SourceError> {
         let _ = (target, change);
+        Err(SourceError::Unsupported)
+    }
+    /// Creates or changes a playlist, and reads it again to check. It writes
+    /// on the server: only on the user's say-so. An error means that nothing
+    /// was sent.
+    async fn write_playlist(&self, job: PlaylistJob) -> Result<PlaylistReport, SourceError> {
+        let _ = job;
         Err(SourceError::Unsupported)
     }
     /// Searches the whole library.

@@ -136,6 +136,7 @@ pub(crate) fn in_question(state: &mut State, action: Action, fx: &mut Vec<Effect
         | Action::Rate
         | Action::SetRating(_)
         | Action::ContextMenu => {}
+        a if a.edits_playlists() => {}
         // Anything that changes the view drops the question.
         Action::Search
         | Action::Help

@@ -242,6 +242,12 @@ fn every_keyboard_action_is_offered_somewhere() {
     collect(&mut ui);
     ui.keys("5");
     collect(&mut ui);
+    // The list of lists, then the middle of an open one.
+    ui.keys("4");
+    collect(&mut ui);
+    ui.enter();
+    ui.keys("j");
+    collect(&mut ui);
     ui.library.set().artists = 0;
     ui.library.set().albums = 0;
     ui.keys("2");

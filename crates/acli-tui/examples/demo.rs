@@ -119,6 +119,7 @@ impl MusicSource for Library {
                 id: PlaylistId(format!("pl{i}")),
                 name: (*name).into(),
                 song_count: Some(9),
+                read_only: false,
             })
             .collect())
     }

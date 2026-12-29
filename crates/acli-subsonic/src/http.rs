@@ -97,6 +97,42 @@ impl Http {
         self.signed(endpoint, params, self.password_mode.load(Ordering::Relaxed))
     }
 
+    /// Who the requests are signed as.
+    pub(crate) fn username(&self) -> &str {
+        &self.username
+    }
+
+    /// How long the address of a `GET` with these parameters would be.
+    pub(crate) fn length(&self, endpoint: &str, params: &[(&str, &str)]) -> usize {
+        self.url(endpoint, params).as_str().len() + "&f=json".len()
+    }
+
+    /// Sends every parameter as a form, for requests too long for an address.
+    /// None stays in the address: a server that does not read forms then
+    /// refuses the request instead of acting on half of it.
+    pub(crate) async fn post(
+        &self,
+        endpoint: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Value, SourceError> {
+        // With the suffix: Airsonic refuses other forms as forged requests.
+        let mut url = self.url(&format!("{endpoint}.view"), params);
+        url.query_pairs_mut().append_pair("f", "json");
+        let secrets = self.secrets(&url);
+        let form = url.query().unwrap_or_default().to_owned();
+        url.set_query(None);
+        let request = self
+            .client
+            .post(url)
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(form);
+        let response = request.send().await.map_err(network)?;
+        match answer(response, &secrets).await? {
+            Body::Data(value) => Ok(value),
+            Body::Image(_) => Err(SourceError::Decode(Reason::UnexpectedImage)),
+        }
+    }
+
     async fn send(
         &self,
         endpoint: &str,
@@ -107,43 +143,7 @@ impl Http {
         url.query_pairs_mut().append_pair("f", "json");
         let secrets = self.secrets(&url);
         let response = self.client.get(url).send().await.map_err(network)?;
-        let status = response.status();
-        if status.is_redirection() || matches!(status.as_u16(), 404 | 405) {
-            return Err(SourceError::Unsupported);
-        }
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let bytes = response.bytes().await.map_err(network)?;
-        let failed = || SourceError::Server {
-            code: i32::from(status.as_u16()),
-            message: Reason::HttpError,
-        };
-        // An HTML page with success is the web app answering for an unknown
-        // endpoint; with a failure status it is just an error page.
-        if content_type.starts_with("text/html") {
-            return Err(if status.is_success() {
-                SourceError::Unsupported
-            } else {
-                failed()
-            });
-        }
-        if status.is_success() && content_type.starts_with("image/") {
-            return Ok(Body::Image(bytes.to_vec()));
-        }
-        match decode::envelope(&bytes) {
-            Ok(_) | Err(SourceError::Decode(_) | SourceError::Unsupported)
-                if !status.is_success() =>
-            {
-                Err(failed())
-            }
-            result => result
-                .map(Body::Data)
-                .map_err(|error| withhold(error, &secrets)),
-        }
+        answer(response, &secrets).await
     }
 
     /// The version `/health` reports, an endpoint of airsonic-rs alone. It is
@@ -213,6 +213,45 @@ impl Http {
             Body::Data(value) => Ok(value),
             Body::Image(_) => Err(SourceError::Decode(Reason::UnexpectedImage)),
         }
+    }
+}
+
+/// What a response holds, or why it is not a good one.
+async fn answer(response: reqwest::Response, secrets: &[String]) -> Result<Body, SourceError> {
+    let status = response.status();
+    if status.is_redirection() || matches!(status.as_u16(), 404 | 405) {
+        return Err(SourceError::Unsupported);
+    }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let bytes = response.bytes().await.map_err(network)?;
+    let failed = || SourceError::Server {
+        code: i32::from(status.as_u16()),
+        message: Reason::HttpError,
+    };
+    // An HTML page with success is the web app answering for an unknown
+    // endpoint; with a failure status it is just an error page.
+    if content_type.starts_with("text/html") {
+        return Err(if status.is_success() {
+            SourceError::Unsupported
+        } else {
+            failed()
+        });
+    }
+    if status.is_success() && content_type.starts_with("image/") {
+        return Ok(Body::Image(bytes.to_vec()));
+    }
+    match decode::envelope(&bytes) {
+        Ok(_) | Err(SourceError::Decode(_) | SourceError::Unsupported) if !status.is_success() => {
+            Err(failed())
+        }
+        result => result
+            .map(Body::Data)
+            .map_err(|error| withhold(error, secrets)),
     }
 }
 

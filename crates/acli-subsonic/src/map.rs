@@ -142,11 +142,14 @@ fn replay_gain(v: &Value) -> ReplayGain {
     }
 }
 
-fn playlist(v: &Value) -> Option<Playlist> {
+pub(crate) fn playlist(v: &Value, username: &str) -> Option<Playlist> {
+    // Logins often ignore case; the server has the last word anyway.
+    let foreign = string(v, "owner").is_some_and(|o| o.to_lowercase() != username.to_lowercase());
     Some(Playlist {
         id: PlaylistId(string(v, "id")?),
         name: string(v, "name").unwrap_or_default(),
         song_count: small(v, "songCount"),
+        read_only: foreign || flag(v, "readonly"),
     })
 }
 
@@ -237,10 +240,10 @@ pub(crate) fn songs(value: &Value, key: &str) -> Vec<Song> {
 }
 
 /// Playlists of the `playlist` list.
-pub(crate) fn playlists(value: &Value) -> Vec<Playlist> {
+pub(crate) fn playlists(value: &Value, username: &str) -> Vec<Playlist> {
     list(value, "playlist")
         .iter()
-        .filter_map(playlist)
+        .filter_map(|v| playlist(v, username))
         .collect()
 }
 

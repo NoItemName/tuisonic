@@ -8,7 +8,7 @@ use acli_domain::{
 };
 
 use crate::update::{add, fetch, open, play_index, remove_at, toast};
-use crate::{Action, Effect, Focus, Load, Request, Row, Section, State, marks};
+use crate::{Action, Effect, Focus, Load, Request, Row, Section, State, Within, marks, playlists};
 
 /// The row being acted on.
 #[derive(Clone, Debug)]
@@ -57,6 +57,20 @@ pub enum Command {
     Rate,
     /// Remove from the queue.
     Remove,
+    /// Add its songs to a playlist.
+    AddToList,
+    /// Add the whole queue to a playlist.
+    AddQueueToList,
+    /// Rename the playlist.
+    RenameList,
+    /// Delete the playlist.
+    DeleteList,
+    /// Move the entry up in the open playlist.
+    MoveUp,
+    /// Move it down.
+    MoveDown,
+    /// Take it out of the playlist.
+    RemoveFromList,
 }
 
 /// One row of the menu.
@@ -79,6 +93,8 @@ pub struct Menu {
     pub rating: bool,
     /// Opened straight on the ratings, so there is nothing to go back to.
     direct: bool,
+    /// The entry of an open playlist the menu is on.
+    within: Option<Within>,
 }
 
 impl Subject {
@@ -155,6 +171,14 @@ impl Subject {
             found.extend(favorites.then_some(Favorite));
             found.extend(target.rateable().then_some(Rate));
         }
+        match self {
+            Self::Song { queued: None, .. } | Self::Album(_) | Self::Folder(_) => {
+                found.push(AddToList);
+            }
+            Self::Song { .. } => found.extend([AddToList, AddQueueToList]),
+            Self::Playlist(p) if !p.read_only => found.extend([RenameList, DeleteList]),
+            _ => {}
+        }
         if matches!(
             self,
             Self::Song {
@@ -174,7 +198,13 @@ impl Menu {
         if self.rating {
             (0..=MAX_RATING).rev().map(MenuEntry::Stars).collect()
         } else {
-            let commands = self.subject.commands(favorites);
+            let mut commands = self.subject.commands(favorites);
+            if let Some(within) = &self.within {
+                commands.extend((within.index > 0).then_some(Command::MoveUp));
+                let below = within.index + 1 < within.seen.len();
+                commands.extend(below.then_some(Command::MoveDown));
+                commands.push(Command::RemoveFromList);
+            }
             commands.into_iter().map(MenuEntry::Command).collect()
         }
     }
@@ -243,11 +273,16 @@ pub(crate) fn show(state: &mut State, rating: bool) {
         return;
     }
     state.typing = false;
+    let within = match &subject {
+        Subject::Song { queued: None, .. } => state.within(),
+        _ => None,
+    };
     let mut menu = Menu {
         subject,
         cursor: 0,
         rating: false,
         direct: rating,
+        within,
     };
     if rating {
         menu.ratings();
@@ -261,8 +296,11 @@ pub(crate) fn toggle_favorite(state: &mut State, subject: &Subject, fx: &mut Vec
     marks::request(state, subject, Change::Star(on), fx);
 }
 
-/// Does `command` with the subject.
-fn run(state: &mut State, subject: Subject, command: Command, fx: &mut Vec<Effect>) {
+/// Does `command` with what the menu was opened on.
+fn run(state: &mut State, menu: Menu, command: Command, fx: &mut Vec<Effect>) {
+    let Menu {
+        subject, within, ..
+    } = menu;
     // What holds songs is asked for them first.
     let songs = match &subject {
         Subject::Album(a) => Some(Request::AlbumSongs(a.id.clone())),
@@ -343,6 +381,26 @@ fn run(state: &mut State, subject: Subject, command: Command, fx: &mut Vec<Effec
         }
         Command::Favorite => toggle_favorite(state, &subject, fx),
         Command::Rate => {}
+        Command::AddToList => playlists::add_subject(state, &subject, fx),
+        Command::AddQueueToList => playlists::add_queue(state, fx),
+        Command::RenameList | Command::DeleteList => {
+            if let Subject::Playlist(list) = &subject {
+                if command == Command::RenameList {
+                    playlists::rename(state, list);
+                } else {
+                    playlists::delete(state, list);
+                }
+            }
+        }
+        Command::MoveUp | Command::MoveDown | Command::RemoveFromList => {
+            if let Some(within) = within {
+                match command {
+                    Command::MoveUp => playlists::shift(state, within, false, fx),
+                    Command::MoveDown => playlists::shift(state, within, true, fx),
+                    _ => playlists::remove(state, within, fx),
+                }
+            }
+        }
         Command::Remove => {
             let Subject::Song {
                 queued: Some(token),
@@ -373,7 +431,7 @@ fn choose(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
         return;
     };
     match entry {
-        MenuEntry::Command(command) => run(state, menu.subject, command, fx),
+        MenuEntry::Command(command) => run(state, menu, command, fx),
         MenuEntry::Stars(n) => marks::request(state, &menu.subject, Change::Rate(n), fx),
     }
 }
@@ -394,6 +452,13 @@ pub(crate) fn in_menu(state: &mut State, action: Action, fx: &mut Vec<Effect>) -
         Action::Remove => Command::Remove,
         Action::ToggleFavorite => Command::Favorite,
         Action::Rate => Command::Rate,
+        Action::AddToPlaylist => Command::AddToList,
+        Action::AddQueueToPlaylist => Command::AddQueueToList,
+        Action::RenamePlaylist => Command::RenameList,
+        Action::DeletePlaylist => Command::DeleteList,
+        Action::MoveUp => Command::MoveUp,
+        Action::MoveDown => Command::MoveDown,
+        Action::RemoveFromPlaylist => Command::RemoveFromList,
         _ => {
             match action {
                 Action::Up => menu.cursor = to(at - 1),
@@ -429,6 +494,7 @@ pub(crate) fn in_menu(state: &mut State, action: Action, fx: &mut Vec<Effect>) -
                 | Action::OpenSettings
                 | Action::CommandPalette
                 | Action::ScanLibrary
+                | Action::NewPlaylist
                 | Action::ToggleBrowse
                 | Action::Lyrics
                 | Action::Go(_) => {

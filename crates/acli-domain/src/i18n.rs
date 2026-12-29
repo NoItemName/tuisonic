@@ -1,5 +1,7 @@
 //! Every text shown to the user, in each language. Spanish is the original.
 
+use crate::{PlaylistEdit, PlaylistJob, PlaylistResult};
+
 /// Language of the interface and the messages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lang {
@@ -88,6 +90,31 @@ texts! {
     MenuUnstar => "Quitar de favoritos", "Remove from favorites";
     NoRating => "Sin puntaje", "No rating";
     NotInQueue => "Ese tema ya no está en la cola", "That song is no longer in the queue";
+    // Editing playlists.
+    AddToList => "Agregar a una lista…", "Add to a playlist…";
+    AddQueueToList => "Agregar la cola a una lista…", "Add the queue to a playlist…";
+    NewList => "Lista nueva…", "New playlist…";
+    RenameList => "Renombrar lista…", "Rename playlist…";
+    DeleteList => "Borrar lista…", "Delete playlist…";
+    RemoveFromList => "Quitar de la lista", "Remove from the playlist";
+    MoveUp => "Subir en la lista", "Move up in the playlist";
+    MoveDown => "Bajar en la lista", "Move down in the playlist";
+    ChooseListTitle => "Agregar a… — Esc cierra", "Add to… — Esc closes";
+    NewListTitle => "Lista nueva — Enter crea · Esc cancela",
+        "New playlist — Enter creates · Esc cancels";
+    RenameListTitle => "Renombrar — Enter guarda · Esc cancela",
+        "Rename — Enter saves · Esc cancels";
+    DeleteListTitle => "Borrar lista", "Delete playlist";
+    DeleteYes => "[ Sí, borrarla ]", "[ Yes, delete it ]";
+    DeleteNo => "[ No, conservarla ]", "[ No, keep it ]";
+    NameNeeded => "Escribí un nombre para la lista", "Type a name for the playlist";
+    NoSongsToAdd => "No hay canciones para agregar", "There are no songs to add";
+    PlaylistBusy => "Todavía se está guardando el cambio anterior",
+        "The previous change is still being saved";
+    // Several playlist keys share a line of the help.
+    HelpListAdd => "Listas: agregar, cola, nueva", "Playlists: add, queue, new";
+    HelpListManage => "Listas: renombrar, borrar", "Playlists: rename, delete";
+    HelpListEntry => "En lista: quitar, subir, bajar", "In a list: remove, up, down";
     // Browse modes.
     BrowseTags => "Navegar por etiquetas", "Browsing by tags";
     BrowseFolders => "Navegar por carpetas", "Browsing by folders";
@@ -348,6 +375,109 @@ pub fn mark_failed(lang: Lang, name: &str, why: &str) -> String {
     match lang {
         Lang::Es => format!("No se pudo guardar «{name}»: {why}"),
         Lang::En => format!("Could not save “{name}”: {why}"),
+    }
+}
+
+/// The question before deleting the playlist called `name`.
+pub fn delete_question(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Es => format!("¿Borrar la lista «{name}» del servidor?"),
+        Lang::En => format!("Delete the playlist “{name}” from the server?"),
+    }
+}
+
+/// Notice of how a write to a playlist ended.
+pub fn playlist_outcome(lang: Lang, job: &PlaylistJob, result: &PlaylistResult) -> String {
+    let (name, edit) = match job {
+        PlaylistJob::Create { name, .. } => (name, None),
+        PlaylistJob::Edit { name, edit, .. } => (name, Some(edit)),
+    };
+    let es = lang == Lang::Es;
+    let quoted = |name: &str| {
+        if es {
+            format!("«{name}»")
+        } else {
+            format!("“{name}”")
+        }
+    };
+    let list = quoted(name);
+    let pick = |a: String, b: String| if es { a } else { b };
+    match result {
+        PlaylistResult::Done => match edit {
+            None => pick(
+                format!("Lista creada: {list}"),
+                format!("Playlist created: {list}"),
+            ),
+            Some(PlaylistEdit::Add(songs)) => {
+                let n = songs.len();
+                pick(
+                    format!("{n} tema(s) agregados a {list}"),
+                    format!("{n} song(s) added to {list}"),
+                )
+            }
+            Some(PlaylistEdit::Remove { .. }) => pick(
+                format!("Tema quitado de {list}"),
+                format!("Song removed from {list}"),
+            ),
+            Some(PlaylistEdit::Move { .. }) => pick(
+                format!("Orden guardado en {list}"),
+                format!("Order saved in {list}"),
+            ),
+            Some(PlaylistEdit::Rename { name: new, .. }) => {
+                let new = quoted(new);
+                pick(
+                    format!("Lista renombrada a {new}"),
+                    format!("Playlist renamed to {new}"),
+                )
+            }
+            Some(PlaylistEdit::Delete { .. }) => pick(
+                format!("Lista {list} borrada"),
+                format!("Playlist {list} deleted"),
+            ),
+        },
+        PlaylistResult::Changed => pick(
+            format!("{list} cambió en el servidor: no se tocó y ya está recargada"),
+            format!("{list} changed on the server: left alone and reloaded"),
+        ),
+        PlaylistResult::ReadOnly => pick(
+            format!("{list} no es tuya: no se puede editar"),
+            format!("{list} is not yours: it cannot be edited"),
+        ),
+        PlaylistResult::HiddenSongs => pick(
+            format!("{list} tiene temas que el servidor no muestra: no se edita para no perderlos"),
+            format!("{list} has songs the server does not show: not edited, to keep them"),
+        ),
+        PlaylistResult::TooLong => pick(
+            format!("{list} es demasiado larga para este servidor: no se tocó"),
+            format!("{list} is too long for this server: left alone"),
+        ),
+        PlaylistResult::NotApplied(error) => {
+            let why = error.as_ref().map(|e| format!(": {}", e.message(lang)));
+            let why = why.unwrap_or_default();
+            pick(
+                format!("El servidor no aplicó el cambio en {list}{why}"),
+                format!("The server did not apply the change to {list}{why}"),
+            )
+        }
+        PlaylistResult::Mismatch => pick(
+            format!("{list} no quedó como se pidió: revisala"),
+            format!("{list} did not end up as asked: check it"),
+        ),
+        PlaylistResult::Unconfirmed(error) => {
+            let why = error.message(lang);
+            pick(
+                format!("No se pudo comprobar el cambio en {list}: {why}"),
+                format!("Could not check the change to {list}: {why}"),
+            )
+        }
+    }
+}
+
+/// A write to a playlist that was not even sent, and why.
+pub fn playlist_failed(lang: Lang, name: &str, why: &str) -> String {
+    match lang {
+        Lang::Es => format!("No se pudo cambiar «{name}»: {why}"),
+        Lang::En => format!("Could not change “{name}”: {why}"),
     }
 }
 

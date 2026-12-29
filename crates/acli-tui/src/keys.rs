@@ -271,6 +271,56 @@ pub(crate) const BINDINGS: &[Binding] = &[
         Text::FavoritePlaying,
     ),
     bind("rate", &[C('R')], "R", Action::Rate, Text::RateRow),
+    bind(
+        "playlist_add",
+        &[C('P')],
+        "P",
+        Action::AddToPlaylist,
+        Text::AddToList,
+    ),
+    bind(
+        "playlist_add_queue",
+        &[C('Q')],
+        "Q",
+        Action::AddQueueToPlaylist,
+        Text::AddQueueToList,
+    ),
+    bind(
+        "playlist_new",
+        &[C('N')],
+        "N",
+        Action::NewPlaylist,
+        Text::NewList,
+    ),
+    bind(
+        "playlist_rename",
+        &[C('E')],
+        "E",
+        Action::RenamePlaylist,
+        Text::RenameList,
+    ),
+    bind(
+        "playlist_delete",
+        &[C('D')],
+        "D",
+        Action::DeletePlaylist,
+        Text::DeleteList,
+    ),
+    bind(
+        "playlist_remove",
+        &[C('X')],
+        "X",
+        Action::RemoveFromPlaylist,
+        Text::RemoveFromList,
+    ),
+    bind("move_up", &[C('K')], "K", Action::MoveUp, Text::MoveUp),
+    bind(
+        "move_down",
+        &[C('J')],
+        "J",
+        Action::MoveDown,
+        Text::MoveDown,
+    ),
     bind("search", &[C('/')], "/", Action::Search, Text::Search),
     bind(
         "toggle_library",
@@ -529,6 +579,27 @@ impl KeymapError {
     }
 }
 
+/// Actions listed on one line of the help, under the text of the group: the
+/// smallest terminal has no room for a line each.
+const GROUPS: [(&[Action], Text); 3] = [
+    (
+        &[
+            Action::AddToPlaylist,
+            Action::AddQueueToPlaylist,
+            Action::NewPlaylist,
+        ],
+        Text::HelpListAdd,
+    ),
+    (
+        &[Action::RenamePlaylist, Action::DeletePlaylist],
+        Text::HelpListManage,
+    ),
+    (
+        &[Action::RemoveFromPlaylist, Action::MoveUp, Action::MoveDown],
+        Text::HelpListEntry,
+    ),
+];
+
 /// One action and the keys it has now.
 pub(crate) struct Bound {
     /// Its default entry.
@@ -615,6 +686,31 @@ impl Keymap {
     /// Every action with its keys, in the order of the help.
     pub(crate) fn bound(&self) -> &[Bound] {
         &self.bound
+    }
+
+    /// The lines of the help: the keys, the text and, for a line of its own,
+    /// the action.
+    pub(crate) fn help_lines(&self, lang: Lang) -> Vec<(String, Text, Option<Action>)> {
+        let mut lines = Vec::new();
+        for bound in &self.bound {
+            let action = bound.binding.action;
+            let group = GROUPS.iter().find(|(of, _)| of.contains(&action));
+            let Some((of, text)) = group else {
+                lines.push((bound.label(lang), bound.binding.help, Some(action)));
+                continue;
+            };
+            // The whole group goes where its first action is.
+            if of.first() == Some(&action) {
+                let labels: Vec<String> = self
+                    .bound
+                    .iter()
+                    .filter(|b| of.contains(&b.binding.action))
+                    .map(|b| b.label(lang))
+                    .collect();
+                lines.push((labels.join(" "), *text, None));
+            }
+        }
+        lines
     }
 
     /// The action of a key. Modifiers a binding does not ask for are dropped:

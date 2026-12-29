@@ -1,14 +1,15 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 
 use acli_domain::{
     Album, AlbumId, Artist, ArtistId, Browse, Change, Directory, Folder, FolderId, GainMode, Lang,
     Lyrics, MusicFolder, MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId,
-    ScanStatus, SearchResults, Song, SongId, SourceError, Starred, Target, Text,
+    PlaylistJob, PlaylistReport, ScanStatus, SearchResults, Song, SongId, SourceError, Starred,
+    Target, Text,
 };
 
 use crate::listen::Listen;
-use crate::{LyricsPane, Menu, Queue, Scan, marks::Writes};
+use crate::{Dialog, LyricsPane, Menu, Queue, Scan, marks::Writes};
 
 /// Library sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -298,6 +299,29 @@ pub enum Action {
     MenuChoose(usize),
     /// Close the menu.
     MenuClose,
+    /// Add the songs of the row under the cursor, or the current song, to a
+    /// playlist.
+    AddToPlaylist,
+    /// Add the whole queue to a playlist.
+    AddQueueToPlaylist,
+    /// Create an empty playlist.
+    NewPlaylist,
+    /// Rename the playlist that is open or under the cursor.
+    RenamePlaylist,
+    /// Ask to delete the playlist that is open or under the cursor.
+    DeletePlaylist,
+    /// Take the entry under the cursor out of the open playlist.
+    RemoveFromPlaylist,
+    /// Move that entry up.
+    MoveUp,
+    /// Move that entry down.
+    MoveDown,
+    /// Type into the name of a playlist.
+    DialogChar(char),
+    /// Delete a character of that name.
+    DialogErase,
+    /// Choose this row of the open dialog.
+    DialogChoose(usize),
 }
 
 /// Data requested from the music source.
@@ -679,6 +703,12 @@ pub struct State {
     pub menu: Option<Menu>,
     /// Generation of the songs asked for to be played from the menu.
     pub(crate) menu_play: Option<u64>,
+    /// Every playlist of the server, as last heard.
+    pub playlists: Vec<Playlist>,
+    /// The playlist question on screen.
+    pub dialog: Option<Dialog>,
+    /// Lists with a write on its way; `None` is a new one.
+    pub(crate) playlist_writes: HashSet<Option<PlaylistId>>,
 }
 
 impl State {
@@ -733,6 +763,8 @@ pub enum Msg {
     Notice(String),
     /// The server answered to a mark.
     Written(Target, Change, Result<(), SourceError>),
+    /// A write to a playlist ended.
+    PlaylistDone(PlaylistJob, Result<PlaylistReport, SourceError>),
 }
 
 /// Work for the outside world.
@@ -766,4 +798,6 @@ pub enum Effect {
     CycleArt(usize),
     /// Set a mark on the server and reply with [`Msg::Written`].
     Write(Target, Change),
+    /// Write a playlist and reply with [`Msg::PlaylistDone`].
+    Playlist(PlaylistJob),
 }

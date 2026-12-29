@@ -64,6 +64,13 @@ fn label(state: &State, subject: &Subject, entry: MenuEntry) -> String {
             Command::Favorite => Text::MenuStar,
             Command::Rate => Text::RateRow,
             Command::Remove => Text::Remove,
+            Command::AddToList => Text::AddToList,
+            Command::AddQueueToList => Text::AddQueueToList,
+            Command::RenameList => Text::RenameList,
+            Command::DeleteList => Text::DeleteList,
+            Command::MoveUp => Text::MoveUp,
+            Command::MoveDown => Text::MoveDown,
+            Command::RemoveFromList => Text::RemoveFromList,
         },
     };
     text.get(lang).into()
@@ -80,6 +87,13 @@ fn shortcut(state: &State, keys: &Keymap, entry: MenuEntry) -> String {
         Command::Favorite => (Action::ToggleFavorite, 's'),
         Command::Rate => (Action::Rate, 'R'),
         Command::Remove => (Action::Remove, 'd'),
+        Command::AddToList => (Action::AddToPlaylist, 'P'),
+        Command::AddQueueToList => (Action::AddQueueToPlaylist, 'Q'),
+        Command::RenameList => (Action::RenamePlaylist, 'E'),
+        Command::DeleteList => (Action::DeletePlaylist, 'D'),
+        Command::MoveUp => (Action::MoveUp, 'K'),
+        Command::MoveDown => (Action::MoveDown, 'J'),
+        Command::RemoveFromList => (Action::RemoveFromPlaylist, 'X'),
         // Enter chooses the highlighted entry, so it names no other one.
         Command::Play | Command::Open | Command::GoArtist | Command::GoAlbum => {
             return String::new();

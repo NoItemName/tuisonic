@@ -195,6 +195,8 @@ pub struct Playlist {
     pub name: String,
     /// Number of songs.
     pub song_count: Option<u32>,
+    /// It belongs to somebody else, or the server says it cannot be changed.
+    pub read_only: bool,
 }
 
 /// Album ordering for listings.

@@ -3,6 +3,7 @@
 mod decode;
 mod http;
 mod map;
+mod playlists;
 mod profile;
 mod roots;
 
@@ -12,9 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use acli_domain::{
     Album, AlbumId, AlbumOrder, Artist, ArtistId, Change, CoverId, Directory, FolderId, Format,
-    Lyrics, MusicFolder, MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, ScanStatus,
-    SearchResults, SecretUrl, ServerProfile, Song, SongId, SourceError, Starred, Target, Track,
-    Transcode,
+    Lyrics, MusicFolder, MusicFolderId, MusicSource, Playlist, PlaylistId, PlaylistJob,
+    PlaylistReport, Reason, ScanStatus, SearchResults, SecretUrl, ServerProfile, Song, SongId,
+    SourceError, Starred, Target, Track, Transcode,
 };
 use async_trait::async_trait;
 use futures_util::future::try_join_all;
@@ -711,7 +712,14 @@ impl MusicSource for SubsonicSource {
 
     async fn playlists(&self) -> Result<Vec<Playlist>, SourceError> {
         let value = self.http.get("getPlaylists", &[]).await?;
-        Ok(map::playlists(child(&value, "playlists")))
+        Ok(map::playlists(
+            child(&value, "playlists"),
+            self.http.username(),
+        ))
+    }
+
+    async fn write_playlist(&self, job: PlaylistJob) -> Result<PlaylistReport, SourceError> {
+        self.write(job).await
     }
 
     async fn playlist_songs(&self, id: &PlaylistId) -> Result<Vec<Song>, SourceError> {

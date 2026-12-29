@@ -263,9 +263,8 @@ fn the_help_lists_every_key_at_every_size() {
         let mut ui = Ui::new(w, h);
         ui.keys("?");
         let screen = ui.screen();
-        for binding in keys::BINDINGS {
-            let label = binding.label(Lang::Es);
-            let help = Keymap::default().fill(binding.help, Lang::Es);
+        for (label, text, _) in Keymap::default().help_lines(Lang::Es) {
+            let help = Keymap::default().fill(text, Lang::Es);
             let entry = screen.lines().any(|line| {
                 line.split('│')
                     .any(|_| line.contains(&format!(" {label:<10}")))
@@ -304,8 +303,8 @@ fn the_interface_speaks_english_when_asked_to() {
     assert!(ui.screen().contains("⇄ shuffle") && ui.screen().contains("↻ all"));
     ui.keys("?");
     let help = ui.screen();
-    for binding in keys::BINDINGS {
-        let text = Keymap::default().fill(binding.help, Lang::En);
+    for (_, text, _) in Keymap::default().help_lines(Lang::En) {
+        let text = Keymap::default().fill(text, Lang::En);
         assert!(help.contains(&text), "{text}\n{help}");
     }
     assert!(help.contains("Help — Esc closes"));
