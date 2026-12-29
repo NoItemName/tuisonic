@@ -4,10 +4,10 @@
 mod common;
 
 use acli_domain::{
-    AlbumId, CoverId, Directory, FolderId, MusicFolderId, MusicSource, Reason, Song, SongId,
-    SourceError,
+    AlbumId, CoverId, Directory, FolderId, Format, MusicFolderId, MusicSource, Reason, Song,
+    SongId, SourceError,
 };
-use acli_subsonic::SubsonicSource;
+use acli_subsonic::{SubsonicSource, Transcoding};
 use common::*;
 use md5::{Digest, Md5};
 use secrecy::SecretString;
@@ -37,7 +37,100 @@ fn song(id: &str) -> Song {
         duration: None,
         suffix: None,
         bit_rate: None,
+        replay_gain: Default::default(),
     }
+}
+
+#[tokio::test]
+async fn replay_gain_is_read_when_the_server_sends_it() {
+    let server = MockServer::start().await;
+    let songs = r#""album":{"song":[
+        {"id":"1","replayGain":{"trackGain":-6.5,"trackPeak":0.9,"albumGain":"-7",
+            "albumPeak":1.0,"fallbackGain":-3,"baseGain":0}},
+        {"id":"2","replayGain":{"trackGain":"loud","albumGain":"NaN"}},
+        {"id":"3"}]}"#;
+    on(&server, "getAlbum", ok(songs)).await;
+    let found = source(&server)
+        .album_songs(&AlbumId("a".to_owned()))
+        .await
+        .unwrap();
+    let gain = found[0].replay_gain;
+    assert_eq!((gain.track_gain, gain.track_peak), (Some(-6.5), Some(0.9)));
+    assert_eq!((gain.album_gain, gain.album_peak), (Some(-7.0), Some(1.0)));
+    assert_eq!(gain.fallback_gain, Some(-3.0));
+    assert_eq!(found[1].replay_gain, Default::default());
+    assert_eq!(found[2].replay_gain, Default::default());
+}
+
+#[tokio::test]
+async fn songs_are_transcoded_only_when_asked_for() {
+    let server = MockServer::start().await;
+    on(&server, "ping", ok("")).await;
+    let of = |id: &str, suffix: &str, rate: u32| Song {
+        suffix: Some(suffix.to_owned()),
+        bit_rate: Some(rate),
+        ..song(id)
+    };
+    let query = |track: &acli_domain::Track| {
+        let url = url::Url::parse(track.url.expose()).unwrap();
+        url.query_pairs()
+            .filter(|(k, _)| matches!(&**k, "id" | "format" | "maxBitRate"))
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("&")
+    };
+
+    let plain = source(&server).track(1, &of("s", "flac", 900));
+    assert_eq!(query(&plain), "id=s");
+    assert_eq!(
+        (plain.suffix.as_deref(), plain.transcode),
+        (Some("flac"), None)
+    );
+
+    let source = source(&server).transcoding(Some(Transcoding {
+        format: Format::Opus,
+        max_bit_rate: Some(128),
+    }));
+    let track = source.track(2, &of("s", "flac", 900));
+    assert_eq!(query(&track), "id=s&format=opus&maxBitRate=128");
+    assert_eq!(track.suffix.as_deref(), Some("opus"));
+    let transcode = track.transcode.unwrap();
+    assert_eq!(
+        (transcode.format, transcode.offset_param),
+        (Format::Opus, None)
+    );
+    // Already in the format and light enough: the original.
+    let kept = source.track(3, &of("o", "OPUS", 96));
+    assert_eq!((query(&kept), kept.transcode), ("id=o".to_owned(), None));
+    // In the format but too heavy: converted, but no offset to trust.
+    let heavy = source.track(4, &of("o", "opus", 256));
+    assert_eq!(query(&heavy), "id=o&format=opus&maxBitRate=128");
+    assert_eq!(heavy.transcode.unwrap().offset_param, None);
+}
+
+#[tokio::test]
+async fn the_offset_parameter_follows_the_server() {
+    let server = MockServer::start().await;
+    on(
+        &server,
+        "ping",
+        ok(r#""openSubsonic":true,"type":"x","serverVersion":"1""#),
+    )
+    .await;
+    on(
+        &server,
+        "getOpenSubsonicExtensions",
+        ok(r#""openSubsonicExtensions":[{"name":"transcodeOffset","versions":[1]}]"#),
+    )
+    .await;
+    let source = source(&server).transcoding(Some(Transcoding {
+        format: Format::Mp3,
+        max_bit_rate: None,
+    }));
+    source.ping().await.unwrap();
+    let track = source.track(1, &song("s"));
+    assert!(!track.url.expose().contains("maxBitRate"));
+    assert_eq!(track.transcode.unwrap().offset_param, Some("timeOffset"));
 }
 
 #[tokio::test]

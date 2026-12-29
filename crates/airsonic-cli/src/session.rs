@@ -9,7 +9,7 @@ use acli_domain::{
     Lang, MusicSource, SourceError, Text, could_not_connect, missing_value, no_keyring,
     password_prompt,
 };
-use acli_subsonic::SubsonicSource;
+use acli_subsonic::{SubsonicSource, Transcoding};
 use secrecy::SecretString;
 use tokio::runtime::Runtime;
 
@@ -117,7 +117,22 @@ pub(crate) fn open(
         Some(password) => password,
         None => console.ask_password(&server)?,
     };
-    connect(runtime, &server, password, console.lang)
+    connect(
+        runtime,
+        &server,
+        password,
+        transcoding(&config),
+        console.lang,
+    )
+}
+
+/// What the configuration asks to have transcoded.
+fn transcoding(config: &Config) -> Option<Transcoding> {
+    let (format, max_bit_rate) = config.transcoding()?;
+    Some(Transcoding {
+        format,
+        max_bit_rate,
+    })
 }
 
 /// Asks for the server data, checks it and saves it.
@@ -150,7 +165,8 @@ pub(crate) fn login(
         password_command,
     };
     let password = console.ask_password(&server)?;
-    let source = connect(runtime, &server, password.clone(), lang)?;
+    let asked = transcoding(&config);
+    let source = connect(runtime, &server, password.clone(), asked, lang)?;
     writeln!(console.output, "{}", Text::Connected.get(lang))?;
     if profile.store_password(&server, &password).is_err() {
         let config_file = profile.path()?.display().to_string();
@@ -186,9 +202,11 @@ fn connect(
     runtime: &Runtime,
     server: &Server,
     password: SecretString,
+    transcoding: Option<Transcoding>,
     lang: Lang,
 ) -> Result<Arc<dyn MusicSource>> {
-    let source = SubsonicSource::new(&server.url, &server.username, password)?;
+    let source =
+        SubsonicSource::new(&server.url, &server.username, password)?.transcoding(transcoding);
     runtime
         .block_on(source.ping())
         .map_err(|error| match error {

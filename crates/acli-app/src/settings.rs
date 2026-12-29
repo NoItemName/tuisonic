@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use acli_domain::Browse;
+use acli_domain::{Browse, GainMode};
 
 use crate::{Motion, Repeat, State, Viz};
 
@@ -36,6 +36,10 @@ pub struct Settings {
     pub hidden_folders: BTreeSet<String>,
     /// Chosen theme; `None` means the default one.
     pub theme: Option<String>,
+    /// How ReplayGain levels the songs.
+    pub replaygain: GainMode,
+    /// The mode picked in the panel; `None` leaves it to the configuration.
+    pub chosen_replaygain: Option<GainMode>,
 }
 
 impl State {
@@ -53,6 +57,8 @@ impl State {
         self.chosen_browse = settings.chosen_browse;
         self.hidden_folders.clone_from(&settings.hidden_folders);
         self.theme.clone_from(&settings.theme);
+        self.replaygain = settings.replaygain;
+        self.chosen_replaygain = settings.chosen_replaygain;
     }
 
     /// The current choices, with the pinned character and scene.
@@ -72,6 +78,8 @@ impl State {
             chosen_browse: self.chosen_browse,
             hidden_folders: self.hidden_folders.clone(),
             theme: self.theme.clone(),
+            replaygain: self.replaygain,
+            chosen_replaygain: self.chosen_replaygain,
         }
     }
 }

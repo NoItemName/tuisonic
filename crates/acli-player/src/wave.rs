@@ -85,6 +85,9 @@ impl Waves {
         });
         let job = Job {
             token: track.token,
+            // A transcoded stream cannot tell its length: the library's serves
+            // while it grows.
+            stated: track.transcode.and(track.duration).map(|d| d.as_secs_f64()),
             shown: self.shown.clone(),
             cache: self.cache.clone(),
             every: self.every,
@@ -138,6 +141,8 @@ impl Bin {
 
 struct Job {
     token: u64,
+    /// Length from the library, used when the stream states none.
+    stated: Option<f64>,
     shown: Shown,
     cache: Cache,
     every: Duration,
@@ -177,7 +182,8 @@ impl Job {
         let Ok(mut dec) = Dec::open(Box::new(source), &mime, suffix) else {
             return;
         };
-        let duration = dec.duration_secs();
+        let exact = dec.duration_secs();
+        let duration = exact.or(self.stated);
         let mut bins = vec![Bin::default(); BUCKETS];
         let mut blocks: Vec<Bin> = Vec::new();
         let (mut pcm, mut tmp) = (Vec::new(), Vec::new());
@@ -197,7 +203,9 @@ impl Job {
                 if let Some(total) = total {
                     let at = (frame_at as f64 / total * BUCKETS as f64) as usize;
                     bins[at.min(BUCKETS - 1)].add(frame);
-                } else {
+                }
+                // Without an exact length, the end is rebuilt from blocks.
+                if exact.is_none() {
                     if frame_at.is_multiple_of(u64::from(BLOCK)) {
                         blocks.push(Bin::default());
                     }
@@ -224,7 +232,7 @@ impl Job {
         if frame_at == 0 {
             return;
         }
-        if duration.is_none() {
+        if exact.is_none() {
             let n = blocks.len();
             for (i, bin) in bins.iter_mut().enumerate() {
                 let from = i * n / BUCKETS;

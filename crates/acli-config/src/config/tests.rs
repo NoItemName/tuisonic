@@ -17,6 +17,7 @@ fn config_with(server: Server) -> Config {
         language: None,
         browse: None,
         server: Some(server),
+        playback: None,
     }
 }
 
@@ -210,6 +211,60 @@ fn the_last_chosen_browse_mode_wins_over_the_configured_one() {
 }
 
 #[test]
+fn playback_is_optional_and_read() {
+    use acli_domain::{Format, GainMode};
+    let empty = parse_str("").expect("empty");
+    let none = crate::Preferences::default();
+    assert_eq!(empty.transcoding(), None);
+    assert_eq!(empty.start_replaygain(&none), GainMode::Off);
+    let plain = parse_str("[playback]\nformat = \"original\"").expect("original");
+    assert_eq!(plain.transcoding(), None);
+    let text = "[playback]\nformat = \"opus\"\nmax_bitrate = 128\nreplaygain = \"album\"";
+    let config = parse_str(text).expect("playback");
+    assert_eq!(config.transcoding(), Some((Format::Opus, Some(128))));
+    assert_eq!(config.start_replaygain(&none), GainMode::Album);
+    let saved = crate::Preferences {
+        replaygain: Some("off".into()),
+        ..none
+    };
+    assert_eq!(config.start_replaygain(&saved), GainMode::Off);
+}
+
+#[test]
+fn wrong_playback_settings_say_which() {
+    use acli_domain::Lang;
+    for (keys, word) in [
+        ("format = \"flac\"", "flac"),
+        ("replaygain = \"on\"", "`on`"),
+        ("format = \"mp3\"\nmax_bitrate = 0", "`0`"),
+        ("format = \"mp3\"\nmax_bitrate = -5", "`-5`"),
+        ("max_bitrate = 128", "needs|necesita"),
+        ("format = \"original\"\nmax_bitrate = 128", "needs|necesita"),
+        ("speed = 2", "playback.speed"),
+    ] {
+        let error = parse_str(&format!("[playback]\n{keys}")).expect_err(keys);
+        for lang in [Lang::En, Lang::Es] {
+            let message = error.message(lang);
+            assert!(word.split('|').any(|w| message.contains(w)), "{message}");
+        }
+    }
+    let error = parse_str("[playback]\nmax_bitrate = \"high\"").expect_err("type");
+    assert!(matches!(error, ConfigError::Parse { .. }), "{error:?}");
+    let error = parse_str("playback = 1").expect_err("type");
+    assert!(matches!(error, ConfigError::Parse { .. }), "{error:?}");
+}
+
+#[test]
+fn saving_keeps_the_playback_table() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "[playback]\nformat = \"opus\" # small\n").expect("write");
+    config_with(server()).save_to(&path).expect("save");
+    let text = fs::read_to_string(&path).expect("read");
+    assert!(text.contains("format = \"opus\" # small"), "{text}");
+}
+
+#[test]
 fn unknown_key_inside_server_is_named_with_its_table() {
     let text = "[server]\nurl = \"https://x.test\"\nusername = \"a\"\ncolor = \"red\"";
     let err = parse_str(text).expect_err("unknown");
@@ -338,6 +393,7 @@ fn saving_without_a_server_removes_only_that_table() {
         language: Some("en".into()),
         browse: Some("folders".into()),
         server: None,
+        playback: None,
     };
     language.save_to(&path).expect("save");
     assert_eq!(Config::load_from(&path).expect("load"), language);

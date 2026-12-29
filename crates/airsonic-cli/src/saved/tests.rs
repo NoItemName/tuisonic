@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use acli_domain::Browse;
+use acli_domain::{Browse, GainMode};
 
 use super::*;
 
@@ -16,6 +16,31 @@ fn nothing_saved_means_the_defaults_and_the_player_volume() {
     assert_eq!(start.viz, Viz::default());
     assert_eq!(start.motion, Motion::default());
     assert_eq!((start.character, start.scene), (None, None));
+}
+
+#[test]
+fn replaygain_comes_from_the_file_until_one_is_chosen() {
+    let config = Config {
+        playback: Some(acli_config::Playback {
+            replaygain: Some("album".to_owned()),
+            ..Default::default()
+        }),
+        ..Config::default()
+    };
+    let start = settings(Preferences::default(), &config, 0.5);
+    assert_eq!(
+        (start.replaygain, start.chosen_replaygain),
+        (GainMode::Album, None)
+    );
+    // Not chosen, not written: the configuration stays in charge.
+    assert_eq!(preferences(&start).replaygain, None);
+    let saved = Preferences {
+        replaygain: Some("off".to_owned()),
+        ..Preferences::default()
+    };
+    let start = settings(saved, &config, 0.5);
+    assert_eq!(start.replaygain, GainMode::Off);
+    assert_eq!(preferences(&start).replaygain.as_deref(), Some("off"));
 }
 
 #[test]
@@ -38,6 +63,8 @@ fn every_choice_survives_the_round_trip() {
                     chosen_browse: Some(Browse::Folders),
                     hidden_folders: ["3".to_owned()].into(),
                     theme: Some("latte".to_owned()),
+                    replaygain: GainMode::Track,
+                    chosen_replaygain: Some(GainMode::Track),
                 };
                 let back = settings(preferences(&chosen), &Config::default(), 1.0);
                 assert_eq!(format!("{back:?}"), format!("{chosen:?}"));

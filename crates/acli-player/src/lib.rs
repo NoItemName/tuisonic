@@ -9,6 +9,7 @@ mod http;
 mod output;
 #[cfg(test)]
 mod tests;
+mod transcoded;
 mod wave;
 
 use std::sync::atomic::Ordering;
@@ -17,7 +18,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use acli_domain::{Lang, PlayState, Player, PlayerEvent, PlayerStatus, Reason, Track, Waveform};
+use acli_domain::{
+    GainMode, Lang, PlayState, Player, PlayerEvent, PlayerStatus, Reason, Track, Waveform,
+};
 
 use crate::engine::Command;
 use crate::output::{Backend, Controls};
@@ -187,6 +190,10 @@ impl Player for NativePlayer {
 
     fn seek(&self, position: Duration) {
         self.send(Command::Seek(position));
+    }
+
+    fn set_replaygain(&self, mode: GainMode) {
+        self.send(Command::ReplayGain(mode));
     }
 
     fn set_volume(&self, volume: f32) {

@@ -15,6 +15,9 @@ fn track(n: u64) -> Result<Track, String> {
         token: n,
         url: SecretUrl::new(url),
         suffix: std::env::var(format!("SMOKE_EXT{n}")).ok(),
+        transcode: None,
+        duration: None,
+        replay_gain: Default::default(),
     })
 }
 

@@ -58,6 +58,18 @@ pub enum ConfigError {
     /// The `browse` key holds something else than `tags` or `folders`.
     #[error("unknown browse mode `{0}`; use \"tags\" or \"folders\"")]
     InvalidBrowse(String),
+    /// `playback.format` holds something else than a known format.
+    #[error("unknown playback format `{0}`; use \"original\", \"opus\", \"mp3\" or \"ogg\"")]
+    InvalidFormat(String),
+    /// `playback.replaygain` holds something else than a known mode.
+    #[error("unknown ReplayGain mode `{0}`; use \"off\", \"track\" or \"album\"")]
+    InvalidReplayGain(String),
+    /// `playback.max_bitrate` is not a positive number.
+    #[error("invalid playback.max_bitrate `{0}`; use a positive number of kbps")]
+    InvalidBitRate(i64),
+    /// `playback.max_bitrate` was set without a format to transcode to.
+    #[error("playback.max_bitrate needs playback.format = \"opus\", \"mp3\" or \"ogg\"")]
+    BitRateNeedsFormat,
     /// A password was written in the configuration file.
     #[error(
         "passwords must not be stored in config.toml; use one of: `airsonic-cli login` (system keyring), \
@@ -127,6 +139,20 @@ impl ConfigError {
             }
             Self::InvalidBrowse(name) => {
                 format!("modo de navegación desconocido `{name}`; usá \"tags\" o \"folders\"")
+            }
+            Self::InvalidFormat(name) => format!(
+                "formato de reproducción desconocido `{name}`; usá \"original\", \"opus\", \
+                 \"mp3\" u \"ogg\""
+            ),
+            Self::InvalidReplayGain(name) => format!(
+                "modo de ReplayGain desconocido `{name}`; usá \"off\", \"track\" o \"album\""
+            ),
+            Self::InvalidBitRate(rate) => {
+                format!("playback.max_bitrate inválido `{rate}`; usá un número positivo de kbps")
+            }
+            Self::BitRateNeedsFormat => {
+                "playback.max_bitrate necesita playback.format = \"opus\", \"mp3\" u \"ogg\""
+                    .to_owned()
             }
             Self::PasswordInConfig => {
                 "no guardes contraseñas en config.toml; usá una de estas opciones: \

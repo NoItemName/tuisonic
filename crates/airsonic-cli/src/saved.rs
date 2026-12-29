@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use acli_app::{Motion, Repeat, Settings, Viz};
 use acli_config::{Config, Preferences};
-use acli_domain::Browse;
+use acli_domain::{Browse, GainMode};
 use acli_tui::{About, Memory};
 
 const REPEAT: [(Repeat, &str); 3] = [
@@ -42,6 +42,8 @@ fn name_of<T: PartialEq>(table: &[(T, &str)], value: T) -> Option<String> {
 pub(crate) fn settings(saved: Preferences, config: &Config, volume: f32) -> Settings {
     let browse = config.start_browse(&saved);
     let chosen_browse = saved.browse.as_deref().and_then(Browse::parse);
+    let replaygain = config.start_replaygain(&saved);
+    let chosen_replaygain = saved.replaygain.as_deref().and_then(GainMode::parse);
     Settings {
         browse,
         chosen_browse,
@@ -59,6 +61,8 @@ pub(crate) fn settings(saved: Preferences, config: &Config, volume: f32) -> Sett
         scene: saved.scene,
         hidden_folders: saved.hidden_folders.into_iter().flatten().collect(),
         theme: saved.theme,
+        replaygain,
+        chosen_replaygain,
     }
 }
 
@@ -79,6 +83,7 @@ pub(crate) fn preferences(settings: &Settings) -> Preferences {
         hidden_folders: (!settings.hidden_folders.is_empty())
             .then(|| settings.hidden_folders.iter().cloned().collect()),
         theme: settings.theme.clone(),
+        replaygain: settings.chosen_replaygain.map(|m| m.name().to_owned()),
     }
 }
 

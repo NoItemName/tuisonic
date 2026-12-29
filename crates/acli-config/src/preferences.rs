@@ -44,6 +44,8 @@ pub struct Preferences {
     pub hidden_folders: Option<Vec<String>>,
     /// Name of the colour theme; absent means `mocha`.
     pub theme: Option<String>,
+    /// Last ReplayGain mode chosen, `off`, `track` or `album`.
+    pub replaygain: Option<String>,
 }
 
 impl Preferences {
@@ -108,11 +110,12 @@ impl Preferences {
                         .collect()
                 }),
             theme: text("theme"),
+            replaygain: text("replaygain"),
         }
     }
 
     /// Every key of the table and the value to write under it.
-    fn entries(&self) -> [(&'static str, Option<Value>); 13] {
+    fn entries(&self) -> [(&'static str, Option<Value>); 14] {
         let flag = |value: Option<bool>| value.map(Value::from);
         let text = |value: &Option<String>| value.as_deref().map(Value::from);
         [
@@ -134,6 +137,7 @@ impl Preferences {
                     .map(|ids| Value::Array(ids.iter().map(String::as_str).collect::<Array>())),
             ),
             ("theme", text(&self.theme)),
+            ("replaygain", text(&self.replaygain)),
         ]
     }
 

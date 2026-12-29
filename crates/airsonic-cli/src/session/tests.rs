@@ -120,6 +120,7 @@ fn configured(url: &str) -> Fake {
                 username: "ana".to_owned(),
                 password_command: Some(vec!["pass".to_owned()]),
             }),
+            playback: None,
         },
         ..Fake::default()
     }

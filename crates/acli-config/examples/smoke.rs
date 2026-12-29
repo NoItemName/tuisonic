@@ -51,6 +51,7 @@ fn main() -> Res {
         language: None,
         browse: None,
         server: Some(server.clone()),
+        playback: None,
     };
     cfg.save()?;
     let loaded = Config::load()?;

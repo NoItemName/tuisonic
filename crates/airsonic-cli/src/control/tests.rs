@@ -23,6 +23,7 @@ fn song(n: u32) -> Song {
         duration: Some(Duration::from_secs(200)),
         suffix: None,
         bit_rate: None,
+        replay_gain: Default::default(),
     }
 }
 

@@ -1,14 +1,15 @@
 //! Symphonia wrapper producing interleaved f32 with sample-accurate seek.
 use std::io::{Read, Seek, SeekFrom};
 
-use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP3, CODEC_ID_OPUS};
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use acli_domain::{Format, ReplayGain};
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_VORBIS};
+use symphonia::core::codecs::audio::{AudioCodecId, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::{Error, Result};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{MetadataOptions, RawValue, StandardTag, Tag};
 use symphonia::core::units::{Time, TimeBase};
 
 /// Our own reasons for refusing a stream, told apart from Symphonia's.
@@ -34,6 +35,7 @@ pub(crate) struct Dec {
     pub(crate) channels: usize,
     /// Whether this is MP3, whose accurate seek reads everything up to the target.
     pub(crate) mp3: bool,
+    codec_id: AudioCodecId,
 }
 
 impl Dec {
@@ -103,6 +105,7 @@ impl Dec {
             rate: params.sample_rate.unwrap_or(0),
             channels: params.channels.as_ref().map_or(0, |c| c.count()),
             mp3: params.codec == CODEC_ID_MP3,
+            codec_id: params.codec,
             decoder,
             format,
         })
@@ -158,11 +161,45 @@ impl Dec {
             let to = self
                 .end
                 .map_or(frames, |e| (e - pos).clamp(0, frames.max(0)));
+            // A packet skipped whole still returns, so a long skip stays
+            // responsive to seeks.
             if from >= to {
-                continue;
+                return Ok(true);
             }
             out.extend_from_slice(&tmp[from as usize * self.channels..to as usize * self.channels]);
             return Ok(true);
+        }
+    }
+
+    /// Drops what comes before `secs`, decoding up to it. Needs no seeking.
+    pub(crate) fn skip_to(&mut self, secs: f64) {
+        self.skip_to = (secs * self.rate as f64).round() as i64;
+    }
+
+    /// The transcoding format the audio is in, if it is one of them.
+    pub(crate) fn format(&self) -> Option<Format> {
+        match self.codec_id {
+            CODEC_ID_OPUS => Some(Format::Opus),
+            CODEC_ID_MP3 => Some(Format::Mp3),
+            CODEC_ID_VORBIS => Some(Format::Ogg),
+            _ => None,
+        }
+    }
+
+    /// The ReplayGain figures in the tags read so far.
+    pub(crate) fn replay_gain(&mut self) -> ReplayGain {
+        let mut found = ReplayGain::default();
+        let mut log = self.format.metadata();
+        loop {
+            if let Some(revision) = log.current() {
+                let per_track = revision.per_track.iter().flat_map(|t| &t.metadata.tags);
+                for tag in revision.media.tags.iter().chain(per_track) {
+                    read_gain(&mut found, tag);
+                }
+            }
+            if log.pop().is_none() {
+                return found;
+            }
         }
     }
 
@@ -181,6 +218,31 @@ impl Dec {
         self.decoder.reset();
         self.skip_to = (secs * self.rate as f64).round() as i64;
         Ok(())
+    }
+}
+
+/// Keeps the figure a tag states, if it is one of ReplayGain's.
+fn read_gain(found: &mut ReplayGain, tag: &Tag) {
+    // "-6.50 dB", "0.987654".
+    let number = |text: &str| {
+        let first = text.split_whitespace().next()?;
+        let end = first.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        end.parse::<f32>().ok().filter(|n| n.is_finite())
+    };
+    // Opus states gains in 1/256 dB, 5 dB under ReplayGain's reference.
+    let r128 = |value: &RawValue| number(&value.to_string()).map(|n| n / 256.0 + 5.0);
+    match &tag.std {
+        Some(StandardTag::ReplayGainTrackGain(v)) => found.track_gain = number(v),
+        Some(StandardTag::ReplayGainTrackPeak(v)) => found.track_peak = number(v),
+        Some(StandardTag::ReplayGainAlbumGain(v)) => found.album_gain = number(v),
+        Some(StandardTag::ReplayGainAlbumPeak(v)) => found.album_peak = number(v),
+        _ if tag.raw.key.eq_ignore_ascii_case("R128_TRACK_GAIN") => {
+            found.track_gain = found.track_gain.or_else(|| r128(&tag.raw.value));
+        }
+        _ if tag.raw.key.eq_ignore_ascii_case("R128_ALBUM_GAIN") => {
+            found.album_gain = found.album_gain.or_else(|| r128(&tag.raw.value));
+        }
+        _ => {}
     }
 }
 

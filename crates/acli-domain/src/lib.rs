@@ -2,6 +2,7 @@
 
 mod i18n;
 mod model;
+mod playback;
 mod player;
 mod profile;
 mod reason;
@@ -10,6 +11,7 @@ mod theme;
 
 pub use i18n::*;
 pub use model::*;
+pub use playback::*;
 pub use player::*;
 pub use profile::*;
 pub use reason::*;

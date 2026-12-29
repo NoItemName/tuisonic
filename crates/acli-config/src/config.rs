@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use acli_domain::{Browse, Lang};
+use acli_domain::{Browse, Format, GainMode, Lang};
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, Value};
 
@@ -34,6 +34,21 @@ pub struct Server {
     pub password_command: Option<Vec<String>>,
 }
 
+/// The `[playback]` table: how songs are asked for and levelled.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Playback {
+    /// `original` (the default), `opus`, `mp3` or `ogg`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// Highest bit rate in kbps of a transcoded stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bitrate: Option<u32>,
+    /// `off` (the default), `track` or `album`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaygain: Option<String>,
+}
+
 /// Contents of `config.toml`.
 ///
 /// Unknown keys are rejected by `check_keys`. The `[state]` table is not held
@@ -49,12 +64,32 @@ pub struct Config {
     /// The `[server]` table, if configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Server>,
+    /// The `[playback]` table. Written by the user only, never saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playback: Option<Playback>,
 }
 
 impl Config {
     /// The configured language, if any.
     pub fn language(&self) -> Option<Lang> {
         self.language.as_deref().and_then(Lang::parse)
+    }
+
+    /// The format to ask the server to transcode to, if any, and the highest
+    /// bit rate for it.
+    pub fn transcoding(&self) -> Option<(Format, Option<u32>)> {
+        let playback = self.playback.as_ref()?;
+        let format = Format::parse(playback.format.as_deref()?)?;
+        Some((format, playback.max_bitrate))
+    }
+
+    /// The ReplayGain mode to start with: the last one chosen, else the
+    /// configured one, else off.
+    pub fn start_replaygain(&self, saved: &Preferences) -> GainMode {
+        let named = |name: &Option<String>| name.as_deref().and_then(GainMode::parse);
+        named(&saved.replaygain)
+            .or_else(|| named(&self.playback.as_ref()?.replaygain))
+            .unwrap_or_default()
     }
 
     /// The browse mode to start with: the last one chosen, else the
@@ -214,11 +249,45 @@ fn check_keys(table: &toml::Table) -> Result<(), ConfigError> {
                     return Err(ConfigError::InvalidBrowse(name.to_owned()));
                 }
             }
+            "playback" => {
+                // A value of the wrong type is left to serde, which reports it.
+                if let Some(playback) = value.as_table() {
+                    check_playback(playback)?;
+                }
+            }
             // Written by the program and read key by key, forgiving what a
             // newer version may have left there.
             "state" => {}
             other => return Err(ConfigError::UnknownKey(other.to_owned())),
         }
+    }
+    Ok(())
+}
+
+/// Rejects unknown keys and values of `[playback]`. Values of the wrong type
+/// are left to serde.
+fn check_playback(table: &toml::Table) -> Result<(), ConfigError> {
+    for (key, value) in table {
+        match (key.as_str(), value.as_str(), value.as_integer()) {
+            ("format", Some(name), _) if name != "original" && Format::parse(name).is_none() => {
+                return Err(ConfigError::InvalidFormat(name.to_owned()));
+            }
+            ("replaygain", Some(name), _) if GainMode::parse(name).is_none() => {
+                return Err(ConfigError::InvalidReplayGain(name.to_owned()));
+            }
+            ("max_bitrate", _, Some(rate)) if rate <= 0 || u32::try_from(rate).is_err() => {
+                return Err(ConfigError::InvalidBitRate(rate));
+            }
+            ("format" | "replaygain" | "max_bitrate", ..) => {}
+            (other, ..) => return Err(ConfigError::UnknownKey(format!("playback.{other}"))),
+        }
+    }
+    let format = table.get("format").and_then(toml::Value::as_str);
+    let limited = table
+        .get("max_bitrate")
+        .is_some_and(toml::Value::is_integer);
+    if limited && format.is_none_or(|f| f == "original") {
+        return Err(ConfigError::BitRateNeedsFormat);
     }
     Ok(())
 }

@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use acli_domain::{PlayState, PlayerEvent, PlayerStatus, Reason, Track};
+use acli_domain::{GainMode, PlayState, PlayerEvent, PlayerStatus, Reason, ReplayGain, Track};
 
 use crate::Tuning;
 use crate::deck::{Deck, Msg};
@@ -26,6 +26,7 @@ pub(crate) enum Command {
     Prepare(Option<Track>),
     Stop,
     Seek(Duration),
+    ReplayGain(GainMode),
     Shutdown,
 }
 
@@ -39,6 +40,8 @@ struct Slot {
     /// Output frame at which that frame was pushed.
     start: Option<u64>,
     duration: Option<Duration>,
+    /// ReplayGain figures of the file's tags.
+    tags: ReplayGain,
     /// Access to the download, once it has started.
     tap: Option<Tap>,
     pending: Vec<f32>,
@@ -70,6 +73,7 @@ struct Engine {
     /// Last callback count seen, and when it changed.
     beat: (u64, Instant),
     waves: Waves,
+    replaygain: GainMode,
 }
 
 /// Opens the device and runs until shutdown. `ready` receives the outcome of opening.
@@ -120,6 +124,7 @@ pub(crate) fn run(
         reopened: None,
         beat: (0, Instant::now()),
         waves: Waves::new(wave, tuning.wave_every),
+        replaygain: GainMode::Off,
     };
     loop {
         match commands.recv_timeout(Duration::from_millis(10)) {
@@ -141,6 +146,7 @@ impl Engine {
             base: at,
             start: None,
             duration: None,
+            tags: ReplayGain::default(),
             tap: None,
             pending: Vec::new(),
             offset: 0,
@@ -180,6 +186,8 @@ impl Engine {
                 self.prepared = track.map(|t| (t, None));
             }
             Command::Seek(to) => self.seek(to),
+            // Heard once what is already queued has played.
+            Command::ReplayGain(mode) => self.replaygain = mode,
             Command::Shutdown => {}
         }
     }
@@ -246,8 +254,11 @@ impl Engine {
                     return;
                 }
                 slot.start.get_or_insert(self.pushed);
+                // Applied on the way into the ring, so it changes exactly where
+                // the track does and leaves the user's volume alone.
+                let gain = ReplayGain::factor(self.replaygain, &slot.track.replay_gain, &slot.tags);
                 for &v in &slot.pending[slot.offset..slot.offset + n] {
-                    let _ = self.out.ring.push(v);
+                    let _ = self.out.ring.push(v * gain);
                 }
                 slot.offset += n;
                 self.pushed += (n / channels) as u64;
@@ -258,6 +269,7 @@ impl Engine {
             }
             match slot.deck.msgs.try_recv() {
                 Ok(Msg::Duration(d)) => slot.duration = Some(d),
+                Ok(Msg::Gain(tags)) => slot.tags = tags,
                 Ok(Msg::Tap(tap)) => slot.tap = Some(tap),
                 Ok(Msg::Pcm(epoch, pcm)) if epoch == slot.epoch => {
                     slot.pending = pcm;

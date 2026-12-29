@@ -40,6 +40,7 @@ fn song(a: &Album, n: u32) -> Song {
         duration: Some(Duration::from_secs(u64::from(150 + n * 17))),
         suffix: Some("flac".into()),
         bit_rate: Some(912),
+        replay_gain: Default::default(),
     }
 }
 

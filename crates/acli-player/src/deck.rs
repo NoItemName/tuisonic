@@ -8,13 +8,14 @@ use std::sync::mpsc::{
 use std::thread;
 use std::time::Duration;
 
-use acli_domain::{Reason, Track};
+use acli_domain::{Reason, ReplayGain, Track};
 use symphonia::core::errors::{Error, SeekErrorKind};
 use symphonia::core::formats::SeekMode;
 
 use crate::convert::Convert;
 use crate::dec::{self, Dec};
-use crate::http::{Http, Seeking, Source, Tap};
+use crate::http::{Http, Progress, Seeking, Source, Tap};
+use crate::transcoded::{Link, Transcoded};
 
 /// Chunks decoded ahead of the output ring.
 const AHEAD: usize = 4;
@@ -22,6 +23,8 @@ const AHEAD: usize = 4;
 /// What a deck reports. Epochs tell stale audio from audio after the last seek.
 pub(crate) enum Msg {
     Duration(Duration),
+    /// ReplayGain figures of the file's tags, before any audio.
+    Gain(ReplayGain),
     /// Access to the download, for analysis.
     Tap(Tap),
     /// Interleaved samples in the device format.
@@ -31,7 +34,7 @@ pub(crate) enum Msg {
 }
 
 /// The reason inside an I/O error of ours, or the error's own text.
-fn io_reason(error: &io::Error) -> Reason {
+pub(crate) fn io_reason(error: &io::Error) -> Reason {
     error
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<Reason>())
@@ -40,7 +43,7 @@ fn io_reason(error: &io::Error) -> Reason {
 }
 
 /// What the decoder failed on, keeping the texts that are ours translatable.
-fn decode_reason(error: &Error) -> Reason {
+pub(crate) fn decode_reason(error: &Error) -> Reason {
     match error {
         Error::IoError(e) => io_reason(e),
         Error::Unsupported(dec::NO_AUDIO_TRACK) => Reason::NoAudioTrack,
@@ -133,15 +136,29 @@ impl Worker {
     }
 
     fn run(&self, http: Http, track: &Track) -> Result<(), Reason> {
-        let (mut source, mime) = Source::open(http, track.url.clone(), self.cancel.clone())
-            .map_err(|e| io_reason(&e))?;
+        let link = Link {
+            http: http.clone(),
+            cancel: self.cancel.clone(),
+            seeking: self.seeking.clone(),
+        };
+        let resume = track.transcode.is_none();
+        let (mut source, mime) =
+            Source::open(http, track.url.clone(), self.cancel.clone(), resume, None)
+                .map_err(|e| io_reason(&e))?;
         source.interrupt_on(self.seeking.clone());
         let progress = source.progress();
         self.send_last(Msg::Tap(source.tap()));
         let fail = |e: Error| Reason::CannotDecode(Box::new(decode_reason(&e)));
         let mut dec = Dec::open(Box::new(source), &mime, track.suffix.as_deref()).map_err(fail)?;
         self.seeking.armed.store(true, SeqCst);
-        let duration = dec.duration_secs();
+        let mut transcoded = track.transcode.map(|transcode| {
+            Transcoded::new(link, track, transcode, &dec, progress.rewound_progress())
+        });
+        let duration = match &transcoded {
+            Some(t) => t.duration,
+            None => dec.duration_secs(),
+        };
+        self.send_last(Msg::Gain(dec.replay_gain()));
         if let Some(d) = duration {
             self.send_last(Msg::Duration(Duration::from_secs_f64(d)));
         }
@@ -152,7 +169,12 @@ impl Worker {
         let mut ended = false;
         while !self.cancel.load(Relaxed) {
             match self.seeks.try_recv() {
-                Ok((new_epoch, to)) => {
+                Ok(mut latest) => {
+                    // Of several in a row only the last is worth a request.
+                    while let Ok(later) = self.seeks.try_recv() {
+                        latest = later;
+                    }
+                    let (new_epoch, to) = latest;
                     epoch = new_epoch;
                     self.seeking.taken.store(epoch, SeqCst);
                     pending = None;
@@ -162,39 +184,30 @@ impl Worker {
                     if let Some(d) = duration {
                         secs = secs.min(d);
                     }
-                    // Accurate MP3 seek reads every byte up to the target: only when local.
-                    let local = duration
-                        .is_some_and(|d| progress.local_fraction() >= (secs / d + 0.05).min(1.0));
-                    let mode = if dec.mp3 && !local {
-                        SeekMode::Coarse
+                    if let Some(t) = &mut transcoded {
+                        match t.open_at(secs) {
+                            Ok(Some((again, tap))) => {
+                                dec = again;
+                                if let Some(tap) = tap {
+                                    self.send_last(Msg::Tap(tap));
+                                }
+                            }
+                            Ok(None) => {
+                                ended = true;
+                                pending = Some(Msg::End(epoch));
+                            }
+                            // A newer seek cuts this one short.
+                            Err(_) if self.seeking.pending() => {}
+                            Err(e) => return Err(e),
+                        }
                     } else {
-                        SeekMode::Accurate
-                    };
-                    let mut sought = dec.seek(secs, mode);
-                    // A stream opened before its length was known cannot go back,
-                    // even once it is all here: open it again and read forward.
-                    if matches!(
-                        sought,
-                        Err(Error::SeekError(
-                            SeekErrorKind::Unseekable | SeekErrorKind::ForwardOnly
-                        ))
-                    ) {
-                        let again = progress.rewound(self.seeking.clone());
-                        let suffix = track.suffix.as_deref();
-                        if let Ok(again) = Dec::open(Box::new(again), &mime, suffix) {
-                            dec = again;
-                            sought = dec.seek(secs, SeekMode::Accurate);
-                        }
-                    }
-                    // A newer seek cuts this one short; that is not a failure.
-                    if sought.is_err() && !self.seeking.pending() {
-                        // Past the last packet: treat it as the end of the track.
-                        if duration.is_some_and(|d| secs >= d - 0.5) {
-                            ended = true;
-                            pending = Some(Msg::End(epoch));
-                        } else {
-                            return Err(Reason::CannotSeek);
-                        }
+                        self.seek_original(&mut dec, &progress, &mime, track, duration, secs)
+                            .map(|past| {
+                                if past {
+                                    ended = true;
+                                    pending = Some(Msg::End(epoch));
+                                }
+                            })?;
                     }
                 }
                 Err(TryRecvError::Disconnected) => break,
@@ -217,9 +230,40 @@ impl Worker {
                 if self.seeking.pending() {
                     continue;
                 }
-                let more = more.map_err(fail)?;
+                // A transcoded stream that was cut off is opened again where it
+                // stopped; the converter goes on, so nothing is heard twice.
+                if let Some(t) = &mut transcoded
+                    && !matches!(more, Ok(true))
+                    && let Some(why) = t.failure()
+                {
+                    match t.recover(dec.rate, why) {
+                        Ok(Some((again, tap))) => {
+                            dec = again;
+                            if let Some(tap) = tap {
+                                self.send_last(Msg::Tap(tap));
+                            }
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(_) if self.seeking.pending() => continue,
+                        Err(e) => return Err(e),
+                    }
+                }
+                let cut = transcoded.as_ref().is_some_and(|t| t.failure().is_some());
+                // Past the recovery, a cut stream means the track is over.
+                let more = if cut && !matches!(more, Ok(true)) {
+                    false
+                } else {
+                    more.map_err(fail)?
+                };
+                if let Some(t) = &mut transcoded {
+                    t.heard(pcm.len() / dec.channels.max(1));
+                }
                 let mut out = Vec::new();
                 if more {
+                    if pcm.is_empty() {
+                        continue;
+                    }
                     let source = (dec.rate, dec.channels);
                     if convert.as_ref().is_none_or(|c| c.source != source) {
                         convert = Some(Convert::new(source, self.rate, self.channels)?);
@@ -243,5 +287,51 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    /// Seeks within the file the server holds. Whether `secs` turned out to be
+    /// past its end.
+    fn seek_original(
+        &self,
+        dec: &mut Dec,
+        progress: &Progress,
+        mime: &str,
+        track: &Track,
+        duration: Option<f64>,
+        secs: f64,
+    ) -> Result<bool, Reason> {
+        // Accurate MP3 seek reads every byte up to the target: only when local.
+        let local =
+            duration.is_some_and(|d| progress.local_fraction() >= (secs / d + 0.05).min(1.0));
+        let mode = if dec.mp3 && !local {
+            SeekMode::Coarse
+        } else {
+            SeekMode::Accurate
+        };
+        let mut sought = dec.seek(secs, mode);
+        // A stream opened before its length was known cannot go back,
+        // even once it is all here: open it again and read forward.
+        if matches!(
+            sought,
+            Err(Error::SeekError(
+                SeekErrorKind::Unseekable | SeekErrorKind::ForwardOnly
+            ))
+        ) {
+            let again = progress.rewound(self.seeking.clone());
+            let suffix = track.suffix.as_deref();
+            if let Ok(again) = Dec::open(Box::new(again), mime, suffix) {
+                *dec = again;
+                sought = dec.seek(secs, SeekMode::Accurate);
+            }
+        }
+        // A newer seek cuts this one short; that is not a failure.
+        if sought.is_err() && !self.seeking.pending() {
+            // Past the last packet: treat it as the end of the track.
+            if duration.is_some_and(|d| secs >= d - 0.5) {
+                return Ok(true);
+            }
+            return Err(Reason::CannotSeek);
+        }
+        Ok(false)
     }
 }

@@ -3,6 +3,8 @@
 use std::fmt;
 use std::time::Duration;
 
+use crate::ReplayGain;
+
 macro_rules! id {
     ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
         $(#[$doc])*
@@ -170,6 +172,8 @@ pub struct Song {
     pub suffix: Option<String>,
     /// Bit rate in kbps.
     pub bit_rate: Option<u32>,
+    /// Loudness figures; empty when the server sends none.
+    pub replay_gain: ReplayGain,
 }
 
 /// A playlist without its songs.

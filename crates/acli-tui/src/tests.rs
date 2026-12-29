@@ -15,7 +15,7 @@ use std::{
 
 use acli_domain::{
     Album, AlbumId, Artist, ArtistId, Directory, Folder, FolderId, MusicFolder, MusicFolderId,
-    PlayerStatus, Playlist, PlaylistId, ScanStatus, SecretUrl, SongId, Waveform,
+    PlayerStatus, Playlist, PlaylistId, ScanStatus, SecretUrl, SongId, Track, Waveform,
 };
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -41,6 +41,7 @@ pub(crate) fn song(n: u32) -> Song {
         duration: Some(Duration::from_secs(200)),
         suffix: Some("flac".into()),
         bit_rate: Some(912),
+        replay_gain: Default::default(),
     }
 }
 
@@ -306,6 +307,9 @@ impl Player for Fake {
         let mut d = self.deck();
         d.log.push(format!("volume {volume:.2}"));
         d.status.volume = volume;
+    }
+    fn set_replaygain(&self, mode: acli_domain::GainMode) {
+        self.deck().log.push(format!("replaygain {}", mode.name()));
     }
     fn status(&self) -> PlayerStatus {
         self.deck().status

@@ -299,7 +299,7 @@ fn seeks_past_the_downloaded_part_wait_and_land_when_it_returns() {
 fn open(server: &Server, name: &str, tuning: Tuning) -> Source {
     let http = Http::new(&tuning).expect("client");
     let cancel = Arc::new(AtomicBool::new(false));
-    Source::open(http, server.url(name), cancel)
+    Source::open(http, server.url(name), cancel, true, None)
         .expect("open")
         .0
 }
@@ -349,7 +349,8 @@ fn dropping_a_source_ends_its_download() {
             let flag = cancel.clone();
             let http = Http::new(&tuning).expect("client");
             let url = server.url("mono.wav");
-            let opening = std::thread::spawn(move || Source::open(http, url, flag).map(|_| ()));
+            let opening =
+                std::thread::spawn(move || Source::open(http, url, flag, true, None).map(|_| ()));
             wait_for("a request", || !server.requests("mono.wav").is_empty());
             let begin = Instant::now();
             cancel.store(true, std::sync::atomic::Ordering::SeqCst);

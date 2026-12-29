@@ -31,7 +31,7 @@ use acli_app::{
 use acli_art::Mood;
 use acli_domain::{
     AlbumOrder, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent, SearchResults,
-    Song, SourceError, Track, unknown_theme,
+    Song, SourceError, unknown_theme,
 };
 use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -178,6 +178,7 @@ impl Shell {
         let settings = &memory.settings;
         self.state.apply(settings);
         self.player.set_volume(settings.volume);
+        self.player.set_replaygain(settings.replaygain);
         self.scenery
             .pin([settings.character.as_deref(), settings.scene.as_deref()]);
         self.show_scene();
@@ -241,14 +242,6 @@ impl Shell {
         }
     }
 
-    fn track(&self, token: u64, song: &Song) -> Track {
-        Track {
-            token,
-            url: self.source.stream_url(song),
-            suffix: song.suffix.clone(),
-        }
-    }
-
     fn execute(&mut self, effect: Effect) {
         match effect {
             Effect::Fetch(generation, request) => {
@@ -265,9 +258,9 @@ impl Shell {
                     let _ = replies.send(Reply::Loaded(generation, result, lost));
                 });
             }
-            Effect::Play(token, song) => self.player.play(self.track(token, &song)),
+            Effect::Play(token, song) => self.player.play(self.source.track(token, &song)),
             Effect::PrepareNext(next) => {
-                let track = next.map(|(token, song)| self.track(token, &song));
+                let track = next.map(|(token, song)| self.source.track(token, &song));
                 self.player.prepare_next(track);
             }
             Effect::Pause => self.player.pause(),
@@ -275,6 +268,7 @@ impl Shell {
             Effect::Stop => self.player.stop(),
             Effect::Seek(to) => self.player.seek(to),
             Effect::Volume(v) => self.player.set_volume(v),
+            Effect::ReplayGain(mode) => self.player.set_replaygain(mode),
             Effect::SelectArt(tab, index) => self.scenery.confirm(tab, index),
             Effect::ShuffleArt => self.scenery.shuffle(),
             Effect::CycleArt(tab) => self.scenery.cycle(tab),

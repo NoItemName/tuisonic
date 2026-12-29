@@ -24,6 +24,9 @@ fn secret_url_hides_itself_inside_containers() {
         token: 7,
         url: SecretUrl::new(SECRET),
         suffix: Some("flac".into()),
+        transcode: None,
+        duration: None,
+        replay_gain: Default::default(),
     };
     let text = format!("{track:?} {:?}", Some(&track.url));
     assert!(!text.contains("sesame"));
@@ -124,6 +127,8 @@ impl Player for Silent {
 #[test]
 fn player_without_waveform_support_reports_none() {
     assert!(Silent.waveform().is_none());
+    // A player with nothing to level ignores the mode.
+    Silent.set_replaygain(crate::GainMode::Track);
 }
 
 #[test]

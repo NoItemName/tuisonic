@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use acli_domain::{
     Album, AlbumId, Artist, ArtistId, CoverId, Directory, Folder, FolderId, MusicFolder,
-    MusicFolderId, Playlist, PlaylistId, SearchResults, Song, SongId,
+    MusicFolderId, Playlist, PlaylistId, ReplayGain, SearchResults, Song, SongId,
 };
 use serde_json::Value;
 
@@ -102,7 +102,29 @@ fn song(v: &Value) -> Option<Song> {
         duration: duration(v),
         suffix: string(v, "suffix"),
         bit_rate: small(v, "bitRate"),
+        replay_gain: replay_gain(child(v, "replayGain")),
     })
+}
+
+/// A finite decimal number or numeric string.
+fn decimal(value: &Value, key: &str) -> Option<f32> {
+    let found = match value.get(key) {
+        Some(Value::Number(n)) => n.as_f64().map(|n| n as f32),
+        Some(Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    };
+    found.filter(|n| n.is_finite())
+}
+
+/// The OpenSubsonic `replayGain` object; all empty when absent.
+fn replay_gain(v: &Value) -> ReplayGain {
+    ReplayGain {
+        track_gain: decimal(v, "trackGain"),
+        track_peak: decimal(v, "trackPeak"),
+        album_gain: decimal(v, "albumGain"),
+        album_peak: decimal(v, "albumPeak"),
+        fallback_gain: decimal(v, "fallbackGain"),
+    }
 }
 
 fn playlist(v: &Value) -> Option<Playlist> {

@@ -29,6 +29,7 @@ fn song(n: u32) -> Song {
         duration: Some(Duration::from_secs(200)),
         suffix: None,
         bit_rate: None,
+        replay_gain: Default::default(),
     }
 }
 
@@ -1906,6 +1907,8 @@ fn settings_round_trip_through_the_state() {
         chosen_browse: Some(acli_domain::Browse::Folders),
         hidden_folders: ["m2".to_string()].into(),
         theme: Some("latte".into()),
+        replaygain: acli_domain::GainMode::Album,
+        chosen_replaygain: Some(acli_domain::GainMode::Album),
     };
     let mut state = State::default();
     state.apply(&saved);

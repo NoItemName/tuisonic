@@ -629,6 +629,11 @@ fn change_setting(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
         Setting::Character => return fx.push(Effect::CycleArt(0)),
         Setting::Scene => return fx.push(Effect::CycleArt(1)),
         Setting::Theme => return next_theme(state),
+        Setting::ReplayGain => {
+            state.replaygain = state.replaygain.next();
+            state.chosen_replaygain = Some(state.replaygain);
+            return fx.push(Effect::ReplayGain(state.replaygain));
+        }
         Setting::Shuffle => Action::Shuffle,
         Setting::Repeat => Action::Repeat,
         Setting::Sidebar => Action::ToggleSidebar,

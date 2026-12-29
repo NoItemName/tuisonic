@@ -43,6 +43,9 @@ struct State {
     /// Content type of the first good response; `None` until the headers arrive.
     mime: Option<String>,
     ranges_ok: bool,
+    /// Off for transcoded streams: their bytes cannot be asked for again, so a
+    /// cut download fails for the deck to open the stream anew.
+    resume: bool,
     /// Offset the downloader is writing at.
     at: u64,
     /// Offset the reader asks the downloader to jump to.
@@ -169,6 +172,27 @@ impl Tap {
 pub(crate) struct Progress(Arc<Shared>);
 
 impl Progress {
+    /// Whether every byte is here.
+    pub(crate) fn complete(&self) -> bool {
+        let s = self.0.lock();
+        s.len.is_some_and(|len| s.filled_to(0).unwrap_or(0) >= len)
+    }
+
+    /// Why the download gave up, if it did.
+    pub(crate) fn failure(&self) -> Option<Reason> {
+        self.0.lock().error.clone()
+    }
+
+    /// Another view of the same download.
+    pub(crate) fn rewound_progress(&self) -> Progress {
+        Progress(self.0.clone())
+    }
+
+    /// Content type of the download.
+    pub(crate) fn mime(&self) -> String {
+        self.0.lock().mime.clone().unwrap_or_default()
+    }
+
     /// Another playback reader, from the start.
     pub(crate) fn rewound(&self, seeking: Arc<Seeking>) -> Source {
         self.0.readers.fetch_add(1, Relaxed);
@@ -191,11 +215,15 @@ impl Progress {
 }
 
 impl Source {
-    /// Starts downloading and waits for the response headers.
+    /// Starts downloading and waits for the response headers, unless a seek
+    /// pending in `interrupt` calls the wait off. `resume` says whether a cut
+    /// download may go on from the byte it reached.
     pub(crate) fn open(
         http: Http,
         url: SecretUrl,
         cancel: Arc<AtomicBool>,
+        resume: bool,
+        interrupt: Option<&Seeking>,
     ) -> io::Result<(Self, String)> {
         let state = State {
             file: tempfile::tempfile()?,
@@ -203,6 +231,7 @@ impl Source {
             len: None,
             mime: None,
             ranges_ok: false,
+            resume,
             at: 0,
             want: None,
             error: None,
@@ -218,9 +247,16 @@ impl Source {
         thread::Builder::new()
             .name("acli-download".into())
             .spawn(move || download(&worker, &http, &url))?;
+        // Built before waiting: leaving early drops it, which ends the download.
+        let source = Self {
+            shared: shared.clone(),
+            pos: 0,
+            passive: None,
+            seeking: None,
+        };
         let mut s = shared.lock();
         let mime = loop {
-            if shared.cancelled() {
+            if shared.cancelled() || interrupt.is_some_and(Seeking::pending) {
                 return Err(cancelled_error());
             }
             if let Some(m) = &s.mime {
@@ -232,15 +268,7 @@ impl Source {
             s = shared.wait(s);
         };
         drop(s);
-        Ok((
-            Self {
-                shared,
-                pos: 0,
-                passive: None,
-                seeking: None,
-            },
-            mime,
-        ))
+        Ok((source, mime))
     }
 
     /// A handle for secondary readers.
@@ -376,7 +404,8 @@ fn download(shared: &Shared, http: &Http, url: &SecretUrl) {
                 break;
             }
             Err(Stop::Retry(e)) => {
-                if last_progress.elapsed() >= tuning.patience {
+                let cut = at > 0 && !shared.lock().resume;
+                if cut || last_progress.elapsed() >= tuning.patience {
                     shared.lock().error = Some(e);
                     break;
                 }
@@ -467,7 +496,8 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
         if s.len.zip(total).is_some_and(|(known, now)| known != now) {
             return Err(Stop::Fatal(Reason::StreamChanged));
         }
-        s.ranges_ok = !ignored
+        s.ranges_ok = s.resume
+            && !ignored
             && (partial || header_str(&res, header::ACCEPT_RANGES).eq_ignore_ascii_case("bytes"));
         s.len = s.len.or(total);
         s.mime.get_or_insert(mime);

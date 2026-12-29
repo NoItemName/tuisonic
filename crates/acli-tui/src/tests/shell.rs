@@ -147,7 +147,7 @@ fn playback_keys_reach_the_player() {
     let mut ui = ui();
     ui.play();
     assert_eq!(ui.player.count("play"), 1);
-    let url = ui.shell.track(9, &song(1)).url;
+    let url = ui.shell.source.track(9, &song(1)).url;
     assert!(url.expose().contains(SECRET));
     ui.keys(" ");
     ui.keys(" ");
@@ -725,6 +725,31 @@ fn the_new_themes_colour_the_screen() {
 }
 
 #[test]
+fn replaygain_is_changed_from_the_panel_without_touching_the_volume() {
+    let (mut ui, saved) = recalled(Settings::default(), false);
+    assert_eq!(ui.player.count("replaygain off"), 1);
+    ui.keys("o");
+    let row = Setting::ALL
+        .iter()
+        .position(|s| *s == Setting::ReplayGain)
+        .unwrap();
+    for _ in 0..row {
+        ui.key(KeyCode::Down);
+    }
+    for (mode, shown) in [("track", "por tema"), ("album", "por álbum")] {
+        ui.enter();
+        assert_eq!(ui.player.count(&format!("replaygain {mode}")), 1);
+        assert!(ui.screen().contains(shown), "{}", ui.screen());
+    }
+    ui.ms(1200);
+    let last = saved.borrow().last().unwrap().clone();
+    assert_eq!(last.chosen_replaygain.map(|m| m.name()), Some("album"));
+    assert_eq!(ui.player.count("volume"), 1, "only the recalled one");
+    ui.enter();
+    assert_eq!(ui.player.count("replaygain off"), 2);
+}
+
+#[test]
 fn the_theme_is_changed_from_the_panel_and_saved() {
     let (mut ui, saved) = recalled(Settings::default(), false);
     ui.keys("o");
@@ -795,7 +820,7 @@ fn settings_changes_are_saved_and_browse_only_when_chosen() {
     assert_eq!(ui.player.count("play"), 0);
 
     // The animations row replaces the level forced from outside.
-    for _ in 0..7 {
+    for _ in 0..8 {
         ui.key(KeyCode::Down);
     }
     ui.enter();
@@ -811,7 +836,7 @@ fn settings_changes_are_saved_and_browse_only_when_chosen() {
         saved.borrow().last().unwrap().chosen_browse,
         Some(Browse::Folders)
     );
-    assert_eq!(ui.shell.state.settings_panel, Some(10), "stays open");
+    assert_eq!(ui.shell.state.settings_panel, Some(11), "stays open");
     ui.key(KeyCode::Esc);
     assert_eq!(ui.shell.state.settings_panel, None);
 }

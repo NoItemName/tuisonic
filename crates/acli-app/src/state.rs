@@ -2,9 +2,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, Browse, Directory, Folder, FolderId, Lang, MusicFolder,
-    MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId, ScanStatus, SearchResults,
-    Song, Text,
+    Album, AlbumId, Artist, ArtistId, Browse, Directory, Folder, FolderId, GainMode, Lang,
+    MusicFolder, MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId, ScanStatus,
+    SearchResults, Song, Text,
 };
 
 use crate::{Queue, Scan};
@@ -100,6 +100,8 @@ pub enum Setting {
     Shuffle,
     /// Repeat mode.
     Repeat,
+    /// ReplayGain mode.
+    ReplayGain,
     /// The library panel.
     Sidebar,
     /// The stage.
@@ -122,10 +124,11 @@ pub enum Setting {
 
 impl Setting {
     /// All settings in display order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Volume,
         Self::Shuffle,
         Self::Repeat,
+        Self::ReplayGain,
         Self::Sidebar,
         Self::Stage,
         Self::Cover,
@@ -549,6 +552,11 @@ pub struct State {
     pub hidden_folders: BTreeSet<String>,
     /// Theme chosen, now or in an earlier session, whether or not it exists.
     pub theme: Option<String>,
+    /// How ReplayGain levels the songs.
+    pub replaygain: GainMode,
+    /// The mode picked in the panel, see
+    /// [`crate::Settings::chosen_replaygain`].
+    pub chosen_replaygain: Option<GainMode>,
     /// Names of the themes there are; the first one is the default.
     pub themes: Vec<String>,
     /// Names of the scenes the stage can show.
@@ -654,6 +662,8 @@ pub enum Effect {
     Seek(Duration),
     /// Set the volume.
     Volume(f32),
+    /// Level the songs this way.
+    ReplayGain(GainMode),
     /// Keep the gallery row chosen in a tab.
     SelectArt(usize, usize),
     /// Pick other random art.

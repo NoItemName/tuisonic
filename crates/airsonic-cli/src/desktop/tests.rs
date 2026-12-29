@@ -83,6 +83,7 @@ fn the_current_song_and_player_state_are_published() {
         duration: Some(tagged),
         suffix: None,
         bit_rate: None,
+        replay_gain: Default::default(),
     };
     state.queue.replace(vec![song], 0);
     let token = state.queue.current_entry().map(|e| e.token);

@@ -116,6 +116,9 @@ texts! {
     SettingScene => "Escena", "Scene";
     SettingBrowse => "Navegación", "Browse mode";
     SettingTheme => "Tema", "Theme";
+    SettingReplayGain => "ReplayGain", "ReplayGain";
+    GainTrack => "por tema", "per track";
+    GainAlbum => "por álbum", "per album";
     FoldersHeader => "Carpetas de la biblioteca que se ven",
         "Library folders shown";
     NoFolders => "No hay carpetas", "No folders";

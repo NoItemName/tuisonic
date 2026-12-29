@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use crate::{
     Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Lang, MusicFolder,
     MusicFolderId, Playlist, PlaylistId, Reason, ScanStatus, SearchResults, ServerProfile, Song,
+    Track,
 };
 
 /// A signed URL. It works as a credential, so `Debug` never prints it.
@@ -125,6 +126,19 @@ pub trait MusicSource: Send + Sync {
     async fn cover(&self, id: &CoverId, size: u32) -> Result<Vec<u8>, SourceError>;
     /// URL of the original audio file. Performs no request.
     fn stream_url(&self, song: &Song) -> SecretUrl;
+
+    /// What to play for `song`: the original, unless the source was set up to
+    /// transcode. Performs no request.
+    fn track(&self, token: u64, song: &Song) -> Track {
+        Track {
+            token,
+            url: self.stream_url(song),
+            suffix: song.suffix.clone(),
+            transcode: None,
+            duration: song.duration,
+            replay_gain: song.replay_gain,
+        }
+    }
 
     /// Leaves these library roots out of artists, albums, search and random
     /// songs from now on. Performs no request; sources without roots ignore it.

@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acli_domain::{
-    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, MusicFolder,
-    MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, ScanStatus, SearchResults, SecretUrl,
-    ServerProfile, Song, SourceError,
+    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Format,
+    MusicFolder, MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, ScanStatus,
+    SearchResults, SecretUrl, ServerProfile, Song, SourceError, Track, Transcode,
 };
 use async_trait::async_trait;
 use futures_util::future::try_join_all;
@@ -51,6 +51,16 @@ pub struct SubsonicSource {
     /// The content of the hidden roots, and which roots those were.
     content: Mutex<Option<(Vec<String>, Arc<Hidden>)>>,
     profile: Mutex<ServerProfile>,
+    transcoding: Option<Transcoding>,
+}
+
+/// What to ask the server to convert songs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transcoding {
+    /// Target format. Songs already in it are asked for as they are.
+    pub format: Format,
+    /// Highest bit rate in kbps.
+    pub max_bit_rate: Option<u32>,
 }
 
 /// The server's roots, split by whether they are to be shown.
@@ -75,7 +85,15 @@ impl SubsonicSource {
             catalogue: Mutex::default(),
             content: Mutex::default(),
             profile: Mutex::default(),
+            transcoding: None,
         })
+    }
+
+    /// Plays transcoded from now on; `None` asks for the original files.
+    #[must_use]
+    pub fn transcoding(mut self, transcoding: Option<Transcoding>) -> Self {
+        self.transcoding = transcoding;
+        self
     }
 
     /// The roots to show and to leave out, or `None` when nothing has to be
@@ -568,6 +586,43 @@ impl MusicSource for SubsonicSource {
 
     fn stream_url(&self, song: &Song) -> SecretUrl {
         SecretUrl::new(self.http.url("stream", &[("id", song.id.as_str())]))
+    }
+
+    fn track(&self, token: u64, song: &Song) -> Track {
+        let mut track = Track {
+            token,
+            url: self.stream_url(song),
+            suffix: song.suffix.clone(),
+            transcode: None,
+            duration: song.duration,
+            replay_gain: song.replay_gain,
+        };
+        let Some(Transcoding {
+            format,
+            max_bit_rate,
+        }) = self.transcoding
+        else {
+            return track;
+        };
+        let same = song.suffix.as_deref().is_some_and(|s| format.is_suffix(s));
+        let over = max_bit_rate.is_some_and(|max| song.bit_rate.is_some_and(|rate| rate > max));
+        if same && !over {
+            return track;
+        }
+        let max = max_bit_rate.map(|max| max.to_string());
+        let mut params = vec![("id", song.id.as_str()), ("format", format.name())];
+        params.extend(max.as_deref().map(|max| ("maxBitRate", max)));
+        track.url = SecretUrl::new(self.http.url("stream", &params));
+        track.suffix = Some(format.name().to_owned());
+        track.transcode = Some(Transcode {
+            format,
+            // Asked for its own format, a server may send the file as it is,
+            // ignoring the offset with no way to tell.
+            offset_param: lock(&self.profile)
+                .transcode_offset_param()
+                .filter(|_| !same),
+        });
+        track
     }
 
     async fn music_folders(&self) -> Result<Vec<MusicFolder>, SourceError> {

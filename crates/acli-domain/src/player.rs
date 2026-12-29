@@ -3,7 +3,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{Reason, SecretUrl};
+use crate::{Format, GainMode, Reason, ReplayGain, SecretUrl};
+
+/// A stream the server converts while sending it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transcode {
+    /// What was asked for.
+    pub format: Format,
+    /// The `stream` parameter that starts it at a number of seconds, if the
+    /// server has one.
+    pub offset_param: Option<&'static str>,
+}
 
 /// Something to play. `token` is chosen by the caller and echoed in events.
 #[derive(Clone, Debug)]
@@ -14,6 +24,12 @@ pub struct Track {
     pub url: SecretUrl,
     /// File extension hint, such as `flac`.
     pub suffix: Option<String>,
+    /// Set when `url` asks for a transcoded stream.
+    pub transcode: Option<Transcode>,
+    /// Length according to the library, for streams that cannot tell.
+    pub duration: Option<Duration>,
+    /// Loudness figures from the library.
+    pub replay_gain: ReplayGain,
 }
 
 /// Playback state.
@@ -75,6 +91,10 @@ pub trait Player: Send + Sync {
     fn seek(&self, position: Duration);
     /// Sets the volume, clamped to 0.0..=1.0.
     fn set_volume(&self, volume: f32);
+    /// Levels the songs by their ReplayGain. It does not change the volume.
+    fn set_replaygain(&self, mode: GainMode) {
+        let _ = mode;
+    }
     /// Current status.
     fn status(&self) -> PlayerStatus;
     /// Fills `out` with the most recent mono samples heard, oldest first,

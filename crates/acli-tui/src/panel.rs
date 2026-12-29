@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use acli_app::{Action, Motion, Repeat, Setting, State, Viz};
-use acli_domain::{Browse, Lang, MusicFolder, Text};
+use acli_domain::{Browse, GainMode, Lang, MusicFolder, Text};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
@@ -28,6 +28,7 @@ fn name(setting: Setting) -> Text {
         Setting::Volume => Text::SettingVolume,
         Setting::Shuffle => Text::Shuffle,
         Setting::Repeat => Text::Repeat,
+        Setting::ReplayGain => Text::SettingReplayGain,
         Setting::Sidebar => Text::Library,
         Setting::Stage => Text::Stage,
         Setting::Cover => Text::SettingCover,
@@ -66,6 +67,11 @@ fn value(setting: Setting, state: &State, view: &View<'_>) -> String {
             Repeat::Off => Text::ValueOff,
             Repeat::All => Text::ValueAll,
             Repeat::One => Text::ValueOne,
+        },
+        Setting::ReplayGain => match state.replaygain {
+            GainMode::Off => Text::ValueOff,
+            GainMode::Track => Text::GainTrack,
+            GainMode::Album => Text::GainAlbum,
         },
         Setting::Sidebar => shown(state.hide_sidebar),
         Setting::Stage => shown(state.hide_stage),

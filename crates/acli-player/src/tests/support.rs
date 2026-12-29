@@ -339,6 +339,8 @@ struct Served {
     wall: Mutex<Option<(String, usize)>>,
     released: AtomicBool,
     stop: AtomicBool,
+    /// Answer as a transcoder does: chunked, of unknown length, whole.
+    live: AtomicBool,
 }
 
 /// A minimal HTTP/1.1 server with Range support and scripted faults.
@@ -422,7 +424,15 @@ impl Server {
             token,
             url: self.url(name),
             suffix: name.rsplit_once('.').map(|(_, e)| e.to_owned()),
+            transcode: None,
+            duration: None,
+            replay_gain: Default::default(),
         }
+    }
+
+    /// Serves every file as a transcoder sends its output.
+    pub(super) fn go_live(&self) {
+        self.served.live.store(true, Ordering::SeqCst);
     }
 
     /// The faults for the next requests of `name`, one each.
@@ -479,6 +489,11 @@ fn respond(served: &Served, mut stream: TcpStream) {
         }
         if let Some(path) = line.strip_prefix("GET /") {
             name = path.split(['?', ' ']).next().unwrap_or("").to_owned();
+            // A request with an offset is another file, `name@seconds`.
+            if let Some((_, at)) = path.split_once("offsetSeconds=") {
+                let at = at.split(['&', ' ']).next().unwrap_or("");
+                name = format!("{name}@{at}");
+            }
         }
         let lower = line.to_ascii_lowercase();
         if let Some(v) = lower.strip_prefix("range: bytes=") {
@@ -500,7 +515,8 @@ fn respond(served: &Served, mut stream: TcpStream) {
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     };
-    let mime = match name.rsplit_once('.').map(|(_, e)| e) {
+    let file = name.split('@').next().unwrap_or_default();
+    let mime = match file.rsplit_once('.').map(|(_, e)| e) {
         Some("wav") => "audio/wav",
         Some("flac") => "audio/flac",
         Some("mp3") => "audio/mpeg",
@@ -525,6 +541,10 @@ fn respond(served: &Served, mut stream: TcpStream) {
             return;
         }
         _ => {}
+    }
+    if served.live.load(Ordering::SeqCst) {
+        respond_live(served, stream, mime, body, fault);
+        return;
     }
     let no_length = matches!(fault, Some(Fault::NoLength | Fault::NoLengthStall(_)));
     let start = match (&fault, range) {
@@ -586,6 +606,49 @@ fn respond(served: &Served, mut stream: TcpStream) {
         thread::sleep(Duration::from_millis(2));
     }
     let _ = stream.write_all(&rest[n..]);
+}
+
+fn respond_live(
+    served: &Served,
+    mut stream: TcpStream,
+    mime: &str,
+    body: &[u8],
+    fault: Option<Fault>,
+) {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nTransfer-Encoding: chunked\r\n\
+         Connection: close\r\n\r\n"
+    );
+    if stream.write_all(head.as_bytes()).is_err() {
+        return;
+    }
+    let chunk = |stream: &mut TcpStream, bytes: &[u8]| {
+        bytes.is_empty()
+            || write!(stream, "{:x}\r\n", bytes.len())
+                .and_then(|()| stream.write_all(bytes))
+                .and_then(|()| stream.write_all(b"\r\n"))
+                .is_ok()
+    };
+    let (first, then_stall) = match fault {
+        Some(Fault::Drop(n)) => {
+            chunk(&mut stream, &body[..n.min(body.len())]);
+            return;
+        }
+        Some(Fault::Stall(n)) => (n.min(body.len()), true),
+        _ => (body.len(), false),
+    };
+    if !chunk(&mut stream, &body[..first]) {
+        return;
+    }
+    while then_stall && !served.released.load(Ordering::SeqCst) {
+        if served.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    if chunk(&mut stream, &body[first..]) {
+        let _ = stream.write_all(b"0\r\n\r\n");
+    }
 }
 
 /// Root mean square of the difference.
