@@ -8,9 +8,9 @@ mod panel;
 mod prompt;
 mod stage;
 mod terminal;
-mod theme;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod ui;
 mod viz;
 mod wave;
