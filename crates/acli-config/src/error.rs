@@ -150,3 +150,6 @@ impl ConfigError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
