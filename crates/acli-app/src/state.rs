@@ -361,7 +361,7 @@ pub enum Request {
     },
     /// The contents of a directory.
     Directory(FolderId),
-    /// The folders of a group, already known; no server request.
+    /// The folders of a group; their contents are read and shown as one.
     Group(Vec<Folder>),
     /// Every song under a directory, subdirectories included.
     FolderSongs(FolderId),

@@ -35,9 +35,9 @@ use acli_app::{
 };
 use acli_art::Mood;
 use acli_domain::{
-    AlbumOrder, Change, CoverId, Directory, FolderId, MusicFolderId, MusicSource, PlayState,
-    Player, PlayerEvent, PlaylistJob, PlaylistReport, SearchResults, Song, SongId, SourceError,
-    Target, scrobble_failed, unknown_theme,
+    AlbumOrder, Change, CoverId, Directory, Folder, FolderId, MusicFolderId, MusicSource,
+    PlayState, Player, PlayerEvent, PlaylistJob, PlaylistReport, SearchResults, Song, SongId,
+    SourceError, Target, scrobble_failed, unknown_theme,
 };
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -957,10 +957,7 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
             Items::Directory(merged_index(source, &shown, &hidden).await?.grouped())
         }
         Request::Directory(id) => Items::Directory(source.directory(&id).await?.grouped()),
-        Request::Group(folders) => Items::Directory(Directory {
-            folders,
-            ..Default::default()
-        }),
+        Request::Group(folders) => Items::Directory(group_contents(source, folders).await?),
         Request::FolderSongs(id) => Items::Songs(folder_songs(source, id).await?),
         Request::Lyrics(song) => Items::Lyrics(source.lyrics(&song).await?),
         Request::Favorites => Items::Favorites(source.starred().await?),
@@ -983,6 +980,19 @@ async fn merged_index(
         left_out.push(source.folder_index(Some(id)).await?);
     }
     Ok(Directory::merged(found, &left_out))
+}
+
+/// What a group of folders holds, as if it were one folder: the contents of
+/// each member, merged by id.
+async fn group_contents(
+    source: &dyn MusicSource,
+    folders: Vec<Folder>,
+) -> Result<Directory, SourceError> {
+    let mut found = Vec::new();
+    for folder in folders {
+        found.push(source.directory(&folder.id).await?);
+    }
+    Ok(Directory::merged(found, &[]))
 }
 
 /// The songs under a folder: its own first, then each subfolder's in order.
