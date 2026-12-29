@@ -1,7 +1,10 @@
 use std::os::unix::fs::MetadataExt;
 
-use acli_app::{Msg, update};
-use acli_domain::{Song, SongId};
+use acli_app::{Items, Msg, Repeat, Request as Fetch, Section, update};
+use acli_domain::{
+    Album, AlbumId, Artist, ArtistId, PlayerEvent, PlayerStatus, Reason, SearchResults, Song,
+    SongId,
+};
 use tempfile::TempDir;
 
 use super::*;
@@ -23,6 +26,28 @@ fn song(n: u32) -> Song {
     }
 }
 
+fn found() -> SearchResults {
+    SearchResults {
+        artists: vec![Artist {
+            id: ArtistId("7".into()),
+            name: "Banda".into(),
+            album_count: None,
+        }],
+        albums: vec![Album {
+            id: AlbumId("9".into()),
+            name: "Disco".into(),
+            artist: Some("Banda".into()),
+            artist_id: None,
+            cover: None,
+            song_count: None,
+            duration: None,
+            year: None,
+            genre: None,
+        }],
+        songs: vec![song(5), song(6), song(7)],
+    }
+}
+
 fn state() -> State {
     let mut state = State::default();
     state.themes = vec!["mocha".into(), "latte".into()];
@@ -37,16 +62,124 @@ fn queued() -> State {
     state
 }
 
-fn call(state: &State, tool: &str, arguments: Value) -> (Reply, Vec<Action>) {
-    let call = Call::parse(tool, &arguments).unwrap();
-    let mut actions = Vec::new();
-    (answer(state, call, &mut actions), actions)
+/// The interface side without a socket, with its clock and player in hand.
+struct Desk {
+    control: Control,
+    requests: Sender<Request>,
+    state: State,
+    now: Instant,
 }
 
-fn apply(state: &mut State, actions: Vec<Action>) {
-    for action in actions {
-        update(state, Msg::Action(action));
+impl Desk {
+    fn new(state: State) -> Self {
+        let (requests, received) = mpsc::channel();
+        let control = Control {
+            requests: received,
+            pending: Vec::new(),
+            queued: Vec::new(),
+            path: PathBuf::new(),
+        };
+        Self {
+            control,
+            requests,
+            state,
+            now: Instant::now(),
+        }
     }
+
+    /// Two songs queued, the first one playing.
+    fn playing() -> Self {
+        let mut desk = Self::new(queued());
+        desk.hear(PlayState::Playing, 0);
+        desk
+    }
+
+    fn ask(&mut self, tool: &str, arguments: Value) -> Receiver<Reply> {
+        let call = Call::parse(tool, &arguments).unwrap();
+        let (reply, answered) = mpsc::channel();
+        self.requests.send(Request { call, reply }).unwrap();
+        self.publish();
+        answered
+    }
+
+    fn publish(&mut self) {
+        self.control.advance(&self.state, self.now);
+    }
+
+    fn apply(&mut self) -> Vec<Action> {
+        let actions = self.control.actions();
+        for action in &actions {
+            update(&mut self.state, Msg::Action(*action));
+        }
+        actions
+    }
+
+    /// One turn of the interface loop, the player saying what it said before.
+    fn turn(&mut self) -> Vec<Action> {
+        let mut status = self.state.status;
+        let actions = self.apply();
+        // The volume is the one thing the player takes at once.
+        status.volume = self.state.status.volume;
+        update(&mut self.state, Msg::Status(status));
+        self.publish();
+        actions
+    }
+
+    /// The player reports the current entry of the queue.
+    fn hear(&mut self, playing: PlayState, seconds: u64) {
+        let token = self.state.queue.current_entry().map(|e| e.token);
+        let status = PlayerStatus {
+            state: playing,
+            token,
+            position: Duration::from_secs(seconds),
+            ..self.state.status
+        };
+        update(&mut self.state, Msg::Status(status));
+        self.publish();
+    }
+
+    fn pass(&mut self, time: Duration) {
+        self.now += time;
+        self.publish();
+    }
+
+    fn load(&mut self, result: Result<Items, String>) {
+        let generation = self
+            .state
+            .album_play
+            .as_ref()
+            .filter(|a| matches!(a.1, Load::Loading))
+            .map(|a| a.0)
+            .or_else(|| self.state.remote_search.as_ref().map(|s| s.generation))
+            .unwrap();
+        update(&mut self.state, Msg::Loaded(generation, result));
+        self.publish();
+    }
+
+    /// A search already answered, so that there is something to play.
+    fn searched() -> Self {
+        let mut desk = Self::playing();
+        let reply = desk.ask("search", json!({"query": "banda"}));
+        desk.turn();
+        desk.load(Ok(Items::Search(found())));
+        assert!(!reply.try_recv().unwrap().failed);
+        desk
+    }
+}
+
+/// The answer, which has to be there and have gone well, as JSON.
+fn told(reply: &Receiver<Reply>) -> Value {
+    let reply = reply.try_recv().unwrap();
+    assert!(!reply.failed, "{}", reply.text);
+    serde_json::from_str(&reply.text).unwrap()
+}
+
+fn refused(reply: &Receiver<Reply>, text: Text) {
+    assert_eq!(reply.try_recv().unwrap(), Reply::error(text.get(Lang::Es)));
+}
+
+fn waiting(reply: &Receiver<Reply>) -> bool {
+    reply.try_recv() == Err(mpsc::TryRecvError::Empty)
 }
 
 #[test]
@@ -56,6 +189,7 @@ fn only_known_tools_with_right_arguments_are_calls() {
         ("next", json!([1])),
         ("search", json!({})),
         ("search", json!({"query": 3})),
+        ("play_result", json!({"id": 3})),
         ("set_volume", json!({"percent": 101})),
         ("set_volume", json!({"percent": -1})),
         ("set_volume", json!({"percent": 300})),
@@ -70,99 +204,510 @@ fn only_known_tools_with_right_arguments_are_calls() {
 }
 
 #[test]
-fn playback_needs_something_queued() {
+fn what_cannot_be_done_is_said_right_away() {
+    let mut desk = Desk::new(state());
     for tool in ["play_pause", "next", "previous"] {
-        let (reply, actions) = call(&state(), tool, json!({}));
-        assert_eq!(reply, Reply::error("no hay nada en la cola"));
-        assert!(actions.is_empty());
+        refused(&desk.ask(tool, json!({})), Text::NothingQueued);
     }
-    let cases = [
-        ("play_pause", Action::PlayPause),
-        ("next", Action::Next),
-        ("previous", Action::Previous),
-    ];
-    for (tool, action) in cases {
-        let (reply, actions) = call(&queued(), tool, json!({}));
-        assert_eq!((reply, actions), (Reply::ok("Listo"), vec![action]));
-    }
+    let mut desk = Desk::new(queued());
+    // Stopped on the first song: there is nothing to restart nor go back to.
+    refused(&desk.ask("previous", json!({})), Text::NothingAudible);
+    desk.state.queue.current = Some(1);
+    desk.hear(PlayState::Playing, 1);
+    refused(&desk.ask("next", json!({})), Text::NoNextTrack);
+    assert!(desk.turn().is_empty());
 }
 
 #[test]
 fn now_playing_tells_the_song_and_nothing_else() {
-    let (reply, _) = call(&state(), "now_playing", json!({}));
-    let told: Value = serde_json::from_str(&reply.text).unwrap();
-    assert_eq!(told, json!({"state": "stopped", "volume_percent": 50}));
+    let mut desk = Desk::new(state());
+    let reply = desk.ask("now_playing", json!({}));
+    assert_eq!(
+        told(&reply),
+        json!({"state": "stopped", "volume_percent": 50})
+    );
 
-    let mut state = queued();
-    state.status.position = Duration::from_secs(7);
+    let mut desk = Desk::new(queued());
     for (playing, name) in [
         (PlayState::Playing, "playing"),
+        (PlayState::Loading, "loading"),
         (PlayState::Paused, "paused"),
         (PlayState::Stopped, "stopped"),
     ] {
-        state.status.state = playing;
-        let (reply, actions) = call(&state, "now_playing", json!({}));
-        let told: Value = serde_json::from_str(&reply.text).unwrap();
+        desk.hear(playing, 7);
+        let reply = desk.ask("now_playing", json!({}));
         assert_eq!(
-            told,
+            told(&reply),
             json!({
                 "state": name, "title": "Tema 1", "artist": "Banda", "album": "Disco",
                 "position_seconds": 7, "duration_seconds": 200, "volume_percent": 50,
             })
         );
-        assert!(actions.is_empty());
     }
 }
 
 #[test]
-fn a_search_is_typed_and_run() {
+fn a_search_is_typed_run_and_answered_with_its_results() {
     for ambient in [false, true] {
-        let mut state = state();
-        state.ambient = ambient;
-        state.settings_panel = Some(0);
-        let (reply, actions) = call(&state, "search", json!({"query": " Spine\tta "}));
-        assert!(!reply.failed);
-        apply(&mut state, actions);
-        assert_eq!(state.query, "Spineta");
+        let mut desk = Desk::new(state());
+        desk.state.ambient = ambient;
+        desk.state.settings_panel = Some(0);
+        let reply = desk.ask("search", json!({"query": " Spine\tta "}));
+        desk.turn();
+        assert_eq!(desk.state.query, "Spineta");
+        let state = &desk.state;
         assert!(!state.typing && !state.ambient && state.settings_panel.is_none());
         let page = state.page().unwrap();
-        assert_eq!(page.request, acli_app::Request::Search("Spineta".into()));
+        assert_eq!(page.request, Fetch::Search("Spineta".into()));
+        assert!(waiting(&reply));
+        desk.load(Ok(Items::Search(found())));
+        assert_eq!(
+            told(&reply),
+            json!({
+                "query": "Spineta",
+                "songs": [
+                    {"id": "song:s5", "title": "Tema 5", "artist": "Banda",
+                     "album": "Disco", "duration_seconds": 200},
+                    {"id": "song:s6", "title": "Tema 6", "artist": "Banda",
+                     "album": "Disco", "duration_seconds": 200},
+                    {"id": "song:s7", "title": "Tema 7", "artist": "Banda",
+                     "album": "Disco", "duration_seconds": 200},
+                ],
+                "albums": [{"id": "album:9", "name": "Disco", "artist": "Banda"}],
+                "artists": [{"id": "artist:7", "name": "Banda"}],
+            })
+        );
     }
-    let (reply, actions) = call(&state(), "search", json!({"query": " a "}));
-    assert!(reply.failed && actions.is_empty());
-    let (_, actions) = call(&state(), "search", json!({"query": "x".repeat(500)}));
-    let typed = actions
-        .iter()
-        .filter(|a| matches!(a, Action::SearchChar(_)));
+}
+
+#[test]
+fn a_query_is_cleaned_and_limited() {
+    let mut desk = Desk::new(state());
+    refused(
+        &desk.ask("search", json!({"query": " a "})),
+        Text::QueryTooShort,
+    );
+    desk.ask("search", json!({"query": "x".repeat(500)}));
+    let typed = desk.turn();
+    let typed = typed.iter().filter(|a| matches!(a, Action::SearchChar(_)));
     assert_eq!(typed.count(), MAX_QUERY);
 }
 
 #[test]
-fn volume_theme_and_scene() {
-    let mut state = state();
-    let (_, actions) = call(&state, "set_volume", json!({"percent": 30}));
-    apply(&mut state, actions);
-    assert!((state.status.volume - 0.3).abs() < 0.001);
+fn a_search_never_takes_the_results_of_an_earlier_one() {
+    let mut desk = Desk::searched();
+    let old = desk.state.remote_search.as_ref().unwrap().generation;
+    let reply = desk.ask("search", json!({"query": "banda"}));
+    // Not even before the actions are applied.
+    desk.publish();
+    assert!(waiting(&reply));
+    desk.turn();
+    update(
+        &mut desk.state,
+        Msg::Loaded(old, Ok(Items::Search(found()))),
+    );
+    desk.publish();
+    assert!(waiting(&reply));
+    // The user leaving the results does not lose them.
+    update(&mut desk.state, Msg::Action(Action::Go(Section::Queue)));
+    desk.load(Ok(Items::Search(found())));
+    assert_eq!(told(&reply)["query"], "banda");
+}
 
-    let (_, actions) = call(&state, "set_theme", json!({"name": "latte"}));
-    apply(&mut state, actions);
-    assert_eq!(state.theme_name(), "latte");
-    let (reply, actions) = call(&state, "set_theme", json!({"name": "rosa"}));
-    assert!(reply.failed && actions.is_empty());
-    assert!(reply.text.contains("mocha, latte"), "{}", reply.text);
+#[test]
+fn a_search_that_fails_or_finds_nothing_says_so() {
+    let mut desk = Desk::new(state());
+    let reply = desk.ask("search", json!({"query": "nada"}));
+    desk.turn();
+    desk.load(Ok(Items::Search(SearchResults::default())));
+    assert_eq!(reply.try_recv().unwrap(), Reply::ok("Sin resultados"));
 
-    let (reply, actions) = call(&state, "set_scene", json!({"name": "mar"}));
-    assert_eq!((reply.failed, actions), (false, vec![Action::SetScene(1)]));
-    let (reply, _) = call(&state, "set_scene", json!({"name": "luna"}));
-    assert!(reply.failed && reply.text.contains("bosque, mar"));
-    state.lang = Lang::En;
-    let (reply, _) = call(&state, "set_scene", json!({"name": "luna"}));
-    assert!(reply.text.starts_with("there is no scene"));
-    let (reply, _) = call(&state, "set_theme", json!({"name": "rosa"}));
-    assert!(reply.text.starts_with("there is no theme"));
-    state.hide_stage = true;
-    let (reply, actions) = call(&state, "set_scene", json!({"name": "mar"}));
-    assert!(reply.failed && actions.is_empty());
+    let reply = desk.ask("search", json!({"query": "nada"}));
+    desk.turn();
+    desk.load(Err("no se pudo leer /home/ana/x".into()));
+    let text = "la búsqueda falló: no se pudo leer …";
+    assert_eq!(reply.try_recv().unwrap(), Reply::error(text));
+}
+
+#[test]
+fn a_search_is_interrupted_when_the_library_changes_under_it() {
+    let mut desk = Desk::new(state());
+    let reply = desk.ask("search", json!({"query": "nada"}));
+    desk.turn();
+    // As after showing or hiding a music folder.
+    desk.state.remote_search = None;
+    desk.publish();
+    refused(&reply, Text::Interrupted);
+
+    let reply = desk.ask("search", json!({"query": "nada"}));
+    desk.turn();
+    desk.state.remote_search.as_mut().unwrap().generation += 1;
+    desk.publish();
+    refused(&reply, Text::Interrupted);
+
+    // Gone before the first look.
+    let reply = desk.ask("search", json!({"query": "nada"}));
+    desk.apply();
+    desk.state.remote_search = None;
+    desk.publish();
+    refused(&reply, Text::Interrupted);
+}
+
+#[test]
+fn only_so_many_results_are_told() {
+    let many = SearchResults {
+        artists: vec![found().artists[0].clone(); 30],
+        albums: vec![found().albums[0].clone(); 30],
+        songs: (0..50)
+            .map(|n| Song {
+                title: "x".repeat(1000),
+                ..song(n)
+            })
+            .collect(),
+    };
+    let text = results(Lang::Es, "xx", &many);
+    let told: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(told["songs"].as_array().unwrap().len(), SONGS_TOLD);
+    assert_eq!(told["albums"].as_array().unwrap().len(), ALBUMS_TOLD);
+    assert_eq!(told["artists"].as_array().unwrap().len(), ARTISTS_TOLD);
+    assert_eq!(told["songs"][0]["title"].as_str().unwrap().len(), MAX_NAME);
+    assert!((text.len() as u64) < MAX_LINE);
+}
+
+#[test]
+fn a_found_song_is_played_with_the_others_wherever_the_user_is() {
+    let mut desk = Desk::searched();
+    update(&mut desk.state, Msg::Action(Action::Go(Section::Playlists)));
+    update(&mut desk.state, Msg::Action(Action::Down));
+    let reply = desk.ask("play_result", json!({"id": "song:s6"}));
+    assert_eq!(desk.turn(), [Action::PlayFound(1)]);
+    let titles: Vec<_> = desk
+        .state
+        .queue
+        .entries
+        .iter()
+        .map(|e| &e.song.title)
+        .collect();
+    assert_eq!(titles, ["Tema 5", "Tema 6", "Tema 7"]);
+    assert_eq!(desk.state.queue_cursor, 1);
+    // The player still talks about the earlier song.
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Loading, 0);
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Playing, 0);
+    let song = told(&reply);
+    assert_eq!(
+        (&song["state"], &song["title"]),
+        (&json!("playing"), &json!("Tema 6"))
+    );
+}
+
+#[test]
+fn only_what_the_last_search_told_can_be_played() {
+    let mut desk = Desk::playing();
+    refused(
+        &desk.ask("play_result", json!({"id": "song:s6"})),
+        Text::NoSearch,
+    );
+    let mut desk = Desk::searched();
+    for id in ["song:s1", "album:1", "s6", "disco:9"] {
+        refused(
+            &desk.ask("play_result", json!({ "id": id })),
+            Text::UnknownResult,
+        );
+    }
+    refused(
+        &desk.ask("play_result", json!({"id": "artist:7"})),
+        Text::ArtistNotPlayable,
+    );
+    assert!(desk.turn().is_empty());
+}
+
+#[test]
+fn a_result_gone_before_it_is_played_is_reported() {
+    for id in ["song:s6", "album:9"] {
+        let mut desk = Desk::searched();
+        let reply = desk.ask("play_result", json!({ "id": id }));
+        desk.state.remote_search = None;
+        desk.turn();
+        refused(&reply, Text::Interrupted);
+    }
+}
+
+#[test]
+fn a_found_album_replaces_the_queue_once_its_songs_arrive() {
+    let mut desk = Desk::searched();
+    let reply = desk.ask("play_result", json!({"id": "album:9"}));
+    assert_eq!(desk.turn(), [Action::PlayAlbum(0)]);
+    assert!(waiting(&reply));
+    desk.load(Ok(Items::Songs(vec![song(3), song(4)])));
+    assert!(waiting(&reply));
+    assert_eq!(desk.state.queue.entries.len(), 2);
+    desk.hear(PlayState::Playing, 0);
+    assert_eq!(told(&reply)["title"], "Tema 3");
+}
+
+#[test]
+fn an_album_that_cannot_be_read_is_an_error() {
+    let cases = [
+        (Ok(Items::Songs(Vec::new())), "el álbum no tiene canciones"),
+        (
+            Ok(Items::Artists(Vec::new())),
+            "el álbum no tiene canciones",
+        ),
+        (
+            Err("se agotó el tiempo de espera".into()),
+            "se agotó el tiempo de espera",
+        ),
+    ];
+    for (result, why) in cases {
+        let mut desk = Desk::searched();
+        let reply = desk.ask("play_result", json!({"id": "album:9"}));
+        desk.turn();
+        desk.load(result);
+        let text = format!("No se pudo reproducir: {why}");
+        assert_eq!(reply.try_recv().unwrap(), Reply::error(text));
+        assert_eq!(
+            desk.state.queue.current_entry().unwrap().song.title,
+            "Tema 1"
+        );
+    }
+}
+
+#[test]
+fn play_result_waits_for_the_search_under_way() {
+    let mut desk = Desk::searched();
+    let search = desk.ask("search", json!({"query": "otra"}));
+    let play = desk.ask("play_result", json!({"id": "song:s6"}));
+    assert!(!desk.turn().contains(&Action::PlayFound(1)));
+    assert!(waiting(&play));
+    desk.load(Ok(Items::Search(found())));
+    assert!(!search.try_recv().unwrap().failed);
+    assert_eq!(desk.turn(), [Action::PlayFound(1)]);
+}
+
+#[test]
+fn pausing_and_resuming_tell_how_it_ended() {
+    let mut desk = Desk::playing();
+    let reply = desk.ask("play_pause", json!({}));
+    desk.turn();
+    // The player has not heard yet.
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Paused, 4);
+    assert_eq!(told(&reply)["state"], "paused");
+
+    let reply = desk.ask("play_pause", json!({}));
+    desk.turn();
+    desk.hear(PlayState::Paused, 4);
+    desk.hear(PlayState::Loading, 4);
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Playing, 4);
+    assert_eq!(told(&reply)["state"], "playing");
+
+    // From stopped it starts the current song.
+    let mut desk = Desk::new(queued());
+    let reply = desk.ask("play_pause", json!({}));
+    desk.turn();
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Playing, 0);
+    assert_eq!(told(&reply)["title"], "Tema 1");
+}
+
+#[test]
+fn next_and_previous_tell_the_song_they_got_to() {
+    let mut desk = Desk::playing();
+    desk.hear(PlayState::Playing, 2);
+    let reply = desk.ask("next", json!({}));
+    desk.turn();
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Playing, 0);
+    assert_eq!(told(&reply)["title"], "Tema 2");
+
+    let reply = desk.ask("previous", json!({}));
+    desk.turn();
+    desk.hear(PlayState::Paused, 0);
+    assert_eq!(told(&reply)["title"], "Tema 1");
+}
+
+#[test]
+fn a_song_that_starts_over_is_waited_for() {
+    // Past the first seconds, previous goes back to the start of the song.
+    let mut desk = Desk::playing();
+    desk.hear(PlayState::Playing, 40);
+    let reply = desk.ask("previous", json!({}));
+    desk.turn();
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Playing, 0);
+    let song = told(&reply);
+    assert_eq!(song["title"], "Tema 1");
+    assert_eq!(song["position_seconds"], 0);
+
+    // A lone song on repeat follows itself.
+    let mut desk = Desk::new(state());
+    desk.state.queue.replace(vec![song_of_one()], 0);
+    desk.state.queue.repeat = Repeat::All;
+    desk.hear(PlayState::Playing, 100);
+    let reply = desk.ask("next", json!({}));
+    desk.turn();
+    assert!(waiting(&reply));
+    desk.hear(PlayState::Playing, 0);
+    assert_eq!(told(&reply)["title"], "Tema 1");
+}
+
+fn song_of_one() -> Song {
+    song(1)
+}
+
+#[test]
+fn a_song_that_cannot_be_played_is_an_error() {
+    let mut desk = Desk::playing();
+    // An earlier failure says nothing about what is asked now.
+    desk.state.play_failure.count = 3;
+    let reply = desk.ask("next", json!({}));
+    desk.turn();
+    let token = desk.state.queue.current_entry().unwrap().token;
+    let why = Reason::Other("/tmp/audio roto".into());
+    update(
+        &mut desk.state,
+        Msg::Player(PlayerEvent::Failed(token, why)),
+    );
+    desk.publish();
+    let text = "No se pudo reproducir: … roto";
+    assert_eq!(reply.try_recv().unwrap(), Reply::error(text));
+}
+
+#[test]
+fn something_else_chosen_meanwhile_is_not_confirmed() {
+    let mut desk = Desk::playing();
+    let reply = desk.ask("next", json!({}));
+    desk.turn();
+    update(&mut desk.state, Msg::Action(Action::Previous));
+    desk.publish();
+    refused(&reply, Text::Unconfirmed);
+}
+
+#[test]
+fn volume_theme_and_scene_are_confirmed() {
+    let mut desk = Desk::new(state());
+    for percent in [30, 30] {
+        let reply = desk.ask("set_volume", json!({ "percent": percent }));
+        assert!(waiting(&reply));
+        desk.turn();
+        assert_eq!(told(&reply), json!({"volume_percent": 30}));
+    }
+    let reply = desk.ask("set_theme", json!({"name": "latte"}));
+    desk.turn();
+    assert_eq!(told(&reply), json!({"theme": "latte"}));
+    let reply = desk.ask("set_scene", json!({"name": "mar"}));
+    assert_eq!(desk.turn(), [Action::SetScene(1)]);
+    assert_eq!(told(&reply), json!({"scene": "mar"}));
+
+    let reply = desk.ask("set_theme", json!({"name": "rosa"}));
+    let text = reply.try_recv().unwrap().text;
+    assert!(text.contains("mocha, latte"), "{text}");
+    let reply = desk.ask("set_scene", json!({"name": "luna"}));
+    assert!(reply.try_recv().unwrap().text.contains("bosque, mar"));
+    desk.state.lang = Lang::En;
+    let reply = desk.ask("set_scene", json!({"name": "luna"}));
+    assert!(
+        reply
+            .try_recv()
+            .unwrap()
+            .text
+            .starts_with("there is no scene")
+    );
+    let reply = desk.ask("set_theme", json!({"name": "rosa"}));
+    assert!(
+        reply
+            .try_recv()
+            .unwrap()
+            .text
+            .starts_with("there is no theme")
+    );
+    desk.state.lang = Lang::Es;
+    desk.state.hide_stage = true;
+    refused(
+        &desk.ask("set_scene", json!({"name": "mar"})),
+        Text::NoStage,
+    );
+}
+
+#[test]
+fn what_never_shows_is_not_reported_as_done() {
+    let mut desk = Desk::playing();
+    let reply = desk.ask("next", json!({}));
+    desk.turn();
+    desk.pass(ACT_LIMIT - Duration::from_millis(1));
+    assert!(waiting(&reply));
+    desk.pass(Duration::from_millis(1));
+    refused(&reply, Text::Unconfirmed);
+
+    // A search may take longer.
+    let reply = desk.ask("search", json!({"query": "lenta"}));
+    desk.turn();
+    desk.pass(ACT_LIMIT);
+    assert!(waiting(&reply));
+    desk.pass(FETCH_LIMIT);
+    refused(&reply, Text::Unconfirmed);
+}
+
+#[test]
+fn calls_of_a_kind_take_turns() {
+    let mut desk = Desk::new(state());
+    desk.state.queue.replace(vec![song(1), song(2), song(3)], 0);
+    desk.hear(PlayState::Playing, 0);
+    let first = desk.ask("next", json!({}));
+    let second = desk.ask("next", json!({}));
+    // Other kinds do not wait for them.
+    let volume = desk.ask("set_volume", json!({"percent": 10}));
+    assert_eq!(desk.turn(), [Action::Next, Action::SetVolume(0.1)]);
+    assert!(!volume.try_recv().unwrap().failed);
+    assert!(waiting(&first) && waiting(&second));
+    desk.hear(PlayState::Playing, 0);
+    assert_eq!(told(&first)["title"], "Tema 2");
+    assert_eq!(desk.turn(), [Action::Next]);
+    desk.hear(PlayState::Playing, 0);
+    assert_eq!(told(&second)["title"], "Tema 3");
+
+    // One that never gets its turn was not done.
+    let mut desk = Desk::playing();
+    let first = desk.ask("play_pause", json!({}));
+    desk.now += Duration::from_secs(1);
+    desk.ask("play_pause", json!({}));
+    let third = desk.ask("play_pause", json!({}));
+    desk.control.pending[0].deadline += ACT_LIMIT;
+    desk.turn();
+    desk.pass(ACT_LIMIT);
+    assert!(waiting(&first));
+    refused(&third, Text::Busy);
+}
+
+#[test]
+fn a_caller_that_left_holds_nothing_up() {
+    let mut desk = Desk::playing();
+    drop(desk.ask("next", json!({})));
+    desk.turn();
+    desk.hear(PlayState::Playing, 0);
+    assert!(desk.control.pending.is_empty());
+}
+
+#[test]
+fn error_messages_carry_no_paths_nor_addresses() {
+    let message = r"no http://x.example/a, /home/ana y C:\musica";
+    assert_eq!(redact(message), "no … … y …");
+}
+
+#[test]
+fn each_side_waits_longer_than_the_one_it_waits_for() {
+    for (tool, arguments) in [
+        ("next", json!({})),
+        ("search", json!({"query": "xx"})),
+        ("play_result", json!({"id": "song:1"})),
+    ] {
+        let limit = Call::parse(tool, &arguments).unwrap().limit();
+        assert!(patience(tool, &arguments) > limit + GRACE, "{tool}");
+    }
+    assert!(patience("search", &json!({"query": "xx"})) > FETCH_LIMIT);
 }
 
 #[test]
@@ -190,9 +735,6 @@ fn pump(control: &mut Control, state: &mut State, client: &thread::JoinHandle<Re
         control.publish(state);
         thread::sleep(Duration::from_millis(2));
     }
-    for action in control.actions() {
-        update(state, Msg::Action(action));
-    }
 }
 
 #[test]
@@ -215,7 +757,8 @@ fn a_call_goes_through_the_socket_and_the_socket_goes_away() {
     let client =
         thread::spawn(move || forward(&to, "set_volume", &json!({"percent": 80}), Lang::Es));
     pump(&mut control, &mut state, &client);
-    assert_eq!(client.join().unwrap(), Reply::ok("Listo"));
+    let reply = client.join().unwrap();
+    assert_eq!(reply, Reply::ok(r#"{"volume_percent":80}"#));
     assert!((state.status.volume - 0.8).abs() < 0.001);
 
     drop(control);

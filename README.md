@@ -142,11 +142,27 @@ carátula, mezcla ni repetición.
 
 `airsonic-cli mcp` es un servidor MCP por stdio para que un agente controle el
 programa **mientras está abierto**: qué suena, pausa, siguiente y anterior,
-búsqueda, volumen, tema y escena. En Claude Code:
+búsqueda, reproducir un resultado, volumen, tema y escena. En Claude Code:
 
 ```sh
 claude mcp add airsonic -- airsonic-cli mcp
 ```
+
+`search` muestra los resultados en pantalla y los devuelve como JSON: hasta 20
+canciones (`id`, `title`, `artist`, `album`, `duration_seconds`), 10 álbumes
+(`id`, `name`, `artist`) y 10 artistas (`id`, `name`). Los ids llevan el tipo
+delante: `song:…`, `album:…`, `artist:…`.
+
+`play_result` reproduce una canción o un álbum de la última búsqueda del agente,
+aunque después se haya cambiado de sección. **Reemplaza la cola**: con una
+canción quedan todas las canciones encontradas y empieza por la elegida, igual
+que Enter en la búsqueda; con un álbum quedan sus canciones y empieza por la
+primera. Mostrar u ocultar una carpeta de música olvida los resultados.
+
+Cada acción contesta cuando se ve su efecto: el estado y el tema actual, o el
+valor aplicado. Si en 8 segundos (35 al buscar o al reproducir un resultado) no
+se pudo confirmar, lo dice y la marca como error; el pedido puede haberse
+aplicado igual, o aplicarse más tarde.
 
 Habla con la interfaz por un socket Unix privado (permisos 0600),
 `$XDG_RUNTIME_DIR/airsonic-cli.sock`, o dentro de

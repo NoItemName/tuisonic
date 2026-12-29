@@ -259,6 +259,12 @@ pub enum Action {
     SetTheme(usize),
     /// Pin the scene at this position of [`State::scenes`].
     SetScene(usize),
+    /// Keep the search just run in [`State::remote_search`].
+    KeepSearch,
+    /// Play the kept songs from this position, as Enter does on the results.
+    PlayFound(usize),
+    /// Replace the queue with the kept album at this position and play it.
+    PlayAlbum(usize),
 }
 
 /// Data requested from the music source.
@@ -442,6 +448,26 @@ pub struct Toast {
     pub left: Duration,
 }
 
+/// A search asked from outside, kept whatever the user does with the screen.
+#[derive(Debug)]
+pub struct RemoteSearch {
+    /// Generation of its request.
+    pub generation: u64,
+    /// What was found.
+    pub results: Load<SearchResults>,
+}
+
+/// The last track that could not be played.
+#[derive(Debug, Default)]
+pub struct PlayFailure {
+    /// Failures so far, to tell a new one from an old one.
+    pub count: u64,
+    /// Queue entry that failed.
+    pub token: u64,
+    /// Why.
+    pub reason: String,
+}
+
 /// The open art gallery: characters in tab 0, scenes in tab 1.
 #[derive(Debug, Default)]
 pub struct Gallery {
@@ -518,6 +544,12 @@ pub struct State {
     pub scenes: Vec<String>,
     /// Generation of the roots asked for by the settings panel, while pending.
     pub folders_fetch: Option<u64>,
+    /// The last search asked from outside.
+    pub remote_search: Option<RemoteSearch>,
+    /// The last album asked to be played from outside, by request generation.
+    pub album_play: Option<(u64, Load<()>)>,
+    /// The last playback failure.
+    pub play_failure: PlayFailure,
     /// Pending messages.
     pub toasts: Vec<Toast>,
     /// The user asked to leave.

@@ -82,6 +82,7 @@ fn the_list_has_every_tool_with_a_schema_in_both_languages() {
                 "next",
                 "previous",
                 "search",
+                "play_result",
                 "set_volume",
                 "set_theme",
                 "set_scene"
@@ -91,7 +92,8 @@ fn the_list_has_every_tool_with_a_schema_in_both_languages() {
             assert!(!tool["description"].as_str().unwrap().is_empty());
             assert_eq!(tool["inputSchema"]["type"], "object");
         }
-        assert_eq!(tools[5]["inputSchema"]["required"], json!(["percent"]));
+        assert_eq!(tools[5]["inputSchema"]["required"], json!(["id"]));
+        assert_eq!(tools[6]["inputSchema"]["required"], json!(["percent"]));
     }
 }
 

@@ -110,7 +110,11 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::SeekTo(_)
         | Action::SetVolume(_)
         | Action::SetTheme(_)
-        | Action::SetScene(_) => false,
+        | Action::SetScene(_)
+        // Only from outside.
+        | Action::KeepSearch
+        | Action::PlayFound(_)
+        | Action::PlayAlbum(_) => false,
     }
 }
 

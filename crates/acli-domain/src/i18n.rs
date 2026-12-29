@@ -195,7 +195,22 @@ texts! {
     NoControl => "aviso: no se pudo abrir el control para agentes (MCP)",
         "warning: the control for agents (MCP) could not be opened";
     BadArguments => "argumentos inválidos", "invalid arguments";
-    Done => "Listo", "Done";
+    Unconfirmed => "se pidió, pero no se pudo confirmar que haya tenido efecto",
+        "it was requested, but its effect could not be confirmed";
+    Busy => "no se hizo: otro pedido seguía en curso",
+        "not done: another request was still in progress";
+    Interrupted => "el pedido se interrumpió: algo cambió en la interfaz",
+        "the request was interrupted: something changed in the interface";
+    NoNextTrack => "no hay tema siguiente: es el final de la cola",
+        "there is no next track: this is the end of the queue";
+    NothingAudible => "no está sonando nada", "nothing is playing";
+    NoSearch => "no hay resultados de búsqueda: usá search primero",
+        "there are no search results: use search first";
+    UnknownResult => "ese id no está en la última búsqueda",
+        "that id is not in the last search";
+    ArtistNotPlayable => "un artista no se puede reproducir: elegí una canción o un álbum",
+        "an artist cannot be played: choose a song or an album";
+    EmptyAlbum => "el álbum no tiene canciones", "the album has no songs";
     NothingQueued => "no hay nada en la cola", "there is nothing in the queue";
     QueryTooShort => "la búsqueda necesita al menos 2 caracteres",
         "the search needs at least 2 characters";
@@ -207,8 +222,10 @@ texts! {
     ToolNext => "Pasa al tema siguiente.", "Skips to the next track.";
     ToolPrevious => "Vuelve al tema anterior (o reinicia el actual).",
         "Goes back to the previous track (or restarts this one).";
-    ToolSearch => "Busca en la biblioteca y muestra los resultados en pantalla.",
-        "Searches the library and shows the results on screen.";
+    ToolSearch => "Busca en la biblioteca, muestra los resultados en pantalla y los devuelve con un id cada uno.",
+        "Searches the library, shows the results on screen and returns them, each with an id.";
+    ToolPlayResult => "Reproduce una canción o un álbum de la última búsqueda, por su id. Reemplaza la cola: una canción deja en la cola todas las canciones encontradas y empieza por ella, como Enter en la búsqueda; un álbum deja sus canciones y empieza por la primera.",
+        "Plays a song or an album of the last search, by its id. It replaces the queue: a song queues every song found and starts with it, as Enter does on the results; an album queues its songs and starts with the first.";
     ToolSetVolume => "Cambia el volumen, de 0 a 100.", "Sets the volume, from 0 to 100.";
     ToolSetTheme => "Cambia el tema de colores.", "Changes the colour theme.";
     ToolSetScene => "Cambia la escena de fondo del escenario.",
@@ -282,7 +299,15 @@ pub fn search_title(lang: Lang, query: &str) -> String {
     }
 }
 
-/// A track that could not be played.
+/// A search asked from outside that could not be done, and why.
+pub fn search_failed(lang: Lang, why: &str) -> String {
+    format!(
+        "{}: {why}",
+        lang.pick("la búsqueda falló", "the search failed")
+    )
+}
+
+/// A track that could not be played, and why.
 pub fn playback_failed(lang: Lang, why: &str) -> String {
     format!(
         "{}: {why}",

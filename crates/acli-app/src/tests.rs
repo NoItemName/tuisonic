@@ -2370,3 +2370,138 @@ fn a_theme_or_a_scene_can_be_chosen_by_position() {
     assert!(state.gallery.is_none());
     assert!(update(&mut state, Msg::Action(Action::SetScene(2))).is_empty());
 }
+
+// ---------------------------------------------------------------- remote search
+
+/// Runs a search as an outside caller does, returning the generation asked.
+fn remote_search(state: &mut State, text: &str) -> u64 {
+    act(state, Action::Search);
+    for c in text.chars() {
+        act(state, Action::SearchChar(c));
+    }
+    let fx = act(state, Action::SearchSubmit);
+    act(state, Action::KeepSearch);
+    let generation = fetches(&fx)[0].0;
+    assert_eq!(state.remote_search.as_ref().unwrap().generation, generation);
+    generation
+}
+
+fn kept_songs(state: &State) -> Option<usize> {
+    match &state.remote_search.as_ref()?.results {
+        Load::Ready(found) => Some(found.songs.len()),
+        _ => None,
+    }
+}
+
+/// A library with an answered remote search.
+fn found() -> State {
+    let mut state = library();
+    let generation = remote_search(&mut state, "so");
+    let results = answer(&Request::Search("so".into()));
+    send(&mut state, Msg::Loaded(generation, Ok(results)));
+    state
+}
+
+#[test]
+fn a_remote_search_is_kept_while_the_user_moves_on() {
+    let mut state = library();
+    let generation = remote_search(&mut state, "so");
+    act(&mut state, Action::Go(Section::Random));
+    let results = answer(&Request::Search("so".into()));
+    send(&mut state, Msg::Loaded(generation, Ok(results)));
+    assert_eq!(kept_songs(&state), Some(2));
+    // A search of the user's does not take its place.
+    search_for(&mut state, "other");
+    assert_eq!(kept_songs(&state), Some(2));
+}
+
+#[test]
+fn a_remote_search_keeps_its_failure_and_nothing_without_a_search() {
+    let mut state = library();
+    for reply in [Err("down".into()), Ok(Items::Songs(Vec::new()))] {
+        let failed = reply.is_err();
+        let generation = remote_search(&mut state, "so");
+        send(&mut state, Msg::Loaded(generation, reply));
+        let results = &state.remote_search.as_ref().unwrap().results;
+        assert_eq!(matches!(results, Load::Failed(e) if e == "down"), failed);
+        assert_eq!(kept_songs(&state), (!failed).then_some(0));
+    }
+    act(&mut state, Action::SearchCancel);
+    act(&mut state, Action::KeepSearch);
+    assert!(state.remote_search.is_none());
+}
+
+#[test]
+fn a_found_song_queues_them_all_and_starts_there() {
+    let mut state = found();
+    let fx = act(&mut state, Action::PlayFound(1));
+    assert_eq!(state.queue.entries.len(), 2);
+    assert_eq!(state.queue_cursor, 1);
+    assert_eq!(plays(&fx), [token_at(&state, 1)]);
+    assert!(plays(&act(&mut state, Action::PlayFound(9))).is_empty());
+    state.remote_search = None;
+    assert!(act(&mut state, Action::PlayFound(0)).is_empty());
+    assert!(act(&mut state, Action::PlayAlbum(0)).is_empty());
+}
+
+#[test]
+fn a_found_album_is_fetched_then_replaces_the_queue() {
+    let mut state = found();
+    assert!(act(&mut state, Action::PlayAlbum(9)).is_empty());
+    let fx = act(&mut state, Action::PlayAlbum(0));
+    let (generation, request) = fetches(&fx)[0].clone();
+    assert_eq!(request, Request::AlbumSongs(AlbumId("al1".into())));
+    let fx = send(&mut state, Msg::Loaded(generation, Ok(answer(&request))));
+    assert!(matches!(state.album_play, Some((_, Load::Ready(())))));
+    assert_eq!(state.queue.entries.len(), 3);
+    assert_eq!(plays(&fx), [token_at(&state, 0)]);
+}
+
+#[test]
+fn an_album_without_songs_or_unreadable_leaves_the_queue_alone() {
+    for reply in [Ok(Items::Songs(Vec::new())), Err("down".into())] {
+        let mut state = found();
+        let fx = act(&mut state, Action::PlayAlbum(0));
+        send(&mut state, Msg::Loaded(fetches(&fx)[0].0, reply));
+        assert!(matches!(state.album_play, Some((_, Load::Failed(_)))));
+        assert!(state.queue.entries.is_empty());
+    }
+}
+
+#[test]
+fn a_found_song_chosen_later_beats_an_album_still_on_its_way() {
+    let mut state = found();
+    let fx = act(&mut state, Action::PlayAlbum(0));
+    act(&mut state, Action::PlayFound(0));
+    let (generation, request) = fetches(&fx)[0].clone();
+    let fx = send(&mut state, Msg::Loaded(generation, Ok(answer(&request))));
+    assert!(plays(&fx).is_empty());
+    assert_eq!(state.queue.entries.len(), 2);
+}
+
+#[test]
+fn hiding_a_folder_forgets_what_was_found() {
+    let mut state = found();
+    act(&mut state, Action::PlayAlbum(0));
+    state.music_folders = vec![MusicFolder {
+        id: MusicFolderId("m1".into()),
+        name: "Music".into(),
+    }];
+    act(&mut state, Action::OpenSettings);
+    act(
+        &mut state,
+        Action::SettingsActivate(crate::Setting::ALL.len()),
+    );
+    assert!(state.remote_search.is_none() && state.album_play.is_none());
+}
+
+#[test]
+fn a_playback_failure_is_recorded() {
+    let mut state = playing();
+    let token = token_at(&state, 0);
+    let why = acli_domain::Reason::TimedOut;
+    send(&mut state, Msg::Player(PlayerEvent::Failed(token, why)));
+    let failure = &state.play_failure;
+    assert_eq!((failure.count, failure.token), (1, token));
+    assert_eq!(failure.reason, "se agotó el tiempo de espera");
+}

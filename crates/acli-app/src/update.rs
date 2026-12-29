@@ -5,8 +5,8 @@ use acli_domain::{
 };
 
 use crate::{
-    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, Repeat, Request,
-    Row, Section, Setting, State, Toast, Viz,
+    ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, RemoteSearch,
+    Repeat, Request, Row, Section, Setting, State, Toast, Viz,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -158,6 +158,34 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
         }
         return;
     }
+    if let Some((wanted, progress)) = &mut state.album_play
+        && *wanted == generation
+    {
+        let songs = match result {
+            Ok(Items::Songs(songs)) if !songs.is_empty() => songs,
+            Ok(_) => {
+                *progress = Load::Failed(Text::EmptyAlbum.get(state.lang).into());
+                return;
+            }
+            Err(e) => {
+                *progress = Load::Failed(e);
+                return;
+            }
+        };
+        *progress = Load::Ready(());
+        state.queue.replace(songs, 0);
+        state.queue_cursor = 0;
+        return play_index(state, 0, fx);
+    }
+    if let Some(search) = &mut state.remote_search
+        && search.generation == generation
+    {
+        search.results = match &result {
+            Ok(Items::Search(found)) => Load::Ready(found.clone()),
+            Ok(_) => Load::Ready(Default::default()),
+            Err(e) => Load::Failed(e.clone()),
+        };
+    }
     if state.folders_fetch == Some(generation) {
         state.folders_fetch = None;
     }
@@ -301,10 +329,11 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
         }
         PlayerEvent::Finished(_) => {}
         PlayerEvent::Failed(token, message) => {
-            toast(
-                state,
-                playback_failed(state.lang, &message.message(state.lang)),
-            );
+            let reason = message.message(state.lang);
+            toast(state, playback_failed(state.lang, &reason));
+            state.play_failure.count += 1;
+            state.play_failure.token = token;
+            state.play_failure.reason = reason;
             if current != Some(token) {
                 // The prepared track failed: skip it and let the current one finish.
                 if state.queue.following().is_some_and(|e| e.token == token) {
@@ -636,6 +665,8 @@ fn reload_library(state: &mut State, fx: &mut Vec<Effect>) {
         state.search_due = None;
         drop_search(state);
     }
+    state.remote_search = None;
+    state.album_play = None;
     for section in LIBRARY {
         state.stacks[section.index()].clear();
     }
@@ -765,6 +796,42 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
                 state.gallery = None;
                 // Row 0 of the scenes tab is "at random".
                 fx.push(Effect::SelectArt(1, i + 1));
+            }
+        }
+        Action::KeepSearch => {
+            state.remote_search = state.page().filter(|p| searching(p)).map(|p| RemoteSearch {
+                generation: p.generation,
+                results: Load::Loading,
+            });
+        }
+        Action::PlayFound(index) => {
+            let Some(RemoteSearch {
+                results: Load::Ready(found),
+                ..
+            }) = &state.remote_search
+            else {
+                return;
+            };
+            if index < found.songs.len() {
+                let songs = found.songs.clone();
+                // An album still on its way must not replace this later.
+                state.album_play = None;
+                state.queue.replace(songs, index);
+                state.queue_cursor = index;
+                play_index(state, index, fx);
+            }
+        }
+        Action::PlayAlbum(index) => {
+            let Some(RemoteSearch {
+                results: Load::Ready(found),
+                ..
+            }) = &state.remote_search
+            else {
+                return;
+            };
+            if let Some(id) = found.albums.get(index).map(|a| a.id.clone()) {
+                let generation = fetch(state, Request::AlbumSongs(id), fx);
+                state.album_play = Some((generation, Load::Loading));
             }
         }
         Action::Next => {

@@ -97,6 +97,7 @@ fn tools(lang: Lang) -> Vec<Value> {
         tool("next", Text::ToolNext, None),
         tool("previous", Text::ToolPrevious, None),
         tool("search", Text::ToolSearch, Some(("query", string()))),
+        tool("play_result", Text::ToolPlayResult, Some(("id", string()))),
         tool(
             "set_volume",
             Text::ToolSetVolume,
