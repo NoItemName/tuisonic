@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use acli_domain::{PlayState, PlayerEvent, PlayerStatus, Track};
+use acli_domain::{PlayState, PlayerEvent, PlayerStatus, Reason, Track};
 
 use crate::Tuning;
 use crate::deck::{Deck, Msg};
@@ -266,15 +266,13 @@ impl Engine {
                 Ok(Msg::End(epoch)) if epoch == slot.epoch => slot.ended = true,
                 Ok(Msg::Pcm(..) | Msg::End(_)) => {}
                 Ok(Msg::Failed(message)) => self.fail(slot, message),
-                Err(TryRecvError::Disconnected) => {
-                    self.fail(slot, "playback stopped unexpectedly".into())
-                }
+                Err(TryRecvError::Disconnected) => self.fail(slot, Reason::PlaybackStopped),
                 Err(TryRecvError::Empty) => return,
             }
         }
     }
 
-    fn fail(&self, slot: &mut Slot, message: String) {
+    fn fail(&self, slot: &mut Slot, message: Reason) {
         slot.ended = true;
         slot.failed = true;
         let _ = self
@@ -393,7 +391,7 @@ impl Engine {
             .is_some_and(|t| t.elapsed() < self.tuning.reopen_window);
         self.reopened = Some(Instant::now());
         let opened = if recent {
-            Err("the device keeps failing".to_owned())
+            Err(Reason::DeviceKeepsFailing)
         } else {
             self.backend.open(&self.controls)
         };
@@ -416,7 +414,7 @@ impl Engine {
                 self.out.dead.store(false, Ordering::SeqCst);
                 self.prepared = None;
                 if let Some(c) = current {
-                    let message = format!("audio output lost: {e}");
+                    let message = Reason::OutputLost(Box::new(e));
                     let _ = self
                         .events
                         .send(PlayerEvent::Failed(c.track.token, message));

@@ -217,3 +217,11 @@ fn an_impossible_seek_time_is_an_error() {
     assert!(dec.seek(f64::INFINITY, SeekMode::Accurate).is_err());
     assert_eq!(dec.duration_secs(), Some(1.5));
 }
+
+#[test]
+fn player_errors_are_told_in_the_chosen_language() {
+    use acli_domain::Lang;
+    let error = crate::PlayerError::Output("busy".into());
+    assert_eq!(error.message(Lang::Es), "salida de audio: busy");
+    assert_eq!(error.message(Lang::En), "audio output: busy");
+}

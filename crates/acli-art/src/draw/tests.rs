@@ -19,7 +19,6 @@ use crate::tests::{
 use crate::{Animation, Kind, Stage};
 
 const YELLOW: [u8; 4] = [255, 255, 0, 255];
-const SKY: [u8; 3] = [0x10, 0x20, 0x30];
 const RED_RGB: [u8; 3] = [255, 0, 0];
 const GREEN_RGB: [u8; 3] = [0, 255, 0];
 
@@ -50,31 +49,47 @@ fn a_scene_as_tall_as_the_canvas_is_drawn_at_full_size() {
     file(&root.path().join("scenes/s/scene.toml"), b"ground = 15\n");
     let library = Library::load(Some(root.path()), acli_domain::Lang::Es);
     let scene = &library.scenes["s"];
+    // The canvas is as wide as the scene, so it stays whole and the top is cut.
+    assert_eq!(scene_size((40, 20), &canvas(40, 12)), (40, 20));
     let place = Placement::new(scene, &canvas(40, 12));
-    assert_eq!(place.k, 1);
     assert_eq!((place.x, place.y, place.width), (0, -8, 40));
     assert_eq!(place.ground(scene), Some(7));
 }
 
 #[test]
-fn a_scene_that_would_lose_too_much_is_shrunk_by_two_or_three() {
+fn a_scene_fits_the_canvas_height_by_any_fraction() {
+    // Shrunk and grown, keeping 16:9.
+    assert_eq!(scene_size((160, 90), &canvas(40, 80)), (143, 80));
+    assert_eq!(scene_size((160, 90), &canvas(40, 135)), (240, 135));
+    assert_eq!(scene_size((320, 180), &canvas(40, 60)), (107, 60));
+}
+
+#[test]
+fn a_wide_canvas_is_covered_while_most_of_the_height_stays() {
+    // 84 wide needs 47 rows, of which 32 are visible.
+    assert_eq!(scene_size((160, 90), &canvas(84, 32)), (84, 47));
+    // Never so much that less than 60 % of the height is visible.
+    assert_eq!(scene_size((160, 90), &canvas(160, 24)), (72, 40));
+    // Nor beyond full size, unless the height asks for it.
+    assert_eq!(scene_size((160, 90), &canvas(400, 80)), (160, 90));
+}
+
+#[test]
+fn the_resized_scene_keeps_ground_and_sky_in_step() {
     let root = temp();
-    solid(
-        &root.path().join("scenes/big/background.png"),
-        320,
-        180,
-        RED,
+    png(
+        &root.path().join("scenes/s/background.png"),
+        8,
+        8,
+        |_, y| if y < 4 { BLUE } else { RED },
     );
+    file(&root.path().join("scenes/s/scene.toml"), b"ground = 6\n");
     let library = Library::load(Some(root.path()), acli_domain::Lang::Es);
-    let scene = &library.scenes["big"];
-    // Canvas 60 rows: 90 rows (half size) is the smallest that fits the rule.
-    let half = Placement::new(scene, &canvas(40, 60));
-    assert_eq!(half.k, 2);
-    assert_eq!((half.width, half.x, half.y), (160, -60, -30));
-    // Canvas 12 rows: even a third (60 rows) is the best it can do.
-    let third = Placement::new(scene, &canvas(40, 12));
-    assert_eq!(third.k, 3);
-    assert_eq!((third.width, third.y), (106, -48));
+    let half = library.scenes["s"].resized(4, 4);
+    assert_eq!(half.ground, Some(3));
+    let place = Placement::new(&half, &canvas(4, 4));
+    assert!(place.is_sky(&half, 2, 1), "blue half");
+    assert!(!place.is_sky(&half, 2, 2), "red half");
 }
 
 #[test]
@@ -161,63 +176,73 @@ fn a_wide_scene_is_cropped_from_the_middle() {
 #[test]
 fn a_scene_too_tall_for_the_canvas_is_halved_by_box_average() {
     let root = temp();
-    // Left half red, right half green. Two canvas rows cannot show 4 scene
-    // rows at full size, so the scene is halved: each canvas pixel is a 2×2
-    // block of the scene, and the block edges fall on the colour edge.
+    // Left half red, right half green. Four canvas rows show 8 scene rows at
+    // half size: each canvas pixel is a 2×2 block of the scene, and the block
+    // edges fall on the colour edge.
     png(
         &root.path().join("scenes/down/background.png"),
         8,
-        4,
+        8,
         |x, _| {
             if x < 4 { RED } else { GREEN }
         },
     );
     let mut stage = stage(root.path());
     scene_only(&mut stage, "down");
-    // Area 8×1 is canvas 8×2.
-    let buf = frame(&mut stage, (8, 1), Mood::Idle, &audio(0.0, 0.0), 0.0);
-    // Half size: 4 columns, centred at 2..6. Canvas column 2 is scene 0-1.
-    assert_eq!(rgb(&buf, 2, 0), RED_RGB);
-    assert_eq!(rgb(&buf, 3, 0), RED_RGB, "scene columns 2-3 are still red");
-    assert_eq!(rgb(&buf, 4, 0), GREEN_RGB, "scene columns 4-5 are green");
-    assert_eq!(rgb(&buf, 5, 0), GREEN_RGB);
-    assert_eq!(
-        rgb(&buf, 0, 0),
-        RED_RGB,
-        "the side repeats the first column"
-    );
-    assert_eq!(rgb(&buf, 7, 0), GREEN_RGB, "and the last one on the right");
-    // Both canvas rows of a half-size scene carry the same colours.
-    assert_eq!(bg(&buf, 4, 0), GREEN_RGB);
+    // Area 4×2 is canvas 4×4, exactly half size.
+    let buf = frame(&mut stage, (4, 2), Mood::Idle, &audio(0.0, 0.0), 0.0);
+    assert_eq!(rgb(&buf, 0, 0), RED_RGB);
+    assert_eq!(rgb(&buf, 1, 0), RED_RGB, "scene columns 2-3 are still red");
+    assert_eq!(rgb(&buf, 2, 0), GREEN_RGB, "scene columns 4-5 are green");
+    assert_eq!(rgb(&buf, 3, 0), GREEN_RGB);
+    assert_eq!(bg(&buf, 2, 1), GREEN_RGB);
 }
 
 #[test]
-fn a_narrow_scene_repeats_its_edge_columns_and_sky_fills_above() {
+fn a_narrow_scene_repeats_its_edge_columns() {
     let root = temp();
     png(
         &root.path().join("scenes/narrow/background.png"),
-        4,
         2,
+        4,
         |x, _| [100 + 10 * x as u8, 50, 50, 255],
-    );
-    file(
-        &root.path().join("scenes/narrow/scene.toml"),
-        b"sky = \"#102030\"\n",
     );
     let mut stage = stage(root.path());
     scene_only(&mut stage, "narrow");
-    // Canvas 8×4: the 4×2 scene sits at column 2, row 2.
+    // Canvas 8×4: the 2×4 scene sits at column 3.
     let buf = frame(&mut stage, (8, 2), Mood::Idle, &audio(0.0, 0.0), 0.0);
-    assert_eq!(rgb(&buf, 4, 0), SKY, "sky above the scene");
-    assert_eq!(bg(&buf, 4, 0), SKY);
-    assert_eq!(rgb(&buf, 0, 1), [100, 50, 50], "left side repeats column 0");
-    assert_eq!(rgb(&buf, 1, 1), [100, 50, 50]);
-    assert_eq!(rgb(&buf, 2, 1), [100, 50, 50], "first column of the scene");
-    assert_eq!(rgb(&buf, 5, 1), [130, 50, 50], "last column of the scene");
-    assert_eq!(
-        rgb(&buf, 7, 1),
-        [130, 50, 50],
-        "right side repeats column 3"
+    assert_eq!(rgb(&buf, 0, 0), [100, 50, 50], "left side repeats column 0");
+    assert_eq!(rgb(&buf, 3, 0), [100, 50, 50], "first column of the scene");
+    assert_eq!(rgb(&buf, 4, 0), [110, 50, 50], "last column of the scene");
+    assert_eq!(rgb(&buf, 7, 0), [110, 50, 50], "right side repeats it");
+}
+
+#[test]
+fn a_small_scene_grows_to_fill_the_height_with_its_character() {
+    let root = temp();
+    solid(&root.path().join("scenes/s/background.png"), 8, 4, GREEN);
+    file(&root.path().join("scenes/s/scene.toml"), b"ground = 3\n");
+    state(root.path(), "box", "idle", 2, 2, RED);
+    let mut stage = stage(root.path());
+    pin(&mut stage, "s", "box");
+    // Canvas 16×8 is twice the scene: the 2×2 figure becomes 4×4, feet on row 6.
+    let buf = frame(&mut stage, (16, 4), Mood::Idle, &audio(0.0, 0.0), 0.0);
+    assert_eq!(rgb(&buf, 0, 0), GREEN_RGB, "no sky band above");
+    assert_eq!(bg(&buf, 6, 1), RED_RGB, "row 3 is the figure");
+    assert_eq!(bg(&buf, 9, 2), RED_RGB, "four columns, four rows");
+    assert_eq!(rgb(&buf, 10, 2), GREEN_RGB);
+    assert_eq!(rgb(&buf, 6, 3), RED_RGB, "row 6 is the feet");
+    assert_eq!(bg(&buf, 6, 3), GREEN_RGB);
+}
+
+/// A clear scene as tall as a canvas of `height` rows, so figures keep their
+/// full size.
+fn unscaled(root: &std::path::Path, height: u32) {
+    solid(
+        &root.join("scenes/open/background.png"),
+        height,
+        height,
+        CLEAR,
     );
 }
 
@@ -500,7 +525,7 @@ fn an_area_partly_outside_the_buffer_shows_the_same_cells() {
 #[test]
 fn moods_with_their_own_art_show_it() {
     let root = temp();
-    clear_scene(root.path(), "open", "");
+    unscaled(root.path(), 8);
     let art: [(&str, [u8; 4]); 6] = [
         ("idle", RED),
         ("dance", BLUE),
@@ -534,7 +559,7 @@ fn moods_with_their_own_art_show_it() {
 #[test]
 fn a_mood_without_its_art_falls_back_in_order() {
     let root = temp();
-    clear_scene(root.path(), "open", "");
+    unscaled(root.path(), 8);
     state(root.path(), "cat", "idle", 4, 4, RED);
     state(root.path(), "cat", "dance", 4, 4, BLUE);
     let mut stage = stage(root.path());
@@ -572,7 +597,7 @@ fn sleepers_snore_and_searchers_show_a_magnifier() {
 #[test]
 fn dance_frames_follow_the_beats() {
     let root = temp();
-    clear_scene(root.path(), "open", "");
+    unscaled(root.path(), 8);
     let dir = root.path().join("sprites/disco");
     png(&dir.join("idle.png"), 4, 4, |_, _| RED);
     // Two 4×4 frames side by side: red, then blue.
@@ -596,7 +621,7 @@ fn dance_frames_follow_the_beats() {
 #[test]
 fn an_idle_only_character_hops_on_the_beat_when_dancing() {
     let root = temp();
-    clear_scene(root.path(), "open", "");
+    unscaled(root.path(), 8);
     state(root.path(), "cat", "idle", 4, 4, RED);
     // A beat at 1.0 s, then a quarter of a beat later the figure is at its
     // highest: three pixels up.

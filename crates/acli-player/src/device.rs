@@ -2,6 +2,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use acli_domain::Reason;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 
@@ -11,10 +12,10 @@ use crate::output::{Backend, Controls, Output, Renderer, is_fatal, wire};
 pub(crate) struct Cpal;
 
 impl Backend for Cpal {
-    fn open(&self, controls: &Arc<Controls>) -> Result<Output, String> {
+    fn open(&self, controls: &Arc<Controls>) -> Result<Output, Reason> {
         let device = cpal::default_host()
             .default_output_device()
-            .ok_or("no output device")?;
+            .ok_or(Reason::NoOutputDevice)?;
         open_on(&device, controls)
     }
 }
@@ -23,11 +24,13 @@ impl Backend for Cpal {
 pub(crate) fn open_on<D: DeviceTrait>(
     device: &D,
     controls: &Arc<Controls>,
-) -> Result<Output, String>
+) -> Result<Output, Reason>
 where
     D::Stream: 'static,
 {
-    let supported = device.default_output_config().map_err(|e| e.to_string())?;
+    let supported = device
+        .default_output_config()
+        .map_err(|e| Reason::Other(e.to_string()))?;
     let config = supported.config();
     let (rate, channels) = (config.sample_rate, usize::from(config.channels));
     let (ring, renderer) = wire(controls, rate, channels);
@@ -39,9 +42,9 @@ where
         SampleFormat::I16 => build::<D, i16>(device, config, d, renderer),
         SampleFormat::U16 => build::<D, u16>(device, config, d, renderer),
         SampleFormat::I32 => build::<D, i32>(device, config, d, renderer),
-        other => Err(format!("unsupported sample format {other}")),
+        other => Err(Reason::UnsupportedSampleFormat(other.to_string())),
     }?;
-    stream.play().map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| Reason::Other(e.to_string()))?;
     Ok(Output {
         ring,
         rate,
@@ -56,7 +59,7 @@ fn build<D: DeviceTrait, T: SizedSample + FromSample<f32>>(
     config: StreamConfig,
     dead: Arc<AtomicBool>,
     mut renderer: Renderer,
-) -> Result<D::Stream, String> {
+) -> Result<D::Stream, Reason> {
     device
         .build_output_stream(
             config,
@@ -68,5 +71,5 @@ fn build<D: DeviceTrait, T: SizedSample + FromSample<f32>>(
             },
             None,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string().into())
 }

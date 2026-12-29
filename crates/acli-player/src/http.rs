@@ -6,14 +6,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use acli_domain::SecretUrl;
+use acli_domain::{Reason, SecretUrl};
 use reqwest::blocking::{Client, Response};
 use reqwest::{StatusCode, header};
 use symphonia::core::io::MediaSource;
 
 use crate::Tuning;
-
-const REFUSED: &str = "the server refused the stream";
 
 /// The HTTP client and how patient downloads are with it.
 #[derive(Clone)]
@@ -49,7 +47,7 @@ struct State {
     at: u64,
     /// Offset the reader asks the downloader to jump to.
     want: Option<u64>,
-    error: Option<String>,
+    error: Option<Reason>,
 }
 
 impl State {
@@ -336,8 +334,8 @@ impl MediaSource for Source {
 
 enum Stop {
     /// Worth retrying.
-    Retry(String),
-    Fatal(String),
+    Retry(Reason),
+    Fatal(Reason),
     /// The requested stretch is done, or the reader wants another.
     Moved,
 }
@@ -399,8 +397,8 @@ fn download(shared: &Shared, http: &Http, url: &SecretUrl) {
 }
 
 /// Never let the signed URL reach an error message.
-fn redact(e: reqwest::Error) -> String {
-    format!("network error: {}", e.without_url())
+fn redact(e: reqwest::Error) -> Reason {
+    Reason::Network(e.without_url().to_string())
 }
 
 fn header_str(res: &Response, name: header::HeaderName) -> &str {
@@ -426,7 +424,7 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
     let res = req.send().map_err(|e| Stop::Retry(redact(e)))?;
     let status = res.status();
     if !status.is_success() {
-        let msg = format!("{REFUSED} (HTTP {})", status.as_u16());
+        let msg = Reason::StreamRefusedStatus(status.as_u16());
         return Err(if status.is_server_error() {
             Stop::Retry(msg)
         } else {
@@ -443,8 +441,9 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
         let mut body = Vec::new();
         let _ = res.take(4096).read_to_end(&mut body);
         let body = String::from_utf8_lossy(&body);
-        let msg =
-            server_message(&body).map_or_else(|| REFUSED.to_owned(), |m| format!("{REFUSED}: {m}"));
+        let msg = server_message(&body).map_or(Reason::StreamRefused, |m| {
+            Reason::StreamRefusedMessage(m.to_owned())
+        });
         return Err(Stop::Fatal(msg));
     }
     let partial = status == StatusCode::PARTIAL_CONTENT;
@@ -454,9 +453,7 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
             .unwrap_or("");
         let start: Option<u64> = range.split('-').next().and_then(|v| v.parse().ok());
         if start != Some(*at) {
-            return Err(Stop::Fatal(
-                "the server returned the wrong byte range".into(),
-            ));
+            return Err(Stop::Fatal(Reason::WrongByteRange));
         }
         (*at, range.rsplit('/').next().and_then(|v| v.parse().ok()))
     } else {
@@ -468,7 +465,7 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
         let mut s = shared.lock();
         // Splicing two different files would play garbage.
         if s.len.zip(total).is_some_and(|(known, now)| known != now) {
-            return Err(Stop::Fatal("the stream changed on the server".into()));
+            return Err(Stop::Fatal(Reason::StreamChanged));
         }
         s.ranges_ok = !ignored
             && (partial || header_str(&res, header::ACCEPT_RANGES).eq_ignore_ascii_case("bytes"));
@@ -485,7 +482,7 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
         if shared.cancelled() {
             return Err(Stop::Moved);
         }
-        let n = n.map_err(|_| Stop::Retry("network error: the download was interrupted".into()))?;
+        let n = n.map_err(|_| Stop::Retry(Reason::DownloadInterrupted))?;
         let mut s = shared.lock();
         if n == 0 {
             return match s.len {
@@ -493,16 +490,14 @@ fn fetch(shared: &Shared, client: &Client, url: &SecretUrl, at: &mut u64) -> Res
                     s.len = Some(*at);
                     Ok(())
                 }
-                Some(len) if *at < len => Err(Stop::Retry(
-                    "network error: the download was cut short".into(),
-                )),
+                Some(len) if *at < len => Err(Stop::Retry(Reason::DownloadCutShort)),
                 Some(_) => Err(Stop::Moved),
             };
         }
         s.file
             .seek(SeekFrom::Start(*at))
             .and_then(|_| s.file.write_all(&chunk[..n]))
-            .map_err(|e| Stop::Fatal(format!("cannot write the temporary file: {e}")))?;
+            .map_err(|e| Stop::Fatal(Reason::CannotWriteTemp(e.to_string())))?;
         s.insert(*at, *at + n as u64);
         *at += n as u64;
         s.at = *at;

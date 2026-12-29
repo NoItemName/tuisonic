@@ -4,7 +4,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, CoverId, Playlist, PlaylistId, SearchResults, Song, SongId,
+    Album, AlbumId, Artist, ArtistId, CoverId, Directory, Folder, FolderId, MusicFolder,
+    MusicFolderId, Playlist, PlaylistId, SearchResults, Song, SongId,
 };
 use serde_json::Value;
 
@@ -110,6 +111,66 @@ fn playlist(v: &Value) -> Option<Playlist> {
         name: string(v, "name").unwrap_or_default(),
         song_count: small(v, "songCount"),
     })
+}
+
+fn music_folder(v: &Value) -> Option<MusicFolder> {
+    Some(MusicFolder {
+        id: MusicFolderId(string(v, "id")?),
+        name: string(v, "name").unwrap_or_default(),
+    })
+}
+
+fn folder(v: &Value) -> Option<Folder> {
+    Some(Folder {
+        id: FolderId(string(v, "id")?),
+        name: string(v, "title")
+            .or_else(|| string(v, "name"))
+            .unwrap_or_default(),
+        artist: string(v, "artist"),
+        cover: string(v, "coverArt").map(CoverId),
+    })
+}
+
+/// A flag that is a boolean in JSON and text in XML.
+fn flag(value: &Value, key: &str) -> bool {
+    match value.get(key) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => s == "true",
+        _ => false,
+    }
+}
+
+/// Library roots of the `musicFolder` list.
+pub(crate) fn music_folders(value: &Value) -> Vec<MusicFolder> {
+    list(value, "musicFolder")
+        .iter()
+        .filter_map(music_folder)
+        .collect()
+}
+
+/// The top level of a library: directories under `index[]`, loose songs in `child`.
+pub(crate) fn folder_index(value: &Value) -> Directory {
+    Directory {
+        folders: list(value, "index")
+            .iter()
+            .flat_map(|index| list(index, "artist"))
+            .filter_map(folder)
+            .collect(),
+        songs: songs(value, "child"),
+    }
+}
+
+/// The `child` list of a directory, split into subdirectories and songs.
+pub(crate) fn directory(value: &Value) -> Directory {
+    let mut directory = Directory::default();
+    for entry in list(value, "child") {
+        if flag(entry, "isDir") {
+            directory.folders.extend(folder(entry));
+        } else {
+            directory.songs.extend(song(entry));
+        }
+    }
+    directory
 }
 
 /// Artists of the `artist` list under `value`.

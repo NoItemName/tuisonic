@@ -11,6 +11,10 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase};
 
+/// Our own reasons for refusing a stream, told apart from Symphonia's.
+pub(crate) const NO_AUDIO_TRACK: &str = "no audio track";
+pub(crate) const NO_AUDIO_PARAMETERS: &str = "no audio parameters";
+
 /// An open, decodable audio stream.
 pub(crate) struct Dec {
     format: Box<dyn FormatReader>,
@@ -62,12 +66,12 @@ impl Dec {
         )?;
         let t = format
             .default_track(TrackType::Audio)
-            .ok_or(Error::Unsupported("no audio track"))?;
+            .ok_or(Error::Unsupported(NO_AUDIO_TRACK))?;
         let mut params = t
             .codec_params
             .as_ref()
             .and_then(|p| p.audio())
-            .ok_or(Error::Unsupported("no audio parameters"))?
+            .ok_or(Error::Unsupported(NO_AUDIO_PARAMETERS))?
             .clone();
         let (mut lead, mut end) = (0, None);
         if params.codec == CODEC_ID_OPUS {

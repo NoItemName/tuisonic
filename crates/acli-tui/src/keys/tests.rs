@@ -83,7 +83,9 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::CycleMotion
         | Action::FullScreen
         | Action::ToggleCover
+        | Action::ToggleBrowse
         | Action::Help
+        | Action::OpenSettings
         | Action::Quit => true,
         // While typing.
         Action::SearchChar(_)
@@ -93,6 +95,9 @@ fn from_the_keyboard(a: Action) -> bool {
         // Mouse or remote forms of something a key already does.
         Action::SearchBlur
         | Action::GalleryTab(_)
+        | Action::CloseSettings
+        | Action::SettingsMove(_)
+        | Action::SettingsActivate(_)
         | Action::Focus(_)
         | Action::Select(..)
         | Action::Scroll(..)
@@ -110,8 +115,8 @@ fn from_the_keyboard(a: Action) -> bool {
 fn every_keyboard_action_has_a_key() {
     let bound: Vec<Action> = BINDINGS.iter().map(|b| b.action).collect();
     assert!(bound.iter().all(|a| from_the_keyboard(*a)));
-    // 35 plain actions, with five sections for Go.
-    assert_eq!(bound.len(), 39);
+    // 37 plain actions, with five sections for Go.
+    assert_eq!(bound.len(), 41);
     for section in Section::ALL {
         assert!(bound.contains(&Action::Go(section)));
     }
@@ -128,15 +133,13 @@ fn typing_only_edits_the_text() {
                 C(c) => Some(Action::SearchChar(c)),
                 KeyCode::Enter | KeyCode::Down => Some(Action::SearchSubmit),
                 KeyCode::Esc => Some(Action::SearchCancel),
+                // Outside the search box it goes back.
+                KeyCode::Backspace => Some(Action::SearchBackspace),
                 _ => None,
             };
             assert_eq!(got, expected, "{code:?}");
         }
     }
-    assert_eq!(
-        action(press(KeyCode::Backspace), true, false),
-        Some(Action::SearchBackspace)
-    );
 }
 
 #[test]

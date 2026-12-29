@@ -80,6 +80,28 @@ impl Scenery {
         self.stage.entries().iter().filter(move |e| e.kind == kind)
     }
 
+    /// Gallery row of the pinned art of one kind; 0 is "at random".
+    fn pinned_row(&self, tab: usize) -> usize {
+        let pinned = self.pinned();
+        let at = self
+            .of(KINDS[tab])
+            .position(|e| Some(&e.name) == pinned[tab].as_ref());
+        at.map_or(0, |i| i + 1)
+    }
+
+    /// Title of the pinned art of one kind; `None` means random.
+    pub(crate) fn pinned_title(&self, tab: usize) -> Option<String> {
+        let row = self.pinned_row(tab.min(1)).checked_sub(1)?;
+        self.titles(KINDS[tab.min(1)]).into_iter().nth(row)
+    }
+
+    /// Pins the next art of one kind, going through "at random".
+    pub(crate) fn cycle(&mut self, tab: usize) {
+        let tab = tab.min(1);
+        let rows = self.of(KINDS[tab]).count() + 1;
+        self.confirm(tab, (self.pinned_row(tab) + 1) % rows);
+    }
+
     /// Row 0 is "at random".
     fn select(&mut self, tab: usize, index: usize) {
         let kind = KINDS[tab.min(1)];

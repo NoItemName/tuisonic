@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::SecretUrl;
+use crate::{Reason, SecretUrl};
 
 /// Something to play. `token` is chosen by the caller and echoed in events.
 #[derive(Clone, Debug)]
@@ -54,8 +54,8 @@ pub enum PlayerEvent {
     Started(u64),
     /// A track ended and nothing was prepared after it.
     Finished(u64),
-    /// A track could not be played. The message contains no URL.
-    Failed(u64, String),
+    /// A track could not be played. The reason contains no URL.
+    Failed(u64, Reason),
 }
 
 /// An audio player. Every method returns immediately; the work happens on

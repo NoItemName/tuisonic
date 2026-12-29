@@ -1,4 +1,5 @@
 //! One thread per loaded track: download, decode and convert.
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::mpsc::{
@@ -7,12 +8,12 @@ use std::sync::mpsc::{
 use std::thread;
 use std::time::Duration;
 
-use acli_domain::Track;
+use acli_domain::{Reason, Track};
 use symphonia::core::errors::{Error, SeekErrorKind};
 use symphonia::core::formats::SeekMode;
 
 use crate::convert::Convert;
-use crate::dec::Dec;
+use crate::dec::{self, Dec};
 use crate::http::{Http, Seeking, Source, Tap};
 
 /// Chunks decoded ahead of the output ring.
@@ -26,7 +27,26 @@ pub(crate) enum Msg {
     /// Interleaved samples in the device format.
     Pcm(u32, Vec<f32>),
     End(u32),
-    Failed(String),
+    Failed(Reason),
+}
+
+/// The reason inside an I/O error of ours, or the error's own text.
+fn io_reason(error: &io::Error) -> Reason {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Reason>())
+        .cloned()
+        .unwrap_or_else(|| error.to_string().into())
+}
+
+/// What the decoder failed on, keeping the texts that are ours translatable.
+fn decode_reason(error: &Error) -> Reason {
+    match error {
+        Error::IoError(e) => io_reason(e),
+        Error::Unsupported(dec::NO_AUDIO_TRACK) => Reason::NoAudioTrack,
+        Error::Unsupported(dec::NO_AUDIO_PARAMETERS) => Reason::NoAudioParameters,
+        other => other.to_string().into(),
+    }
 }
 
 /// The engine's handle on a deck thread. Dropping it cancels the thread.
@@ -112,13 +132,13 @@ impl Worker {
         }
     }
 
-    fn run(&self, http: Http, track: &Track) -> Result<(), String> {
+    fn run(&self, http: Http, track: &Track) -> Result<(), Reason> {
         let (mut source, mime) = Source::open(http, track.url.clone(), self.cancel.clone())
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| io_reason(&e))?;
         source.interrupt_on(self.seeking.clone());
         let progress = source.progress();
         self.send_last(Msg::Tap(source.tap()));
-        let fail = |e: symphonia::core::errors::Error| format!("cannot decode: {e}");
+        let fail = |e: Error| Reason::CannotDecode(Box::new(decode_reason(&e)));
         let mut dec = Dec::open(Box::new(source), &mime, track.suffix.as_deref()).map_err(fail)?;
         self.seeking.armed.store(true, SeqCst);
         let duration = dec.duration_secs();
@@ -173,7 +193,7 @@ impl Worker {
                             ended = true;
                             pending = Some(Msg::End(epoch));
                         } else {
-                            return Err("cannot seek in this stream".into());
+                            return Err(Reason::CannotSeek);
                         }
                     }
                 }

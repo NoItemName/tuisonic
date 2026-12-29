@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 
+use acli_domain::Reason;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
 use super::*;
@@ -92,7 +93,13 @@ async fn error_41_on_public_plain_http_sends_no_password() {
     for _ in 0..2 {
         let error = http.get("ping", &[]).await.unwrap_err();
         assert!(
-            matches!(&error, SourceError::Server { code: 41, message } if message.contains("https")),
+            matches!(
+                &error,
+                SourceError::Server {
+                    code: 41,
+                    message: Reason::PasswordLoginNeedsHttps
+                }
+            ),
             "{error:?}"
         );
     }
@@ -121,5 +128,5 @@ async fn a_silent_server_times_out_without_naming_the_address() {
 
     let error = http.get("ping", &[]).await.unwrap_err();
 
-    assert!(matches!(&error, SourceError::Network(m) if m == "timed out"));
+    assert!(matches!(&error, SourceError::Network(Reason::TimedOut)));
 }

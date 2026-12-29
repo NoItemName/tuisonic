@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use acli_domain::SourceError;
+use acli_domain::{Reason, SourceError};
 use md5::{Digest, Md5};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
@@ -42,7 +42,7 @@ impl Http {
         username: &str,
         password: SecretString,
     ) -> Result<Self, SourceError> {
-        let invalid = || SourceError::Network("invalid server address".to_owned());
+        let invalid = || SourceError::Network(Reason::InvalidAddress);
         let mut base = Url::parse(base_url.trim()).map_err(|_| invalid())?;
         if !matches!(base.scheme(), "http" | "https") || base.host().is_none() {
             return Err(invalid());
@@ -118,7 +118,7 @@ impl Http {
         let bytes = response.bytes().await.map_err(network)?;
         let failed = || SourceError::Server {
             code: i32::from(status.as_u16()),
-            message: "HTTP error".to_owned(),
+            message: Reason::HttpError,
         };
         // An HTML page with success is the web app answering for an unknown
         // endpoint; with a failure status it is just an error page.
@@ -175,8 +175,7 @@ impl Http {
                 if !password_allowed(&self.base) {
                     return Err(SourceError::Server {
                         code: TOKEN_UNSUPPORTED,
-                        message: "this server needs a password login, which requires https"
-                            .to_owned(),
+                        message: Reason::PasswordLoginNeedsHttps,
                     });
                 }
                 self.password_mode.store(true, Ordering::Relaxed);
@@ -194,7 +193,7 @@ impl Http {
     ) -> Result<Value, SourceError> {
         match self.fetch(endpoint, params).await? {
             Body::Data(value) => Ok(value),
-            Body::Image(_) => Err(SourceError::Decode("unexpected image".to_owned())),
+            Body::Image(_) => Err(SourceError::Decode(Reason::UnexpectedImage)),
         }
     }
 }
@@ -227,11 +226,13 @@ fn hex(bytes: &[u8]) -> String {
 fn withhold(error: SourceError, secrets: &[String]) -> SourceError {
     match error {
         SourceError::Server { code, message }
-            if secrets.iter().any(|secret| message.contains(secret)) =>
+            if secrets
+                .iter()
+                .any(|secret| message.to_string().contains(secret)) =>
         {
             SourceError::Server {
                 code,
-                message: "(server message withheld)".to_owned(),
+                message: Reason::MessageWithheld,
             }
         }
         other => other,
@@ -242,11 +243,11 @@ fn withhold(error: SourceError, secrets: &[String]) -> SourceError {
 fn network(error: reqwest::Error) -> SourceError {
     let error = error.without_url();
     let message = if error.is_timeout() {
-        "timed out".to_owned()
+        Reason::TimedOut
     } else if error.is_connect() {
-        "could not connect".to_owned()
+        Reason::CouldNotConnect
     } else {
-        error.to_string()
+        Reason::Other(error.to_string())
     };
     SourceError::Network(message)
 }

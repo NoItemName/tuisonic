@@ -5,12 +5,23 @@ use crate::canvas::Canvas;
 use crate::library::{Anim, Character, React, Scene};
 use crate::motion::Motion;
 use crate::random::unit;
+use crate::scale::Cache;
 
-/// Where a scene lands on the canvas.
+/// The size a `width` × `height` scene takes on a canvas. It fits the canvas
+/// height, keeping its aspect ratio. A canvas much wider than that would smear
+/// the edge columns over the sides, so there the scene grows to cover the
+/// width, up to its full size and while 60 % of its height stays visible.
+pub(crate) fn scene_size((width, height): (u32, u32), canvas: &Canvas) -> (u32, u32) {
+    let (width, height) = (u64::from(width.max(1)), u64::from(height.max(1)));
+    let (room_w, room_h) = (canvas.width.max(1) as u64, canvas.height.max(1) as u64);
+    let cover = (room_w * height / width).min(height).min(room_h * 10 / 6);
+    let tall = room_h.max(cover);
+    ((width * tall).div_ceil(height) as u32, tall as u32)
+}
+
+/// Where a scene, already resized, lands on the canvas.
 #[derive(Clone, Copy)]
 pub(crate) struct Placement {
-    /// Downscale factor.
-    pub(crate) k: u32,
     pub(crate) x: i32,
     pub(crate) y: i32,
     pub(crate) width: i32,
@@ -18,17 +29,11 @@ pub(crate) struct Placement {
 }
 
 impl Placement {
-    /// Anchors the scene bottom centre, shrinking it when much of it would be
-    /// lost.
+    /// Anchors the scene bottom centre.
     pub(crate) fn new(scene: &Scene, canvas: &Canvas) -> Self {
-        let full = scene.background.height as i32;
-        let k = (1..=3)
-            .find(|&k| canvas.height * 10 >= (full / k) * 6)
-            .unwrap_or(3);
-        let width = (scene.background.width as i32 / k).max(1);
-        let height = (full / k).max(1);
+        let width = scene.background.width as i32;
+        let height = scene.background.height as i32;
         Self {
-            k: k as u32,
             x: (canvas.width - width) / 2,
             y: canvas.height - height,
             width,
@@ -38,7 +43,7 @@ impl Placement {
 
     /// Canvas row where the character stands.
     pub(crate) fn ground(&self, scene: &Scene) -> Option<i32> {
-        scene.ground.map(|g| self.y + (g / self.k) as i32)
+        scene.ground.map(|g| self.y + g as i32)
     }
 
     /// Whether a canvas pixel shows open sky.
@@ -46,8 +51,8 @@ impl Placement {
         if y < self.y {
             return true;
         }
-        let sx = (x - self.x).clamp(0, self.width - 1) as usize * self.k as usize;
-        let sy = (y - self.y) as usize * self.k as usize;
+        let sx = (x - self.x).clamp(0, self.width - 1) as usize;
+        let sy = (y - self.y) as usize;
         let index = sy * scene.background.width as usize + sx;
         scene.open_sky.get(index).copied().unwrap_or(false)
     }
@@ -58,7 +63,7 @@ impl Placement {
         for y in self.y.max(0)..canvas.height.min(self.y + self.height) {
             for x in 0..canvas.width {
                 let sx = (x - self.x).clamp(0, self.width - 1);
-                let p = layer.shrunk(frame, sx as u32, (y - self.y) as u32, self.k);
+                let p = layer.pixel(frame, sx as u32, (y - self.y) as u32);
                 if p[3] == 0 {
                     continue;
                 }
@@ -72,8 +77,15 @@ impl Placement {
         }
     }
 
-    /// Sky, background and lights.
-    pub(crate) fn backdrop(&self, canvas: &mut Canvas, scene: &Scene, motion: &Motion) {
+    /// Sky, background and lights. `full_width` is that of the scene before it
+    /// was resized.
+    pub(crate) fn backdrop(
+        &self,
+        canvas: &mut Canvas,
+        scene: &Scene,
+        full_width: u32,
+        motion: &Motion,
+    ) {
         let [r, g, b] = scene.sky;
         for y in 0..self.y.min(canvas.height) {
             for x in 0..canvas.width {
@@ -92,7 +104,8 @@ impl Placement {
             self.layer(canvas, lights, motion.now, |sx| {
                 if flicker {
                     // Each patch of columns flickers on its own.
-                    0.65 + 0.35 * unit(step, (sx as u64 * u64::from(self.k)) / 8)
+                    let column = sx as u64 * u64::from(full_width) / self.width.max(1) as u64;
+                    0.65 + 0.35 * unit(step, column / 8)
                 } else {
                     strength
                 }
@@ -116,12 +129,33 @@ pub(crate) struct Bounds {
     pub(crate) bottom: i32,
 }
 
-/// Draws the character inside `bounds`, standing on `ground` when it can.
+/// Resized character strips, keyed by name, state and size.
+pub(crate) type Figures = Cache<(String, Mood, u32, u32), Anim>;
+
+/// The size of a `w` × `h` figure scaled by `scale` and then, keeping its
+/// aspect ratio, shrunk to fit `room`.
+fn figure_size((w, h): (u32, u32), scale: (u32, u32), room: (u32, u32)) -> (u32, u32) {
+    let by = |v: u32| (v * scale.0 + scale.1 / 2) / scale.1.max(1);
+    let (w, h) = (by(w).max(1), by(h).max(1));
+    if w <= room.0 && h <= room.1 {
+        (w, h)
+    } else if u64::from(w) * u64::from(room.1) > u64::from(h) * u64::from(room.0) {
+        (room.0, (h * room.0 / w).max(1))
+    } else {
+        ((w * room.1 / h).max(1), room.1)
+    }
+}
+
+/// Draws the character inside `bounds`, standing on `ground` when it can, at
+/// the scale of the scene (resized height over full height).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn character(
     canvas: &mut Canvas,
-    art: &Character,
+    figures: &mut Figures,
+    (name, art): (&str, &Character),
     bounds: Bounds,
     ground: Option<i32>,
+    scale: (u32, u32),
     mood: Mood,
     motion: &Motion,
 ) {
@@ -140,16 +174,25 @@ pub(crate) fn character(
     if room_w <= 0 || room_h <= 0 {
         return;
     }
-    let (w, h) = (anim.width as i32, anim.height as i32);
+    let (width, height) = figure_size(
+        (anim.width, anim.height),
+        scale,
+        (room_w as u32, room_h as u32),
+    );
+    let full_height = anim.height.max(1) as i32;
+    let anim = figures.get(
+        |k| k.0 == name && (k.1, k.2, k.3) == (used, width, height),
+        || {
+            let key = (name.to_owned(), used, width, height);
+            (key, anim.resized_sharp(width, height))
+        },
+    );
+    let (w, h) = (width as i32, height as i32);
     // The ground counts only if at least half of the figure fits above it.
     let feet = ground
         .map(|g| g + 1)
-        .filter(|&f| f <= bounds.bottom && (f - bounds.top) * 2 >= room_h.min(h));
-    let k = (1..=8)
-        .find(|k| w / k <= room_w && h / k <= room_h)
-        .unwrap_or(8);
-    let (w, h) = (w / k, h / k);
-    let feet = feet.unwrap_or(bounds.bottom);
+        .filter(|&f| f <= bounds.bottom && (f - bounds.top) * 2 >= room_h.min(h))
+        .unwrap_or(bounds.bottom);
 
     let dancing = matches!(mood, Mood::Dance | Mood::Happy);
     let position = motion.beat_position();
@@ -160,7 +203,8 @@ pub(crate) fn character(
         anim.frame_at(motion.now)
     };
     let hop = if dancing && used == Mood::Idle && !motion.calm {
-        ((position.fract() * std::f64::consts::PI).sin() * 3.0).round() as i32 / k
+        // Three pixels of the full-size figure.
+        ((position.fract() * std::f64::consts::PI).sin() * 3.0).round() as i32 * h / full_height
     } else {
         0
     };
@@ -170,7 +214,7 @@ pub(crate) fn character(
     let top = feet - h - hop;
     for y in 0..h {
         for x in 0..w {
-            let mut p = anim.shrunk(frame, x as u32, y as u32, k as u32);
+            let mut p = anim.pixel(frame, x as u32, y as u32);
             if grey {
                 let l = ((u32::from(p[0]) * 3 + u32::from(p[1]) * 6 + u32::from(p[2])) / 10) as u8;
                 p = [l, l, l, p[3]];

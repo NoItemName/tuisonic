@@ -13,13 +13,15 @@ mod effects;
 mod library;
 mod motion;
 mod random;
+mod scale;
 
 use canvas::Canvas;
-use draw::{Bounds, Placement};
+use draw::{Bounds, Figures, Placement};
 use effects::Sky;
-use library::Library;
+use library::{Library, Scene};
 use motion::Motion;
 use random::{Picker, Rng};
+use scale::Cache;
 
 /// What the character should be doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,6 +101,9 @@ pub struct Stage {
     motion: Motion,
     canvas: Canvas,
     animation: Animation,
+    /// Scenes resized for the canvases on screen, keyed by name and size.
+    scenes: Cache<(String, u32, u32), Scene>,
+    figures: Figures,
 }
 
 impl Stage {
@@ -200,25 +205,40 @@ impl Stage {
             .scene
             .current
             .as_ref()
-            .and_then(|name| self.library.scenes.get(name));
+            .and_then(|name| Some((name, self.library.scenes.get(name)?)));
         let art = self
             .character
             .current
             .as_ref()
-            .and_then(|name| self.library.characters.get(name));
-        let stage = scene.map(|scene| Sky {
-            scene,
-            place: Placement::new(scene, canvas),
-            motion: &self.motion,
+            .and_then(|name| Some((name, self.library.characters.get(name)?)));
+        // The scale of the scene, resized height over full height, which the
+        // character shares.
+        let mut scale = (1, 1);
+        let mut full_width = 0;
+        let stage = scene.map(|(name, full)| {
+            let size = (full.background.width, full.background.height);
+            let (width, height) = draw::scene_size(size, canvas);
+            scale = (height, size.1);
+            full_width = size.0;
+            let scene = self.scenes.get(
+                |k| k.0 == *name && (k.1, k.2) == (width, height),
+                || ((name.clone(), width, height), full.resized(width, height)),
+            );
+            Sky {
+                scene,
+                place: Placement::new(scene, canvas),
+                motion: &self.motion,
+            }
         });
         if let Some(sky) = &stage {
-            sky.place.backdrop(canvas, sky.scene, &self.motion);
+            sky.place
+                .backdrop(canvas, sky.scene, full_width, &self.motion);
             sky.behind(canvas);
         }
 
         // A scene without ground has no room for a character nobody asked for.
-        let welcome = scene.is_none_or(|s| s.ground.is_some()) || self.character.pinned;
-        if let Some(art) = art.filter(|_| welcome) {
+        let welcome = scene.is_none_or(|(_, s)| s.ground.is_some()) || self.character.pinned;
+        if let Some((name, art)) = art.filter(|_| welcome) {
             let inner = character_area.intersection(area);
             let left = i32::from(inner.x.saturating_sub(area.x));
             let top = i32::from(inner.y.saturating_sub(area.y)) * 2;
@@ -229,7 +249,16 @@ impl Stage {
                 bottom: top + i32::from(inner.height) * 2,
             };
             let ground = stage.as_ref().and_then(|s| s.place.ground(s.scene));
-            draw::character(canvas, art, bounds, ground, mood, &self.motion);
+            draw::character(
+                canvas,
+                &mut self.figures,
+                (name, art),
+                bounds,
+                ground,
+                scale,
+                mood,
+                &self.motion,
+            );
         }
 
         if let Some(sky) = &stage {

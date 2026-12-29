@@ -12,7 +12,7 @@ use acli_domain::{
 use image::{ImageFormat, ImageReader};
 use serde::Deserialize;
 
-use crate::{Entry, Kind, Mood};
+use crate::{Entry, Kind, Mood, scale};
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
@@ -51,29 +51,37 @@ impl Anim {
         self.pixels.get(index).copied().unwrap_or_default()
     }
 
-    /// Pixel of the frame shrunk `k` times by box average, with on/off alpha.
-    pub(crate) fn shrunk(&self, frame: u32, x: u32, y: u32, k: u32) -> [u8; 4] {
-        if k <= 1 {
-            return self.pixel(frame, x, y);
-        }
-        let (mut sum, mut opaque, mut total) = ([0u32; 3], 0u32, 0u32);
-        for sy in y * k..((y + 1) * k).min(self.height) {
-            for sx in x * k..((x + 1) * k).min(self.width) {
-                let p = self.pixel(frame, sx, sy);
-                total += 1;
-                if p[3] > 0 {
-                    opaque += 1;
-                    for (s, v) in sum.iter_mut().zip(p) {
-                        *s += u32::from(v);
-                    }
+    /// A copy with every frame resized to `width` × `height`, mixing colours.
+    pub(crate) fn resized(&self, width: u32, height: u32) -> Anim {
+        self.resampled(width, height, false)
+    }
+
+    /// A copy resized without mixing colours, for figures.
+    pub(crate) fn resized_sharp(&self, width: u32, height: u32) -> Anim {
+        self.resampled(width, height, true)
+    }
+
+    fn resampled(&self, width: u32, height: u32, sharp: bool) -> Anim {
+        let (from, to) = ((self.width, self.height), (width, height));
+        let mut pixels = Vec::with_capacity((width * self.frames * height) as usize);
+        for y in 0..height {
+            for frame in 0..self.frames {
+                for x in 0..width {
+                    let source = |sx, sy| self.pixel(frame, sx, sy);
+                    pixels.push(if sharp {
+                        scale::sample_sharp((x, y), from, to, source)
+                    } else {
+                        scale::sample((x, y), from, to, source)
+                    });
                 }
             }
         }
-        if opaque == 0 || opaque * 2 < total {
-            return [0; 4];
+        Anim {
+            width,
+            height,
+            pixels,
+            ..*self
         }
-        let [r, g, b] = sum.map(|s| (s / opaque) as u8);
-        [r, g, b, 255]
     }
 
     /// Frame shown at `seconds` when running on its own clock.
@@ -129,6 +137,43 @@ pub(crate) struct Scene {
     pub(crate) ground: Option<u32>,
     /// Background pixels that belong to the sky, where stars may show.
     pub(crate) open_sky: Vec<bool>,
+}
+
+impl Scene {
+    /// A copy with every layer, the ground and the sky mask resized so that the
+    /// background measures `width` × `height`.
+    pub(crate) fn resized(&self, width: u32, height: u32) -> Scene {
+        let from = (self.background.width, self.background.height);
+        let layer = |anim: &Anim| {
+            // Layers follow the background's factor, whatever their size.
+            let w = (anim.width * width).div_ceil(from.0.max(1)).max(1);
+            let h = (anim.height * height).div_ceil(from.1.max(1)).max(1);
+            anim.resized(w, h)
+        };
+        let sky = |x: u32, y: u32| {
+            let open = self.open_sky.get((y * from.0 + x) as usize);
+            // Opaque means sky, so the majority of the area decides.
+            if open.copied().unwrap_or(false) {
+                [0, 0, 0, 255]
+            } else {
+                [0; 4]
+            }
+        };
+        let open_sky = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|at| scale::sample(at, from, (width, height), sky)[3] > 0)
+            .collect();
+        Scene {
+            background: self.background.resized(width, height),
+            lights: self.lights.as_ref().map(layer),
+            foreground: self.foreground.as_ref().map(layer),
+            react: self.react,
+            effects: self.effects.clone(),
+            sky: self.sky,
+            ground: self.ground.map(|g| g * height / from.1.max(1)),
+            open_sky,
+        }
+    }
 }
 
 /// Everything that could be loaded.

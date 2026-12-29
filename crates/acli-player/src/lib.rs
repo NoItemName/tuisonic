@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use acli_domain::{PlayState, Player, PlayerEvent, PlayerStatus, Track, Waveform};
+use acli_domain::{Lang, PlayState, Player, PlayerEvent, PlayerStatus, Reason, Track, Waveform};
 
 use crate::engine::Command;
 use crate::output::{Backend, Controls};
@@ -68,13 +68,29 @@ impl Default for Tuning {
 pub enum PlayerError {
     /// No usable audio output.
     #[error("audio output: {0}")]
-    Output(String),
+    Output(Reason),
     /// The HTTP client could not be built.
     #[error("http client: {0}")]
     Http(String),
     /// The player thread could not be started.
     #[error("cannot start the player thread: {0}")]
     Thread(String),
+}
+
+impl PlayerError {
+    /// The message for the user in `lang`. In English it is the `Display` text.
+    pub fn message(&self, lang: Lang) -> String {
+        match lang {
+            Lang::En => self.to_string(),
+            Lang::Es => match self {
+                Self::Output(why) => format!("salida de audio: {}", why.message(lang)),
+                Self::Http(why) => format!("cliente HTTP: {why}"),
+                Self::Thread(why) => {
+                    format!("no se pudo iniciar el hilo del reproductor: {why}")
+                }
+            },
+        }
+    }
 }
 
 /// A [`Player`] that decodes in-process and plays on the default output device.

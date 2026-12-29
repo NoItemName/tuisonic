@@ -1,4 +1,5 @@
 //! Channel mapping and, when the rates differ, resampling to the device format.
+use acli_domain::Reason;
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
 
@@ -26,7 +27,7 @@ pub(crate) struct Convert {
 }
 
 impl Convert {
-    pub(crate) fn new(source: (u32, usize), rate: u32, channels: usize) -> Result<Self, String> {
+    pub(crate) fn new(source: (u32, usize), rate: u32, channels: usize) -> Result<Self, Reason> {
         let resample = if source.0 == rate {
             None
         } else {
@@ -37,7 +38,7 @@ impl Convert {
                 channels,
                 FixedSync::Input,
             )
-            .map_err(|e| format!("cannot resample: {e}"))?;
+            .map_err(|e| Reason::CannotResample(e.to_string()))?;
             Some(Resample {
                 delay: fft.output_delay(),
                 output: vec![0.0; fft.output_frames_max() * channels],
@@ -57,7 +58,7 @@ impl Convert {
     }
 
     /// Appends the converted form of `pcm` to `out`.
-    pub(crate) fn push(&mut self, pcm: &[f32], out: &mut Vec<f32>) -> Result<(), String> {
+    pub(crate) fn push(&mut self, pcm: &[f32], out: &mut Vec<f32>) -> Result<(), Reason> {
         let (from, to) = (self.source.1.max(1), self.channels);
         self.mapped.clear();
         for f in pcm.chunks_exact(from) {
@@ -87,7 +88,7 @@ impl Convert {
     }
 
     /// Appends the tail held back by the resampler.
-    pub(crate) fn finish(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
+    pub(crate) fn finish(&mut self, out: &mut Vec<f32>) -> Result<(), Reason> {
         let to = self.channels;
         let Some(r) = &mut self.resample else {
             return Ok(());
@@ -113,8 +114,8 @@ impl Resample {
         partial: Option<usize>,
         limit: u64,
         out: &mut Vec<f32>,
-    ) -> Result<(), String> {
-        let fail = |e: &dyn std::fmt::Display| format!("cannot resample: {e}");
+    ) -> Result<(), Reason> {
+        let fail = |e: &dyn std::fmt::Display| Reason::CannotResample(e.to_string());
         let in_frames = self.input.len() / channels;
         let out_frames = self.output.len() / channels;
         let input =

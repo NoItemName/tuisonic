@@ -78,8 +78,8 @@ pub(crate) const BINDINGS: &[Binding] = &[
         Text::PageDown,
     ),
     bind(
-        &[C('h'), KeyCode::Esc, KeyCode::Left],
-        "h Esc ←",
+        &[C('h'), KeyCode::Esc, KeyCode::Left, KeyCode::Backspace],
+        "h Esc ← ⌫",
         Action::Back,
         Text::Back,
     ),
@@ -143,6 +143,8 @@ pub(crate) const BINDINGS: &[Binding] = &[
     ),
     bind(&[C('x')], "x", Action::CycleMotion, Text::CycleMotion),
     bind(&[C('c')], "c", Action::ToggleCover, Text::ToggleCover),
+    bind(&[C('B')], "B", Action::ToggleBrowse, Text::ToggleBrowse),
+    bind(&[C('o')], "o", Action::OpenSettings, Text::Settings),
     bind(&[C('?')], "?", Action::Help, Text::Help),
     bind(&[C('q')], "q Ctrl+C", Action::Quit, Text::Quit),
 ];

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use acli_domain::{PlayState, Player, PlayerEvent, SecretUrl, Track};
+use acli_domain::{PlayState, Player, PlayerEvent, Reason, SecretUrl, Track};
 
 use crate::output::{Backend, Controls, Output, Renderer, wire};
 use crate::{NativePlayer, Tuning};
@@ -87,7 +87,7 @@ impl Drop for Stream {
 }
 
 impl Backend for Device {
-    fn open(&self, controls: &Arc<Controls>) -> Result<Output, String> {
+    fn open(&self, controls: &Arc<Controls>) -> Result<Output, Reason> {
         let mut d = self.lock();
         if d.fail_opens > 0 {
             d.fail_opens -= 1;
@@ -213,7 +213,7 @@ impl Rig {
                 PlayerEvent::Started(t) => format!("Started({t})"),
                 PlayerEvent::Finished(t) => format!("Finished({t})"),
                 PlayerEvent::Failed(t, message) => {
-                    self.failures.push(message);
+                    self.failures.push(message.to_string());
                     format!("Failed({t})")
                 }
             });

@@ -1,6 +1,6 @@
 //! Response bodies: JSON or XML into one `Value` shape, and the Subsonic envelope.
 
-use acli_domain::SourceError;
+use acli_domain::{Reason, SourceError};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
@@ -11,19 +11,19 @@ pub(crate) fn envelope(body: &[u8]) -> Result<Value, SourceError> {
     let text = String::from_utf8_lossy(body);
     let text = text.trim_start_matches('\u{feff}').trim_start();
     let mut root = match text.bytes().next() {
-        Some(b'{') => serde_json::from_str(text).map_err(|_| decode("invalid JSON"))?,
+        Some(b'{') => serde_json::from_str(text).map_err(|_| decode(Reason::InvalidJson))?,
         Some(b'<') if is_html(text) => return Err(SourceError::Unsupported),
         Some(b'<') => xml_to_value(text)?,
-        _ => return Err(decode("neither JSON nor XML")),
+        _ => return Err(decode(Reason::NeitherJsonNorXml)),
     };
     let response = root
         .get_mut("subsonic-response")
         .map(Value::take)
-        .ok_or_else(|| decode("missing subsonic-response"))?;
+        .ok_or_else(|| decode(Reason::MissingResponse))?;
     match response.get("status").and_then(Value::as_str) {
         Some("ok") => Ok(response),
         Some("failed") => Err(failure(&response)),
-        _ => Err(decode("unknown response status")),
+        _ => Err(decode(Reason::UnknownStatus)),
     }
 }
 
@@ -35,7 +35,9 @@ fn failure(response: &Value) -> SourceError {
         70 => SourceError::NotFound,
         _ => SourceError::Server {
             code,
-            message: crate::map::string(error, "message").unwrap_or_default(),
+            message: crate::map::string(error, "message")
+                .unwrap_or_default()
+                .into(),
         },
     }
 }
@@ -49,8 +51,8 @@ fn is_html(text: &str) -> bool {
     head.starts_with("<!doctype html") || head.starts_with("<html")
 }
 
-fn decode(message: &str) -> SourceError {
-    SourceError::Decode(message.to_owned())
+fn decode(reason: Reason) -> SourceError {
+    SourceError::Decode(reason)
 }
 
 /// One element being built.
@@ -69,10 +71,10 @@ impl Node {
             ..Node::default()
         };
         for attribute in element.attributes() {
-            let attribute = attribute.map_err(|_| decode("invalid XML attribute"))?;
+            let attribute = attribute.map_err(|_| decode(Reason::InvalidXmlAttribute))?;
             let value = attribute
                 .normalized_value(XmlVersion::Implicit1_0)
-                .map_err(|_| decode("invalid XML attribute"))?;
+                .map_err(|_| decode(Reason::InvalidXmlAttribute))?;
             node.fields.insert(
                 attribute.key.as_ref().to_owned(),
                 Value::String(value.into_owned()),
@@ -106,7 +108,9 @@ fn xml_to_value(text: &str) -> Result<Value, SourceError> {
     let mut reader = Reader::from_str(text);
     let mut stack: Vec<Node> = Vec::new();
     loop {
-        let event = reader.read_event().map_err(|_| decode("invalid XML"))?;
+        let event = reader
+            .read_event()
+            .map_err(|_| decode(Reason::InvalidXml))?;
         let closed = match event {
             Event::Start(element) => {
                 stack.push(Node::open(&element)?);
@@ -138,7 +142,7 @@ fn xml_to_value(text: &str) -> Result<Value, SourceError> {
                 }
                 None
             }
-            Event::Eof => return Err(decode("truncated XML")),
+            Event::Eof => return Err(decode(Reason::TruncatedXml)),
             _ => None,
         };
         if let Some(node) = closed {

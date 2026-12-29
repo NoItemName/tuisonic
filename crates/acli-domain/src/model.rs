@@ -35,6 +35,78 @@ id! {
     PlaylistId,
     /// Cover art id.
     CoverId,
+    /// Music folder id: one of the server's library roots.
+    MusicFolderId,
+    /// Directory id, used when browsing by folders.
+    FolderId,
+}
+
+/// How the library is browsed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Browse {
+    /// By the files' tags: artists and albums.
+    #[default]
+    Tags,
+    /// By the directories on the server.
+    Folders,
+}
+
+impl Browse {
+    /// The mode named `tags` or `folders`.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "tags" => Some(Self::Tags),
+            "folders" => Some(Self::Folders),
+            _ => None,
+        }
+    }
+
+    /// The name written in the configuration and the preferences.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tags => "tags",
+            Self::Folders => "folders",
+        }
+    }
+
+    /// The other mode.
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Tags => Self::Folders,
+            Self::Folders => Self::Tags,
+        }
+    }
+}
+
+/// A library root of the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MusicFolder {
+    /// Server id.
+    pub id: MusicFolderId,
+    /// Display name.
+    pub name: String,
+}
+
+/// A directory without its contents. Albums are directories too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folder {
+    /// Server id.
+    pub id: FolderId,
+    /// Display name.
+    pub name: String,
+    /// Artist name.
+    pub artist: Option<String>,
+    /// Cover art id.
+    pub cover: Option<CoverId>,
+}
+
+/// What a directory holds, in server order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Directory {
+    /// Subdirectories.
+    pub folders: Vec<Folder>,
+    /// Songs directly inside.
+    pub songs: Vec<Song>,
 }
 
 /// An artist.

@@ -3,6 +3,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
+use acli_domain::Reason;
 use cpal::{ErrorKind, FromSample, SizedSample};
 
 /// Number of recent mono samples kept for visualisation.
@@ -72,7 +73,7 @@ pub(crate) struct Output {
 /// Where outputs come from: the sound card, or a fake one in tests.
 pub(crate) trait Backend: Send {
     /// Opens an output that feeds itself from the ring of the returned value.
-    fn open(&self, controls: &Arc<Controls>) -> Result<Output, String>;
+    fn open(&self, controls: &Arc<Controls>) -> Result<Output, Reason>;
 }
 
 /// The two ends of a new one second ring for a stream of the given format.

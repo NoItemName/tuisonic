@@ -3,7 +3,10 @@
 
 mod common;
 
-use acli_domain::{AlbumId, CoverId, MusicSource, Song, SongId, SourceError};
+use acli_domain::{
+    AlbumId, CoverId, Directory, FolderId, MusicFolderId, MusicSource, Reason, Song, SongId,
+    SourceError,
+};
 use acli_subsonic::SubsonicSource;
 use common::*;
 use md5::{Digest, Md5};
@@ -118,7 +121,7 @@ async fn subsonic_error_codes_map_to_errors() {
     ));
     assert!(matches!(
         ping_with(failed(50, "not allowed")).await,
-        Err(SourceError::Server { code: 50, message }) if message == "not allowed"
+        Err(SourceError::Server { code: 50, message }) if message == Reason::from("not allowed")
     ));
     // A failure in XML, with the code as an attribute.
     let text =
@@ -131,7 +134,7 @@ async fn subsonic_error_codes_map_to_errors() {
     let text = r#"{"subsonic-response":{"status":"failed"}}"#;
     assert!(matches!(
         ping_with(body("application/json", text)).await,
-        Err(SourceError::Server { code: 0, message }) if message.is_empty()
+        Err(SourceError::Server { code: 0, message }) if message == Reason::from("")
     ));
 }
 
@@ -235,7 +238,10 @@ async fn a_refused_connection_is_a_network_error() {
         .ping()
         .await
         .unwrap_err();
-    assert!(matches!(&error, SourceError::Network(m) if m == "could not connect"));
+    assert!(matches!(
+        &error,
+        SourceError::Network(Reason::CouldNotConnect)
+    ));
 }
 
 #[tokio::test]
@@ -449,4 +455,113 @@ async fn nothing_printable_holds_a_secret() {
     }
     // Harmless messages are still shown.
     assert!(text.contains("ordinary message"));
+}
+
+#[tokio::test]
+async fn music_folders_are_listed() {
+    let server = MockServer::start().await;
+    on(
+        &server,
+        "getMusicFolders",
+        ok(r#""musicFolders":{"musicFolder":[{"id":0,"name":"Music"},{"id":1,"name":"Live"}]}"#),
+    )
+    .await;
+    let folders = source(&server).music_folders().await.unwrap();
+    let found: Vec<_> = folders
+        .iter()
+        .map(|f| (f.id.as_str(), f.name.as_str()))
+        .collect();
+    assert_eq!(found, [("0", "Music"), ("1", "Live")]);
+}
+
+#[tokio::test]
+async fn the_folder_index_joins_the_letters_and_keeps_loose_songs() {
+    let server = MockServer::start().await;
+    on(
+        &server,
+        "getIndexes",
+        ok(r#""indexes":{"index":[
+            {"name":"A","artist":[{"id":"10","name":"Air"}]},
+            {"name":"B","artist":{"id":"11","name":"Beck"}}],
+            "child":[{"id":"9","isDir":false,"title":"Loose"}]}"#),
+    )
+    .await;
+    let source = source(&server);
+    let root = MusicFolderId("1".to_owned());
+    let index = source.folder_index(Some(&root)).await.unwrap();
+    assert_eq!(index.folders.len(), 2);
+    assert_eq!(index.folders[1].id.as_str(), "11");
+    assert_eq!(index.folders[1].name, "Beck");
+    assert_eq!(index.songs[0].title, "Loose");
+    source.folder_index(None).await.unwrap();
+
+    let queries = queries(&server, "getIndexes").await;
+    assert_eq!(value(&queries[0], "musicFolderId"), Some("1"));
+    assert_eq!(value(&queries[1], "musicFolderId"), None);
+}
+
+#[tokio::test]
+async fn a_directory_is_split_into_folders_and_songs() {
+    let server = MockServer::start().await;
+    on(
+        &server,
+        "getMusicDirectory",
+        ok(r#""directory":{"id":"10","name":"Air","child":[
+            {"id":"20","isDir":true,"title":"Moon Safari","artist":"Air","coverArt":"c20"},
+            {"id":"21","isDir":false,"title":"Extra","track":1,"duration":60}]}"#),
+    )
+    .await;
+    let id = FolderId("10".to_owned());
+    let found = source(&server).directory(&id).await.unwrap();
+    assert_eq!(found.folders.len(), 1);
+    assert_eq!(found.folders[0].name, "Moon Safari");
+    assert_eq!(found.folders[0].artist.as_deref(), Some("Air"));
+    assert_eq!(found.folders[0].cover, Some(CoverId("c20".to_owned())));
+    assert_eq!(found.songs.len(), 1);
+    assert_eq!(found.songs[0].title, "Extra");
+    assert_eq!(found.songs[0].track, Some(1));
+    let queries = queries(&server, "getMusicDirectory").await;
+    assert_eq!(value(&queries[0], "id"), Some("10"));
+}
+
+#[tokio::test]
+async fn a_directory_in_xml_tells_folders_by_their_text_flag() {
+    let server = MockServer::start().await;
+    on(
+        &server,
+        "getMusicDirectory",
+        xml(
+            "<directory id=\"1\"><child id=\"2\" isDir=\"true\" title=\"Disc\"/>\
+             <child id=\"3\" isDir=\"false\" title=\"Song\"/></directory>",
+        ),
+    )
+    .await;
+    let id = FolderId("1".to_owned());
+    let found = source(&server).directory(&id).await.unwrap();
+    assert_eq!(found.folders[0].name, "Disc");
+    assert_eq!(found.songs[0].title, "Song");
+}
+
+#[tokio::test]
+async fn an_empty_folder_has_nothing_in_it() {
+    let server = MockServer::start().await;
+    on(
+        &server,
+        "getMusicDirectory",
+        ok(r#""directory":{"id":"1","name":"Empty"}"#),
+    )
+    .await;
+    let id = FolderId("1".to_owned());
+    let found = source(&server).directory(&id).await.unwrap();
+    assert_eq!(found, Directory::default());
+}
+
+#[tokio::test]
+async fn a_server_without_folder_browsing_says_it_is_unsupported() {
+    let server = MockServer::start().await;
+    on(&server, "getMusicFolders", ResponseTemplate::new(404)).await;
+    assert!(matches!(
+        source(&server).music_folders().await,
+        Err(SourceError::Unsupported)
+    ));
 }

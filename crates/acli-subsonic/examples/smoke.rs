@@ -5,7 +5,7 @@ use acli_subsonic::SubsonicSource;
 use secrecy::SecretString;
 
 fn var(name: &str) -> Result<String, SourceError> {
-    std::env::var(name).map_err(|_| SourceError::Network(format!("{name} is not set")))
+    std::env::var(name).map_err(|_| SourceError::Network(format!("{name} is not set").into()))
 }
 
 #[tokio::main]
@@ -73,7 +73,7 @@ async fn main() -> Result<(), SourceError> {
             .header("Range", "bytes=0-99")
             .send()
             .await
-            .map_err(|e| SourceError::Network(e.without_url().to_string()))?;
+            .map_err(|e| SourceError::Network(e.without_url().to_string().into()))?;
         let content_type = response.headers().get("content-type");
         println!("stream: {} {:?}", response.status().as_u16(), content_type);
     }

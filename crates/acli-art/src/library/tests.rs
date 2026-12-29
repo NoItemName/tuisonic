@@ -690,7 +690,7 @@ fn anim_rows_outside_the_strip_are_transparent() {
 }
 
 #[test]
-fn shrunk_averages_opaque_pixels_and_drops_mostly_clear_blocks() {
+fn resized_averages_opaque_pixels_and_drops_mostly_clear_blocks() {
     let root = temp();
     // 2×2 block: three red pixels and one clear.
     png(&root.path().join("sprites/k/idle.png"), 2, 2, |x, y| {
@@ -698,8 +698,8 @@ fn shrunk_averages_opaque_pixels_and_drops_mostly_clear_blocks() {
     });
     let library = load(root.path());
     let idle = library.characters["k"].state(Mood::Idle).unwrap();
-    assert_eq!(idle.shrunk(0, 0, 0, 2), RED);
-    assert_eq!(idle.shrunk(0, 0, 0, 1), RED);
+    assert_eq!(idle.resized(1, 1).pixel(0, 0, 0), RED);
+    assert_eq!(idle.resized(2, 2).pixel(0, 0, 0), RED);
 
     // Half red, half green, all opaque: the average is kept.
     png(&root.path().join("sprites/m/idle.png"), 2, 2, |x, _| {
@@ -707,7 +707,7 @@ fn shrunk_averages_opaque_pixels_and_drops_mostly_clear_blocks() {
     });
     let library = load(root.path());
     let mixed = library.characters["m"].state(Mood::Idle).unwrap();
-    assert_eq!(mixed.shrunk(0, 0, 0, 2), [127, 127, 0, 255]);
+    assert_eq!(mixed.resized(1, 1).pixel(0, 0, 0), [127, 127, 0, 255]);
 
     // One opaque pixel of four: the block is clear.
     png(&root.path().join("sprites/c/idle.png"), 2, 2, |x, y| {
@@ -715,7 +715,7 @@ fn shrunk_averages_opaque_pixels_and_drops_mostly_clear_blocks() {
     });
     let library = load(root.path());
     let clear = library.characters["c"].state(Mood::Idle).unwrap();
-    assert_eq!(clear.shrunk(0, 0, 0, 2), CLEAR);
+    assert_eq!(clear.resized(1, 1).pixel(0, 0, 0), CLEAR);
 }
 
 #[test]

@@ -3,7 +3,9 @@
 use std::error::Error as StdError;
 use std::fmt::Write;
 
-use acli_domain::{Lang, cause as cause_line};
+use acli_config::ConfigError;
+use acli_domain::{Lang, SourceError, cause as cause_line};
+use acli_player::PlayerError;
 
 /// Any error, with its causes.
 pub(crate) type Error = Box<dyn StdError + Send + Sync>;
@@ -18,12 +20,25 @@ macro_rules! bail {
 }
 pub(crate) use bail;
 
+/// The text of one error in `lang`, if it is one of ours; as it is otherwise.
+fn localized(error: &(dyn StdError + 'static), lang: Lang) -> String {
+    if let Some(error) = error.downcast_ref::<ConfigError>() {
+        error.message(lang)
+    } else if let Some(error) = error.downcast_ref::<SourceError>() {
+        error.message(lang)
+    } else if let Some(error) = error.downcast_ref::<PlayerError>() {
+        error.message(lang)
+    } else {
+        error.to_string()
+    }
+}
+
 /// The message to show: the error, then the causes it does not mention itself.
 pub(crate) fn report(error: &(dyn StdError + 'static), lang: Lang) -> String {
-    let mut text = format!("Error: {error}");
+    let mut text = format!("Error: {}", localized(error, lang));
     let mut next = error.source();
     while let Some(error) = next {
-        let message = error.to_string();
+        let message = localized(error, lang);
         if !text.contains(&message) {
             let _ = write!(text, "\n  {}", cause_line(lang, &message));
         }

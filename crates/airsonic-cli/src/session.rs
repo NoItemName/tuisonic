@@ -193,7 +193,7 @@ fn connect(
         .block_on(source.ping())
         .map_err(|error| match error {
             SourceError::Auth => Error::from(Text::BadCredentials.get(lang)),
-            other => could_not_connect(lang, &other.to_string()).into(),
+            other => could_not_connect(lang, &other.message(lang)).into(),
         })?;
     Ok(Arc::new(source))
 }

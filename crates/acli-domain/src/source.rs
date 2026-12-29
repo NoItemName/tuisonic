@@ -5,8 +5,8 @@ use std::fmt;
 use async_trait::async_trait;
 
 use crate::{
-    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Playlist, PlaylistId, SearchResults,
-    Song,
+    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Lang, MusicFolder,
+    MusicFolderId, Playlist, PlaylistId, Reason, SearchResults, Song,
 };
 
 /// A signed URL. It works as a credential, so `Debug` never prints it.
@@ -45,18 +45,37 @@ pub enum SourceError {
     NotFound,
     /// The server could not be reached.
     #[error("network error: {0}")]
-    Network(String),
+    Network(Reason),
     /// The server reported another error.
     #[error("server error {code}: {message}")]
     Server {
         /// Subsonic error code.
         code: i32,
         /// Message from the server.
-        message: String,
+        message: Reason,
     },
     /// The response could not be understood.
     #[error("unexpected response: {0}")]
-    Decode(String),
+    Decode(Reason),
+}
+
+impl SourceError {
+    /// The message for the user in `lang`. In English it is the `Display` text.
+    pub fn message(&self, lang: Lang) -> String {
+        match lang {
+            Lang::En => self.to_string(),
+            Lang::Es => match self {
+                Self::Auth => "usuario o contraseña incorrectos".to_owned(),
+                Self::Unsupported => "este servidor no lo admite".to_owned(),
+                Self::NotFound => "no se encontró".to_owned(),
+                Self::Network(why) => format!("error de red: {}", why.message(lang)),
+                Self::Server { code, message } => {
+                    format!("error del servidor {code}: {}", message.message(lang))
+                }
+                Self::Decode(why) => format!("respuesta inesperada: {}", why.message(lang)),
+            },
+        }
+    }
 }
 
 /// A music library.
@@ -89,4 +108,22 @@ pub trait MusicSource: Send + Sync {
     async fn cover(&self, id: &CoverId, size: u32) -> Result<Vec<u8>, SourceError>;
     /// URL of the original audio file. Performs no request.
     fn stream_url(&self, song: &Song) -> SecretUrl;
+
+    /// The server's library roots. This and the other folder operations are
+    /// unsupported unless the source implements them.
+    async fn music_folders(&self) -> Result<Vec<MusicFolder>, SourceError> {
+        Err(SourceError::Unsupported)
+    }
+
+    /// The top level of one library root, or of all of them with `None`.
+    async fn folder_index(&self, root: Option<&MusicFolderId>) -> Result<Directory, SourceError> {
+        let _ = root;
+        Err(SourceError::Unsupported)
+    }
+
+    /// The contents of one directory.
+    async fn directory(&self, id: &FolderId) -> Result<Directory, SourceError> {
+        let _ = id;
+        Err(SourceError::Unsupported)
+    }
 }

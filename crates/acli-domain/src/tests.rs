@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Album, AlbumId, AlbumOrder, ArtistId, CoverId, PlayState, Player, PlayerStatus, PlaylistId,
-    SecretUrl, SongId, SourceError, Track, Waveform,
+    Album, AlbumId, AlbumOrder, ArtistId, CoverId, Lang, PlayState, Player, PlayerStatus,
+    PlaylistId, Reason, SecretUrl, SongId, SourceError, Track, Waveform,
 };
 
 const SECRET: &str = "https://music.example.test/rest/stream?u=sesame&t=abc&s=xyz";
@@ -170,4 +170,59 @@ fn album_values_compare_by_content() {
         genre: None,
     };
     assert_eq!(album.clone(), album);
+}
+
+#[test]
+fn source_errors_are_told_in_the_chosen_language() {
+    let error = SourceError::Server {
+        code: 40,
+        message: "bad login".into(),
+    };
+    assert_eq!(error.message(Lang::Es), "error del servidor 40: bad login");
+    assert_eq!(error.message(Lang::En), "server error 40: bad login");
+}
+
+fn told(reason: Reason, es: &str, en: &str) {
+    assert_eq!(reason.message(Lang::Es), es);
+    assert_eq!(reason.message(Lang::En), en);
+    assert_eq!(reason.to_string(), en);
+}
+
+#[test]
+fn server_reasons_are_told_in_the_chosen_language() {
+    let error = SourceError::Network(Reason::CouldNotConnect);
+    assert_eq!(error.message(Lang::Es), "error de red: no se pudo conectar");
+    assert_eq!(error.to_string(), "network error: could not connect");
+    told(
+        Reason::InvalidAddress,
+        "la dirección del servidor no es válida",
+        "invalid server address",
+    );
+    told(Reason::InvalidJson, "JSON inválido", "invalid JSON");
+    told(Reason::TruncatedXml, "XML incompleto", "truncated XML");
+    told(Reason::from("as is"), "as is", "as is");
+}
+
+#[test]
+fn playback_reasons_are_told_in_the_chosen_language() {
+    told(
+        Reason::NoOutputDevice,
+        "no hay ningún dispositivo de salida",
+        "no output device",
+    );
+    told(
+        Reason::OutputLost(Box::new(Reason::DeviceKeepsFailing)),
+        "se perdió la salida de audio: el dispositivo sigue fallando",
+        "audio output lost: the device keeps failing",
+    );
+    told(
+        Reason::CannotDecode(Box::new(Reason::DownloadCutShort)),
+        "no se puede decodificar: error de red: la descarga quedó incompleta",
+        "cannot decode: network error: the download was cut short",
+    );
+    told(
+        Reason::StreamRefusedStatus(403),
+        "el servidor rechazó la transmisión (HTTP 403)",
+        "the server refused the stream (HTTP 403)",
+    );
 }

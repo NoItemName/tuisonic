@@ -155,7 +155,12 @@ fn every_supported_sample_format_opens_with_a_second_of_ring() {
 #[test]
 fn failures_to_open_are_reported() {
     let controls = Arc::new(Controls::new(1.0));
-    let message = |card: Card| open_on(&card, &controls).err().expect("an error");
+    let message = |card: Card| {
+        open_on(&card, &controls)
+            .err()
+            .expect("an error")
+            .to_string()
+    };
     assert!(message(card(SampleFormat::U8)).starts_with("unsupported sample format"));
     for step in [Step::Config, Step::Build, Step::Play] {
         let broken = Card {

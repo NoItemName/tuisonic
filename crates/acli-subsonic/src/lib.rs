@@ -8,8 +8,9 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use acli_domain::{
-    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, MusicSource, Playlist, PlaylistId,
-    SearchResults, SecretUrl, Song, SourceError,
+    Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, MusicFolder,
+    MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, SearchResults, SecretUrl, Song,
+    SourceError,
 };
 use async_trait::async_trait;
 use secrecy::SecretString;
@@ -91,7 +92,7 @@ impl SubsonicSource {
         let params = [("id", id), ("size", size)];
         match self.http.fetch("getCoverArt", &params).await? {
             Body::Image(bytes) => Ok(bytes),
-            Body::Data(_) => Err(SourceError::Decode("expected an image".to_owned())),
+            Body::Data(_) => Err(SourceError::Decode(Reason::ExpectedImage)),
         }
     }
 }
@@ -207,5 +208,25 @@ impl MusicSource for SubsonicSource {
 
     fn stream_url(&self, song: &Song) -> SecretUrl {
         SecretUrl::new(self.http.url("stream", &[("id", song.id.as_str())]))
+    }
+
+    async fn music_folders(&self) -> Result<Vec<MusicFolder>, SourceError> {
+        let value = self.http.get("getMusicFolders", &[]).await?;
+        Ok(map::music_folders(child(&value, "musicFolders")))
+    }
+
+    async fn folder_index(&self, root: Option<&MusicFolderId>) -> Result<Directory, SourceError> {
+        let params: Vec<_> = root
+            .map(|id| ("musicFolderId", id.as_str()))
+            .into_iter()
+            .collect();
+        let value = self.http.get("getIndexes", &params).await?;
+        Ok(map::folder_index(child(&value, "indexes")))
+    }
+
+    async fn directory(&self, id: &FolderId) -> Result<Directory, SourceError> {
+        let params = [("id", id.as_str())];
+        let value = self.http.get("getMusicDirectory", &params).await?;
+        Ok(map::directory(child(&value, "directory")))
     }
 }

@@ -114,6 +114,7 @@ fn configured(url: &str) -> Fake {
     Fake {
         config: Config {
             language: None,
+            browse: None,
             server: Some(Server {
                 url: url.to_owned(),
                 username: "ana".to_owned(),
@@ -209,13 +210,17 @@ fn a_failed_login_saves_nothing() {
         (broken.uri(), "no se pudo conectar: "),
         (
             "http://127.0.0.1:1".to_owned(),
-            "no se pudo conectar: network error: could not connect",
+            "no se pudo conectar: error de red: no se pudo conectar",
         ),
-        ("nonsense".to_owned(), "invalid server address"),
+        (
+            "nonsense".to_owned(),
+            "la dirección del servidor no es válida",
+        ),
     ] {
         let profile = Fake::default();
         let run = do_login(&profile, &runtime, &format!("{url}\nana\n"));
-        let message = message(&run);
+        // What the user reads, not the error's `Debug` form.
+        let message = crate::error::report(run.result.as_ref().unwrap_err().as_ref(), Lang::Es);
         assert!(message.contains(expected), "{url}: {message}");
         assert!(!message.contains(SECRET));
         assert!(!run.output.contains("Conectado"));
