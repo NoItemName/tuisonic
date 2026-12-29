@@ -139,6 +139,16 @@ texts! {
     MotionOff => "apagadas", "off";
     ByTags => "etiquetas", "tags";
     ByFolders => "carpetas", "folders";
+    // Empty library and its scan.
+    LibraryEmpty => "La biblioteca está vacía", "The library is empty";
+    NothingShown => "No hay nada en las carpetas visibles. «o» muestra las ocultas.",
+        "Nothing in the shown folders. “o” shows the hidden ones.";
+    ScanButton => "[ Escanear biblioteca (S) ]", "[ Scan library (S) ]";
+    ScanTitle => "Escanear", "Scan";
+    ScanQuestion => "¿Escanear la biblioteca en el servidor?",
+        "Scan the library on the server?";
+    ScanYes => "[ Escanear (Enter) ]", "[ Scan (Enter) ]";
+    ScanNo => "[ Cancelar (Esc) ]", "[ Cancel (Esc) ]";
     // Notices.
     AnimationsFull => "Animaciones: completas", "Animations: full";
     AnimationsReduced => "Animaciones: reducidas", "Animations: reduced";
@@ -172,6 +182,7 @@ texts! {
     PlayNext => "Reproducir a continuación", "Play next";
     Remove => "Quitar de la cola", "Remove from queue";
     Search => "Buscar", "Search";
+    ScanLibrary => "Escanear biblioteca vacía", "Scan empty library";
     ToggleStage => "Mostrar / ocultar escenario", "Show / hide stage";
     Ambient => "Modo ambiente", "Ambient mode";
     Gallery => "Galería de arte (Tab cambia)", "Art gallery (Tab switches)";
@@ -289,6 +300,30 @@ pub fn queued(lang: Lang, n: usize, next: bool) -> String {
         lang.pick("al final de la cola", "added to the queue")
     };
     format!("{n} {} {place}", lang.pick("tema(s)", "song(s)"))
+}
+
+/// Progress of the library scan.
+pub fn scanning(lang: Lang, count: u64) -> String {
+    match lang {
+        Lang::Es => format!("Escaneando… {count} elementos"),
+        Lang::En => format!("Scanning… {count} items"),
+    }
+}
+
+/// Notice when the library scan is over.
+pub fn scan_done(lang: Lang, count: u64) -> String {
+    match lang {
+        Lang::Es => format!("Escaneo terminado: {count} elementos"),
+        Lang::En => format!("Scan finished: {count} items"),
+    }
+}
+
+/// Notice when the library scan cannot be started or followed.
+pub fn scan_failed(lang: Lang, why: &str) -> String {
+    match lang {
+        Lang::Es => format!("No se pudo escanear: {why}"),
+        Lang::En => format!("Could not scan: {why}"),
+    }
 }
 
 /// Title of the search results.

@@ -3,6 +3,7 @@
 mod decode;
 mod http;
 mod map;
+mod profile;
 mod roots;
 
 use std::collections::{BTreeSet, HashSet};
@@ -11,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use acli_domain::{
     Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, MusicFolder,
-    MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, SearchResults, SecretUrl, Song,
-    SourceError,
+    MusicFolderId, MusicSource, Playlist, PlaylistId, Reason, ScanStatus, SearchResults, SecretUrl,
+    ServerProfile, Song, SourceError,
 };
 use async_trait::async_trait;
 use futures_util::future::try_join_all;
@@ -49,6 +50,7 @@ pub struct SubsonicSource {
     catalogue: Mutex<Option<Arc<Catalogue>>>,
     /// The content of the hidden roots, and which roots those were.
     content: Mutex<Option<(Vec<String>, Arc<Hidden>)>>,
+    profile: Mutex<ServerProfile>,
 }
 
 /// The server's roots, split by whether they are to be shown.
@@ -72,6 +74,7 @@ impl SubsonicSource {
             hidden: Mutex::default(),
             catalogue: Mutex::default(),
             content: Mutex::default(),
+            profile: Mutex::default(),
         })
     }
 
@@ -385,7 +388,28 @@ impl SubsonicSource {
 #[async_trait]
 impl MusicSource for SubsonicSource {
     async fn ping(&self) -> Result<(), SourceError> {
-        self.http.get("ping", &[]).await.map(drop)
+        let answer = self.http.get("ping", &[]).await?;
+        let found = profile::read(&self.http, &answer).await;
+        *lock(&self.profile) = found;
+        Ok(())
+    }
+
+    fn profile(&self) -> ServerProfile {
+        lock(&self.profile).clone()
+    }
+
+    async fn start_scan(&self) -> Result<ScanStatus, SourceError> {
+        profile::scan(&self.http, "startScan").await
+    }
+
+    async fn scan_status(&self) -> Result<ScanStatus, SourceError> {
+        let status = profile::scan(&self.http, "getScanStatus").await?;
+        if !status.scanning {
+            // What was read before the scan no longer holds.
+            *lock(&self.catalogue) = None;
+            *lock(&self.content) = None;
+        }
+        Ok(status)
     }
 
     fn hide_folders(&self, hidden: &BTreeSet<String>) {

@@ -69,12 +69,15 @@ async fn every_request_is_signed_with_a_fresh_salt() {
 #[tokio::test]
 async fn error_41_switches_to_the_password_once_and_remembers() {
     let server = MockServer::start().await;
-    Mock::given(query_param_is_missing("p"))
+    // Only `ping`: connecting also looks at `/health`, unsigned.
+    Mock::given(path("/rest/ping"))
+        .and(query_param_is_missing("p"))
         .respond_with(failed(41, "no tokens for LDAP users"))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(query_param("p", format!("enc:{HEX}")))
+    Mock::given(path("/rest/ping"))
+        .and(query_param("p", format!("enc:{HEX}")))
         .and(query_param_is_missing("t"))
         .and(query_param_is_missing("s"))
         .respond_with(ok(""))

@@ -6,6 +6,7 @@ mod keys;
 mod memory;
 mod panel;
 mod prompt;
+mod scan;
 mod stage;
 mod terminal;
 #[cfg(test)]
@@ -24,7 +25,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use acli_app::{ALBUM_PAGE, Action, Effect, Focus, Items, Motion, Msg, Request, State, update};
+use acli_app::{
+    ALBUM_PAGE, Action, Effect, Focus, Items, Motion, Msg, Request, Scan, State, update,
+};
 use acli_art::Mood;
 use acli_domain::{
     AlbumOrder, CoverId, FolderId, MusicSource, PlayState, Player, PlayerEvent, SearchResults,
@@ -562,6 +565,12 @@ impl Shell {
         }
         let hits = &self.hits;
         let action = match m.kind {
+            _ if self.state.scan == Some(Scan::Asking) => {
+                let double = self
+                    .last_click
+                    .is_some_and(|(p, t)| p == at && self.now - t < DOUBLE_CLICK);
+                scan::click(m, at, double, hits)
+            }
             _ if self.state.settings_panel.is_some() => panel::click(m, at, hits),
             _ if self.state.gallery.is_some() => {
                 gallery_click(m, at, hits, &mut self.last_click, self.now)
@@ -600,6 +609,8 @@ impl Shell {
                     Some(Action::Repeat)
                 } else if hits.settings_button.contains(at) {
                     Some(Action::OpenSettings)
+                } else if hits.scan.contains(at) {
+                    Some(Action::ScanLibrary)
                 } else if hits.list.contains(at) {
                     let row = hits.scroll + usize::from(at.y - hits.list.y);
                     if hits.below_rows(row) {
@@ -696,6 +707,8 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
             Items::Search(found)
         }
         Request::MusicFolders => Items::MusicFolders(source.music_folders().await?),
+        Request::StartScan => Items::Scan(source.start_scan().await?),
+        Request::ScanStatus => Items::Scan(source.scan_status().await?),
         Request::FolderIndex(id) => Items::Directory(source.folder_index(Some(&id)).await?),
         Request::Directory(id) => Items::Directory(source.directory(&id).await?),
         Request::FolderSongs(id) => Items::Songs(folder_songs(source, id).await?),

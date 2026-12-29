@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use crate::{
     Album, AlbumId, AlbumOrder, Artist, ArtistId, CoverId, Directory, FolderId, Lang, MusicFolder,
-    MusicFolderId, Playlist, PlaylistId, Reason, SearchResults, Song,
+    MusicFolderId, Playlist, PlaylistId, Reason, ScanStatus, SearchResults, ServerProfile, Song,
 };
 
 /// A signed URL. It works as a credential, so `Debug` never prints it.
@@ -41,6 +41,9 @@ pub enum SourceError {
     /// The server does not implement the operation.
     #[error("not supported by this server")]
     Unsupported,
+    /// The user may not do this.
+    #[error("your user is not allowed to do this")]
+    Forbidden,
     /// The item does not exist.
     #[error("not found")]
     NotFound,
@@ -68,6 +71,7 @@ impl SourceError {
             Lang::Es => match self {
                 Self::Auth => "usuario o contraseña incorrectos".to_owned(),
                 Self::Unsupported => "este servidor no lo admite".to_owned(),
+                Self::Forbidden => "tu usuario no tiene permiso para hacerlo".to_owned(),
                 Self::NotFound => "no se encontró".to_owned(),
                 Self::Network(why) => format!("error de red: {}", why.message(lang)),
                 Self::Server { code, message } => {
@@ -82,8 +86,20 @@ impl SourceError {
 /// A music library.
 #[async_trait]
 pub trait MusicSource: Send + Sync {
-    /// Checks connectivity and credentials.
+    /// Checks connectivity and credentials, and learns what the server can do.
     async fn ping(&self) -> Result<(), SourceError>;
+    /// What [`MusicSource::ping`] found out; empty before it.
+    fn profile(&self) -> ServerProfile {
+        ServerProfile::default()
+    }
+    /// Asks the server to scan its library. Only on the user's say-so.
+    async fn start_scan(&self) -> Result<ScanStatus, SourceError> {
+        Err(SourceError::Unsupported)
+    }
+    /// How the library scan is going.
+    async fn scan_status(&self) -> Result<ScanStatus, SourceError> {
+        Err(SourceError::Unsupported)
+    }
     /// All artists, in server order.
     async fn artists(&self) -> Result<Vec<Artist>, SourceError>;
     /// Albums of one artist.

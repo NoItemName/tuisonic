@@ -325,7 +325,11 @@ fn lists_say_when_they_load_fail_or_are_empty() {
     ui.library.set().error = None;
     ui.library.set().artists = 0;
     ui.enter();
-    assert!(ui.screen().contains("Sin resultados"), "{}", ui.screen());
+    assert!(
+        ui.screen().contains("La biblioteca está vacía"),
+        "{}",
+        ui.screen()
+    );
     ui.keys("5");
     assert!(ui.screen().contains("La cola está vacía"));
     ui.library.set().artists = 3;

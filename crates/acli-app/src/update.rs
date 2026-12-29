@@ -6,7 +6,7 @@ use acli_domain::{
 
 use crate::{
     ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, RemoteSearch,
-    Repeat, Request, Row, Section, Setting, State, Toast, Viz,
+    Repeat, Request, Row, Section, Setting, State, Toast, Viz, scan,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -32,6 +32,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
                 t.left = t.left.saturating_sub(dt);
             }
             state.toasts.retain(|t| !t.left.is_zero());
+            scan::tick(state, dt, &mut fx);
             if let Some(left) = state.search_due {
                 state.search_due = Some(left.saturating_sub(dt));
                 if left <= dt {
@@ -40,11 +41,12 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
             }
         }
     }
+    scan::check_folders(state, &mut fx);
     load_more(state, &mut fx);
     fx
 }
 
-fn toast(state: &mut State, text: impl Into<String>) {
+pub(crate) fn toast(state: &mut State, text: impl Into<String>) {
     state.toasts.push(Toast {
         text: text.into(),
         left: Duration::from_secs(4),
@@ -54,7 +56,7 @@ fn toast(state: &mut State, text: impl Into<String>) {
     }
 }
 
-fn fetch(state: &mut State, request: Request, fx: &mut Vec<Effect>) -> u64 {
+pub(crate) fn fetch(state: &mut State, request: Request, fx: &mut Vec<Effect>) -> u64 {
     state.last_generation += 1;
     fx.push(Effect::Fetch(state.last_generation, request));
     state.last_generation
@@ -150,6 +152,9 @@ fn switch(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
 }
 
 fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx: &mut Vec<Effect>) {
+    if scan::loaded(state, generation, &result, fx) {
+        return;
+    }
     if let Some(next) = state.pending_adds.remove(&generation) {
         match result {
             Ok(Items::Songs(songs)) => add(state, songs, next, fx),
@@ -519,6 +524,7 @@ fn ambient_allows(action: Action) -> bool {
             | Action::Search
             | Action::ToggleSidebar
             | Action::FullScreen
+            | Action::ScanLibrary
     )
 }
 
@@ -554,6 +560,7 @@ fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
         | Action::Ambient
         | Action::Go(_)
         | Action::OpenSettings
+        | Action::ScanLibrary
         | Action::ToggleBrowse => {
             state.gallery = None;
             return false;
@@ -597,6 +604,7 @@ fn in_settings(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool 
         | Action::FullScreen
         | Action::Ambient
         | Action::Gallery
+        | Action::ScanLibrary
         | Action::Go(_) => {
             state.settings_panel = None;
             return false;
@@ -658,7 +666,7 @@ fn toggle_folder(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
 /// What is listed or was found may belong to a root that is now hidden: start
 /// those sections again at the top, now if on screen or on the next visit.
 /// Playlists and the queue are the user's own lists and stay.
-fn reload_library(state: &mut State, fx: &mut Vec<Effect>) {
+pub(crate) fn reload_library(state: &mut State, fx: &mut Vec<Effect>) {
     const LIBRARY: [Section; 3] = [Section::Artists, Section::Albums, Section::Random];
     if state.stacks.iter().flatten().any(searching) {
         state.query.clear();
@@ -676,7 +684,8 @@ fn reload_library(state: &mut State, fx: &mut Vec<Effect>) {
 }
 
 fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
-    if in_gallery(state, action, fx)
+    if scan::in_question(state, action, fx)
+        || in_gallery(state, action, fx)
         || in_settings(state, action, fx)
         || state.ambient && !ambient_allows(action)
     {
@@ -980,6 +989,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
             };
             toast(state, mode.get(state.lang));
         }
+        Action::ScanLibrary => scan::offer(state),
         Action::Help => state.help = !state.help,
         Action::OpenSettings => {
             state.help = false;

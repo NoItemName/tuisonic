@@ -15,7 +15,7 @@ use ratatui::{
 use crate::{
     About, art,
     cover::Graphics,
-    keys, panel as settings,
+    keys, panel as settings, scan,
     stage::{KINDS, Scenery},
     theme::Theme,
     viz::Analyser,
@@ -59,6 +59,13 @@ pub(crate) struct Hits {
     pub(crate) settings_scroll: usize,
     /// The stage is on screen and wants animating.
     pub(crate) stage: bool,
+    /// Button that offers to scan an empty library.
+    pub(crate) scan: Rect,
+    /// The whole question before scanning, while open.
+    pub(crate) question: Rect,
+    /// Its two answers.
+    pub(crate) confirm: Rect,
+    pub(crate) cancel: Rect,
 }
 
 impl Hits {
@@ -318,13 +325,14 @@ fn overlays(
     if state.gallery.is_some() {
         gallery(f, area, state, view, accent, theme, hits);
     }
+    scan::question(f, area, state, accent, theme, hits);
     if state.help {
         help(f, area, state, accent, theme);
     } else if state.gallery.is_none()
         && view.cover_area.is_some_and(|c| {
             toasted
                 .iter()
-                .chain([&hits.settings])
+                .chain([&hits.settings, &hits.question])
                 .all(|t| !t.intersects(c))
         })
     {
@@ -664,6 +672,9 @@ fn list(
     }
 
     let lang = state.lang;
+    if let Some(vacancy) = state.vacancy() {
+        return scan::empty(f, inner, state, vacancy, accent, theme, hits);
+    }
     let Some(page) = state.stacks[state.section.index()].last_mut() else {
         return;
     };
@@ -1135,10 +1146,14 @@ fn label_rect(row: Rect, at: usize, label: &str) -> Rect {
 /// Draws the messages and returns where they are.
 fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color, theme: Theme) -> Vec<Rect> {
     let mut used = Vec::new();
-    for (i, t) in state.toasts.iter().enumerate() {
-        let columns = Line::raw(t.text.as_str())
-            .width()
-            .min(usize::from(u16::MAX - 4));
+    // The progress of a scan stays for as long as it runs.
+    let progress = scan::progress(state);
+    let messages = progress
+        .iter()
+        .map(String::as_str)
+        .chain(state.toasts.iter().map(|t| t.text.as_str()));
+    for (i, message) in messages.enumerate() {
+        let columns = Line::raw(message).width().min(usize::from(u16::MAX - 4));
         let width = (columns as u16 + 4).min(body.width.saturating_sub(2));
         let y = body.bottom().saturating_sub(2 + i as u16);
         let area = Rect {
@@ -1150,7 +1165,7 @@ fn toasts(f: &mut Frame, body: Rect, state: &State, accent: Color, theme: Theme)
         used.push(area);
         f.render_widget(Clear, area);
         let style = Style::new().bg(theme.panel).fg(accent);
-        let message = fit(t.text.clone(), width.saturating_sub(4));
+        let message = fit(message.to_owned(), width.saturating_sub(4));
         f.render_widget(Paragraph::new(format!("  {message}  ")).style(style), area);
     }
     used

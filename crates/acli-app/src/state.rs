@@ -3,10 +3,11 @@ use std::time::Duration;
 
 use acli_domain::{
     Album, AlbumId, Artist, ArtistId, Browse, Directory, Folder, FolderId, Lang, MusicFolder,
-    MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId, SearchResults, Song, Text,
+    MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId, ScanStatus, SearchResults,
+    Song, Text,
 };
 
-use crate::Queue;
+use crate::{Queue, Scan};
 
 /// Library sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -214,6 +215,8 @@ pub enum Action {
     ToggleCover,
     /// Switch between browsing by tags and by folders.
     ToggleBrowse,
+    /// Ask to scan the empty library; [`Action::Enter`] confirms it.
+    ScanLibrary,
     /// Toggle help.
     Help,
     /// Open the settings panel, or close it if it is open.
@@ -297,6 +300,10 @@ pub enum Request {
     Directory(FolderId),
     /// Every song under a directory, subdirectories included.
     FolderSongs(FolderId),
+    /// Start a library scan on the server.
+    StartScan,
+    /// How the library scan is going.
+    ScanStatus,
 }
 
 /// Size of an album page.
@@ -319,6 +326,8 @@ pub enum Items {
     MusicFolders(Vec<MusicFolder>),
     /// Subdirectories followed by songs.
     Directory(Directory),
+    /// Progress of the library scan; not a list.
+    Scan(ScanStatus),
 }
 
 /// One row of a list.
@@ -355,6 +364,7 @@ impl Items {
                 .sum(),
             Self::MusicFolders(v) => v.len(),
             Self::Directory(d) => d.folders.len() + d.songs.len(),
+            Self::Scan(_) => 0,
         }
     }
 
@@ -366,6 +376,7 @@ impl Items {
     /// The row at `i`.
     pub fn row(&self, i: usize) -> Option<Row<'_>> {
         match self {
+            Self::Scan(_) => None,
             Self::Artists(v) => v.get(i).map(Row::Artist),
             Self::Albums(v) => v.get(i).map(Row::Album),
             Self::Songs(v) => v.get(i).map(Row::Song),
@@ -545,8 +556,12 @@ pub struct State {
     /// Scene the stage shows now, as the interface reports it; `None` while
     /// a gallery preview is open or when no scene is shown.
     pub scene_shown: Option<String>,
+    /// The library scan being confirmed or followed.
+    pub scan: Option<Scan>,
     /// Generation of the roots asked for by the settings panel, while pending.
     pub folders_fetch: Option<u64>,
+    /// The roots were already asked for to explain an empty library.
+    pub(crate) roots_checked: bool,
     /// The last search asked from outside.
     pub remote_search: Option<RemoteSearch>,
     /// The last album asked to be played from outside, by request generation.

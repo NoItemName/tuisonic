@@ -4,6 +4,7 @@
 mod covers;
 mod mouse;
 mod render;
+mod scan;
 mod shell;
 
 use std::{
@@ -14,7 +15,7 @@ use std::{
 
 use acli_domain::{
     Album, AlbumId, Artist, ArtistId, Directory, Folder, FolderId, MusicFolder, MusicFolderId,
-    PlayerStatus, Playlist, PlaylistId, SecretUrl, SongId, Waveform,
+    PlayerStatus, Playlist, PlaylistId, ScanStatus, SecretUrl, SongId, Waveform,
 };
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -69,6 +70,8 @@ pub(crate) struct Catalogue {
     pub(crate) roots: u32,
     /// Directories with contents of their own; any other one holds `songs`.
     pub(crate) tree: HashMap<String, Directory>,
+    /// Answers to the scan requests, in order.
+    pub(crate) scan: VecDeque<Result<ScanStatus, SourceError>>,
 }
 
 pub(crate) struct Library {
@@ -87,6 +90,16 @@ impl Library {
     pub(crate) fn asked(&self, request: &str) -> usize {
         let log = self.log.lock().unwrap();
         log.iter().filter(|r| r.starts_with(request)).count()
+    }
+
+    /// The next scripted answer to a scan request; still scanning without one.
+    fn scripted(&self, request: &str) -> Result<ScanStatus, SourceError> {
+        self.log.lock().unwrap().push(request.into());
+        let next = self.set().scan.pop_front();
+        next.unwrap_or(Ok(ScanStatus {
+            scanning: true,
+            count: 0,
+        }))
     }
 
     fn answer<T>(
@@ -112,6 +125,12 @@ impl MusicSource for Library {
         for id in hidden {
             self.log.lock().unwrap().push(format!("hide {id}"));
         }
+    }
+    async fn start_scan(&self) -> Result<ScanStatus, SourceError> {
+        self.scripted("start scan")
+    }
+    async fn scan_status(&self) -> Result<ScanStatus, SourceError> {
+        self.scripted("scan status")
     }
     async fn artists(&self) -> Result<Vec<Artist>, SourceError> {
         self.answer("artists".into(), |c| {
@@ -358,6 +377,7 @@ impl Ui {
                 error: None,
                 roots: 1,
                 tree: HashMap::new(),
+                scan: VecDeque::new(),
             }),
             log: Mutex::default(),
             gate: Semaphore::new(0),

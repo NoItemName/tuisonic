@@ -108,6 +108,7 @@ fn answer(request: &Request) -> Items {
             albums: vec![album(1)],
             songs: vec![song(1), song(2)],
         }),
+        Request::StartScan | Request::ScanStatus => Items::Scan(Default::default()),
     }
 }
 

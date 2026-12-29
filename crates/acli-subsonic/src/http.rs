@@ -16,6 +16,8 @@ use crate::decode;
 
 const API_VERSION: &str = "1.13.0";
 const CLIENT_NAME: &str = "airsonic-cli";
+/// The optional `/health` probe must not hold up the start.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(1);
 /// Subsonic error code: token authentication is not supported for this user.
 const TOKEN_UNSUPPORTED: i32 = 41;
 
@@ -142,6 +144,22 @@ impl Http {
                 .map(Body::Data)
                 .map_err(|error| withhold(error, &secrets)),
         }
+    }
+
+    /// The version `/health` reports, an endpoint of airsonic-rs alone. It is
+    /// asked without credentials and briefly, and any surprise means no.
+    pub(crate) async fn health(&self) -> Option<String> {
+        let mut url = self.base.clone();
+        let prefix = self.base.path().trim_end_matches('/');
+        url.set_path(&format!("{prefix}/health"));
+        let request = self.client.get(url).timeout(HEALTH_TIMEOUT);
+        let response = request.send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let body: Value = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
+        (body.get("status")?.as_str()? == "ok")
+            .then(|| body.get("version")?.as_str().map(str::to_owned))?
     }
 
     /// Everything a server message must not repeat.
