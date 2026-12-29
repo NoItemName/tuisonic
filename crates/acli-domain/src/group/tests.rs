@@ -137,7 +137,7 @@ fn equal_names_are_ordered_by_id() {
 }
 
 #[test]
-fn a_header_goes_over_each_group_of_two_or_more() {
+fn each_group_of_two_or_more_is_listed_with_its_length() {
     let mut folders = vec![
         folder("1", "Zebra"),
         folder("2", "Armin Van Buuren, Joa"),
@@ -152,10 +152,12 @@ fn a_header_goes_over_each_group_of_two_or_more() {
         [
             Group {
                 first: 0,
+                len: 2,
                 artist: "armin van buuren".into(),
             },
             Group {
                 first: 2,
+                len: 2,
                 artist: "Cadena perpetua".into(),
             },
         ]
@@ -163,14 +165,14 @@ fn a_header_goes_over_each_group_of_two_or_more() {
 }
 
 #[test]
-fn the_header_spells_the_artist_as_the_first_folder_does() {
+fn the_group_spells_the_artist_as_the_first_folder_does() {
     let mut folders = vec![folder("1", "cadena"), folder("2", "Cadena, Joa")];
     sort_folders(&mut folders);
     assert_eq!(groups(&folders)[0].artist, "cadena");
 }
 
 #[test]
-fn singletons_get_no_header() {
+fn singletons_form_no_group() {
     let mut folders = vec![folder("1", "Alpha"), folder("2", "Beta & Gamma")];
     sort_folders(&mut folders);
     assert!(groups(&folders).is_empty());

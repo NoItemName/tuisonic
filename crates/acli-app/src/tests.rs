@@ -107,6 +107,10 @@ fn answer(request: &Request) -> Items {
             songs: songs(30..=31),
             ..Default::default()
         }),
+        Request::Group(folders) => Items::Directory(Directory {
+            folders: folders.clone(),
+            ..Default::default()
+        }),
         Request::ArtistAlbums(_) | Request::Albums { .. } => {
             Items::Albums(vec![album(1), album(2)])
         }
@@ -2222,7 +2226,7 @@ fn rows(state: &State) -> Vec<String> {
             Row::Folder(f) => format!("{}/", f.name),
             Row::Song(s) => s.title.clone(),
             Row::Header(text) => format!("({})", text.get(state.lang)),
-            Row::Group(artist) => format!("({artist})"),
+            Row::Group(artist, _) => format!("{artist}/"),
             Row::Failed(e) => format!("!{e}"),
             other => panic!("unexpected {other:?}"),
         })
@@ -2769,66 +2773,120 @@ fn inside(folders: &[&str], songs: &[u32]) -> State {
 }
 
 #[test]
-fn folders_of_one_artist_sit_under_a_header_and_the_header_is_skipped() {
-    let state = inside(
+fn folders_of_one_artist_become_one_selectable_row() {
+    let mut state = inside(
         &["Armin Van Buuren, Joa", "Armin Van Buuren", "Zebra"],
         &[1],
     );
-    assert_eq!(
-        rows(&state),
-        [
-            "(Armin Van Buuren)",
-            "Armin Van Buuren/",
-            "Armin Van Buuren, Joa/",
-            "Zebra/",
-            "Song 1",
-        ]
-    );
-    // The cursor starts past the header.
-    assert_eq!(at(&state), 1);
-}
-
-#[test]
-fn arrows_jump_over_a_group_header_in_both_directions() {
-    let mut state = inside(&["Alpha & B", "Alpha & C", "Beta, C", "Beta & D"], &[]);
-    assert_eq!(
-        rows(&state),
-        [
-            "(Alpha)",
-            "Alpha & B/",
-            "Alpha & C/",
-            "(Beta)",
-            "Beta & D/",
-            "Beta, C/",
-        ]
-    );
-    act(&mut state, Action::Select(Focus::List, 2));
+    assert_eq!(rows(&state), ["Armin Van Buuren/", "Zebra/", "Song 1"]);
+    // The group row is where the cursor starts, and it can be moved onto.
+    assert_eq!(at(&state), 0);
     act(&mut state, Action::Down);
-    assert_eq!(at(&state), 4);
-    act(&mut state, Action::Up);
-    assert_eq!(at(&state), 2);
-    // Up from the first folder stays there: the header above it is skipped.
-    act(&mut state, Action::Select(Focus::List, 1));
-    act(&mut state, Action::Up);
     assert_eq!(at(&state), 1);
 }
 
 #[test]
-fn enter_on_a_folder_under_a_header_opens_that_folder() {
-    let mut state = inside(&["Armin Van Buuren", "Armin Van Buuren & W&W"], &[]);
+fn arrows_move_one_row_per_group_and_per_folder() {
+    let mut state = inside(&["Alpha & B", "Alpha & C", "Beta, C", "Beta & D"], &[]);
+    assert_eq!(rows(&state), ["Alpha/", "Beta/"]);
+    act(&mut state, Action::Down);
+    assert_eq!(at(&state), 1);
+    // Down from the last row stays there, and Up comes back.
+    act(&mut state, Action::Down);
+    assert_eq!(at(&state), 1);
+    act(&mut state, Action::Up);
+    assert_eq!(at(&state), 0);
+}
+
+#[test]
+fn enter_on_a_group_opens_its_folders_in_name_order() {
+    let mut state = inside(&["Alpha & C", "alpha & b", "Zebra"], &[]);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(
+        fetches(&fx)[0].1,
+        Request::Group(vec![
+            named("alpha & b", "alpha & b"),
+            named("Alpha & C", "Alpha & C")
+        ])
+    );
+    answer_all(&mut state, &fx);
+    let page = state.page().unwrap();
+    assert_eq!(page.title, "alpha");
+    // Only the member folders: no songs, and no group row in the way.
+    assert_eq!(rows(&state), ["alpha & b/", "Alpha & C/"]);
+    assert_eq!(at(&state), 0);
+}
+
+#[test]
+fn enter_on_a_member_of_a_group_opens_that_folder() {
+    let mut state = inside(&["Alpha & C", "alpha & b", "Zebra"], &[]);
+    let fx = act(&mut state, Action::Enter);
+    answer_all(&mut state, &fx);
     act(&mut state, Action::Down);
     let fx = act(&mut state, Action::Enter);
     assert_eq!(
         fetches(&fx)[0].1,
-        Request::Directory(FolderId("Armin Van Buuren & W&W".into()))
+        Request::Directory(FolderId("Alpha & C".into()))
     );
 }
 
 #[test]
-fn songs_play_from_their_place_after_the_headers() {
+fn back_from_a_group_returns_to_the_listing_with_the_cursor_on_the_group() {
+    let mut state = inside(&["Alpha", "Beta & X", "beta, y"], &[]);
+    act(&mut state, Action::Down);
+    assert_eq!(at(&state), 1);
+    let fx = act(&mut state, Action::Enter);
+    answer_all(&mut state, &fx);
+    assert_eq!(rows(&state), ["Beta & X/", "beta, y/"]);
+    act(&mut state, Action::Back);
+    assert_eq!(rows(&state), ["Alpha/", "Beta/"]);
+    assert_eq!(at(&state), 1);
+}
+
+#[test]
+fn singletons_and_groups_count_rows_and_songs_correctly() {
+    let mut state = inside(
+        &[
+            "Alpha & B",
+            "Alpha & C",
+            "Beta",
+            "Beta & D",
+            "Beta, E",
+            "Gamma",
+        ],
+        &[1],
+    );
+    // The three Beta folders share one row, so there are four rows, not six.
+    assert_eq!(rows(&state), ["Alpha/", "Beta/", "Gamma/", "Song 1"]);
+    act(&mut state, Action::Bottom);
+    assert_eq!(at(&state), 3);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(plays(&fx).len(), 1);
+    assert_eq!(state.queue.entries.len(), 1);
+    // The group row holds all three, and the page of it lists them.
+    act(&mut state, Action::Up);
+    act(&mut state, Action::Up);
+    let fx = act(&mut state, Action::Enter);
+    answer_all(&mut state, &fx);
+    assert_eq!(rows(&state), ["Beta/", "Beta & D/", "Beta, E/"]);
+}
+
+#[test]
+fn enter_on_a_singleton_still_opens_that_folder() {
+    let mut state = inside(&["Alpha", "Beta", "Gamma"], &[]);
+    act(&mut state, Action::Down);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(
+        fetches(&fx)[0].1,
+        Request::Directory(FolderId("Beta".into()))
+    );
+}
+
+#[test]
+fn songs_play_from_their_place_after_the_folder_rows() {
     let mut state = inside(&["Alpha & B", "Alpha & C", "Gamma"], &[1, 2]);
-    // A header, three folders, then two songs.
-    assert_eq!(rows(&state).len(), 6);
+    // A group row, one folder, then two songs.
+    assert_eq!(rows(&state), ["Alpha/", "Gamma/", "Song 1", "Song 2"]);
     act(&mut state, Action::Bottom);
     let fx = act(&mut state, Action::Enter);
     assert_eq!(plays(&fx).len(), 1);
@@ -2837,22 +2895,12 @@ fn songs_play_from_their_place_after_the_headers() {
 }
 
 #[test]
-fn songs_of_a_top_level_with_groups_start_after_all_headers() {
+fn songs_of_a_top_level_with_groups_start_after_all_folder_rows() {
     let mut state = State::default();
     let fx = act(&mut state, Action::ToggleBrowse);
     let fx = reply_roots(&mut state, &fx, &["a", "b"]);
     reply_contents(&mut state, &fx, &["Alpha & B", "Alpha & C"], &[7]);
-    assert_eq!(
-        rows(&state),
-        [
-            "[x] a",
-            "[x] b",
-            "(Alpha)",
-            "Alpha & B/",
-            "Alpha & C/",
-            "Song 7",
-        ]
-    );
+    assert_eq!(rows(&state), ["[x] a", "[x] b", "Alpha/", "Song 7"]);
     act(&mut state, Action::Bottom);
     let fx = act(&mut state, Action::Enter);
     assert_eq!(plays(&fx).len(), 1);

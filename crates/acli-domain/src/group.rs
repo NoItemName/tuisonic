@@ -1,5 +1,5 @@
 //! Folders grouped by their primary artist, so that the collaborations and
-//! case variants of one name sit together under one header.
+//! case variants of one name sit together under one row.
 
 use crate::{Folder, Group};
 
@@ -34,8 +34,8 @@ pub fn sort_folders(folders: &mut [Folder]) {
     folders.sort_by_cached_key(|f| (key(&f.name), f.name.to_lowercase(), f.id.clone()));
 }
 
-/// The headers of sorted folders: one per run of two or more folders with the
-/// same primary artist. Singletons get none.
+/// The groups of sorted folders: one per run of two or more folders with the
+/// same primary artist. Singletons form no group.
 pub fn groups(folders: &[Folder]) -> Vec<Group> {
     let mut groups = Vec::new();
     let mut first = 0;
@@ -43,6 +43,7 @@ pub fn groups(folders: &[Folder]) -> Vec<Group> {
         if run.len() >= 2 {
             groups.push(Group {
                 first,
+                len: run.len(),
                 artist: primary_artist(&run[0].name).to_owned(),
             });
         }

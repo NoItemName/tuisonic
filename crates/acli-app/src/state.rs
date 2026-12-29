@@ -361,6 +361,8 @@ pub enum Request {
     },
     /// The contents of a directory.
     Directory(FolderId),
+    /// The folders of a group, already known; no server request.
+    Group(Vec<Folder>),
     /// Every song under a directory, subdirectories included.
     FolderSongs(FolderId),
     /// Start a library scan on the server.
@@ -443,45 +445,52 @@ impl Library {
     }
 }
 
-/// Rows of a directory: a header per group, then the folders, then the songs.
+/// Rows of a directory: its folder rows, then the songs.
 fn directory_len(d: &Directory) -> usize {
     directory_head(d) + d.songs.len()
 }
 
-/// Rows before the songs of a directory: its group headers and folders.
+/// Rows before the songs of a directory: one per group and per folder outside
+/// the groups, since the folders of a group share one row.
 fn directory_head(d: &Directory) -> usize {
-    d.groups.len() + d.folders.len()
+    d.folders.len() - d.groups.iter().map(|g| g.len - 1).sum::<usize>()
 }
 
-/// The row at `i` of a directory, with the headers of its groups in place.
+/// The row at `i` of a directory: the folders and groups in sorted order,
+/// then the songs.
 fn directory_row(d: &Directory, i: usize) -> Option<Row<'_>> {
-    // Headers above row `i`: each group's header sits before its first folder.
-    let mut above = 0;
+    // `next` is the folder of the next row, and `at` that row's index.
+    let (mut next, mut at) = (0, 0);
     for group in &d.groups {
-        let at = group.first + above;
-        if at == i {
-            return Some(Row::Group(&group.artist));
+        // Singletons before the group, one row each.
+        let singles = group.first - next;
+        if i < at + singles {
+            return Some(Row::Folder(&d.folders[next + i - at]));
         }
-        if at > i {
-            break;
+        at += singles;
+        next = group.first;
+        if i == at {
+            let members = &d.folders[next..next + group.len];
+            return Some(Row::Group(&group.artist, members));
         }
-        above += 1;
+        at += 1;
+        next += group.len;
     }
-    // Every header above `i` was counted, so `above <= i`.
-    let k = i - above;
-    match d.folders.get(k) {
-        Some(folder) => Some(Row::Folder(folder)),
-        None => d.songs.get(k - d.folders.len()).map(Row::Song),
+    let singles = d.folders.len() - next;
+    if i < at + singles {
+        return Some(Row::Folder(&d.folders[next + i - at]));
     }
+    d.songs.get(i - at - singles).map(Row::Song)
 }
 
 /// One row of a list.
 #[derive(Clone, Copy, Debug)]
 pub enum Row<'a> {
-    /// Group title, not selectable.
+    /// Title of a list that is still loading, not selectable.
     Header(Text),
-    /// Title of the folders of one primary artist, not selectable.
-    Group(&'a str),
+    /// Folders of one primary artist, shown as one folder named after the
+    /// artist; the folders are what opens.
+    Group(&'a str, &'a [Folder]),
     /// An artist.
     Artist(&'a Artist),
     /// An album.

@@ -957,6 +957,10 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
             Items::Directory(merged_index(source, &shown, &hidden).await?.grouped())
         }
         Request::Directory(id) => Items::Directory(source.directory(&id).await?.grouped()),
+        Request::Group(folders) => Items::Directory(Directory {
+            folders,
+            ..Default::default()
+        }),
         Request::FolderSongs(id) => Items::Songs(folder_songs(source, id).await?),
         Request::Lyrics(song) => Items::Lyrics(source.lyrics(&song).await?),
         Request::Favorites => Items::Favorites(source.starred().await?),

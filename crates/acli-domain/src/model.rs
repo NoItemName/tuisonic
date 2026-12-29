@@ -112,22 +112,25 @@ pub struct Directory {
     pub folders: Vec<Folder>,
     /// Songs directly inside.
     pub songs: Vec<Song>,
-    /// Headers above the runs of folders that share a primary artist; set by
-    /// [`Directory::grouped`].
+    /// Runs of folders that share a primary artist, each shown as one row; set
+    /// by [`Directory::grouped`].
     pub groups: Vec<Group>,
 }
 
-/// A header above the folders of one primary artist.
+/// Folders of one primary artist, shown as one row. The folders stay in
+/// [`Directory::folders`]; the group only points at them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
     /// Index, among the folders, of the first folder of the group.
     pub first: usize,
+    /// Number of folders in the group, at least two.
+    pub len: usize,
     /// The primary artist, spelled as the first folder spells it.
     pub artist: String,
 }
 
 impl Directory {
-    /// The folders sorted by primary artist, with a header for each artist that
+    /// The folders sorted by primary artist, with a group for each artist that
     /// has two or more of them.
     pub fn grouped(mut self) -> Self {
         sort_folders(&mut self.folders);

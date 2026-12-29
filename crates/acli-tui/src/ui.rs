@@ -841,10 +841,6 @@ fn row(
             render_header(f, area, h.get(lang), accent);
             return;
         }
-        Row::Group(artist) => {
-            render_header(f, area, artist, accent);
-            return;
-        }
         Row::Artist(a) => (
             vec![Span::raw(a.name.clone())],
             a.album_count.map(|n| album_count(lang, n)),
@@ -875,6 +871,7 @@ fn row(
             return;
         }
         Row::Folder(d) => (vec![Span::raw(format!("{}/", d.name))], None),
+        Row::Group(artist, _) => (vec![Span::raw(format!("{artist}/"))], None),
         Row::Song(s) => {
             let n = number.or(s.track.map(|t| t as usize));
             let mut spans = vec![
@@ -894,7 +891,7 @@ fn row(
         Row::Album(a) => a.mark,
         Row::Folder(d) => d.mark,
         Row::Song(s) => s.mark,
-        Row::Header(_) | Row::Group(_) | Row::Playlist(_) | Row::Switch(_) | Row::Failed(_) => {
+        Row::Header(_) | Row::Group(..) | Row::Playlist(_) | Row::Switch(_) | Row::Failed(_) => {
             Mark::default()
         }
     });
