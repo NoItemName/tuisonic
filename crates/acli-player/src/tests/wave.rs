@@ -6,12 +6,17 @@ use acli_domain::{Player, Waveform};
 use super::support::*;
 
 fn whole(rig: &mut Rig, token: u64) -> std::sync::Arc<Waveform> {
+    // Paused: a track that ends takes its waveform with it, and on a loaded
+    // machine playback can outrun the analysis.
+    rig.player.pause();
     rig.run_until("the whole waveform", |r| {
         r.player
             .waveform()
             .is_some_and(|w| w.token == token && w.known == w.peaks.len())
     });
-    rig.player.waveform().expect("just seen")
+    let wave = rig.player.waveform().expect("just seen");
+    rig.player.resume();
+    wave
 }
 
 /// Every bucket of a steady tone is at full height.

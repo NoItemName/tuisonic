@@ -346,8 +346,14 @@ fn a_failed_prepared_track_is_reported_before_the_current_one_finishes() {
 fn a_failed_track_gives_way_to_the_prepared_one() {
     let server = Server::new();
     let mut rig = Rig::new(8000, 1);
-    rig.player.play(server.track(1, "missing.wav"));
+    server.script("mono.wav", [Fault::LateStatus(404)]);
+    rig.player.play(server.track(1, "mono.wav"));
     rig.player.prepare_next(Some(server.track(2, "second.wav")));
+    // Commands run in order: once the seek is done the next track is known.
+    // Only then fail the first, or there might be nothing left to follow.
+    rig.seek_paused(Duration::ZERO);
+    server.release();
+    rig.player.resume();
     rig.until_event("Finished(2)");
     assert_eq!(rig.log(), ["Failed(1)", "Started(2)", "Finished(2)"]);
     assert_eq!(rig.heard, wav_samples("second.wav"));
@@ -417,6 +423,8 @@ fn pause_freezes_the_position_and_silences_the_tap() {
         wav_samples("mono.wav"),
         "nothing lost or repeated"
     );
+    // The event goes out just before the status that goes with it.
+    rig.until_state(PlayState::Stopped);
     tap.fill(1.0);
     rig.player.samples(&mut tap);
     assert!(tap.iter().all(|&v| v == 0.0), "stopped");

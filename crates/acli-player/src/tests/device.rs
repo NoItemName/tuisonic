@@ -20,6 +20,10 @@ fn a_broken_stream_is_reopened_at_the_same_position() {
     rig.player.play(server.track(1, "mono.wav"));
     rig.until_heard(3000);
     rig.player.pause();
+    // The status trails the callbacks; let it catch up with what was heard.
+    wait_for("the position", || {
+        rig.player.status().position == Duration::from_millis(375)
+    });
     lose_and_reopen(&mut rig, Device::break_stream);
     rig.until_queued(100);
     assert_eq!(

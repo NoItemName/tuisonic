@@ -35,6 +35,8 @@ pub(crate) struct Dec {
     pub(crate) channels: usize,
     /// Whether this is MP3, whose accurate seek reads everything up to the target.
     pub(crate) mp3: bool,
+    /// Whether the source could seek when it was opened.
+    pub(crate) seekable: bool,
     codec_id: AudioCodecId,
 }
 
@@ -59,6 +61,7 @@ impl Dec {
         if let Some(e) = ext {
             hint.with_extension(e);
         }
+        let seekable = src.is_seekable();
         let mss = MediaSourceStream::new(src, Default::default());
         let format = symphonia::default::get_probe().probe(
             &hint,
@@ -105,6 +108,7 @@ impl Dec {
             rate: params.sample_rate.unwrap_or(0),
             channels: params.channels.as_ref().map_or(0, |c| c.count()),
             mp3: params.codec == CODEC_ID_MP3,
+            seekable,
             codec_id: params.codec,
             decoder,
             format,

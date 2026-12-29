@@ -148,6 +148,12 @@ impl Tap {
         Arc::strong_count(&self.0)
     }
 
+    /// Whether the reader is waiting for the download to jump.
+    #[cfg(test)]
+    pub(crate) fn jumping(&self) -> bool {
+        self.0.lock().want.is_some()
+    }
+
     /// Whether both come from the same download.
     pub(crate) fn same(&self, other: &Tap) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

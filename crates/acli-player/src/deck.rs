@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use acli_domain::{Reason, ReplayGain, Track};
-use symphonia::core::errors::{Error, SeekErrorKind};
+use symphonia::core::errors::Error;
 use symphonia::core::formats::SeekMode;
 
 use crate::convert::Convert;
@@ -308,22 +308,19 @@ impl Worker {
         } else {
             SeekMode::Accurate
         };
-        let mut sought = dec.seek(secs, mode);
-        // A stream opened before its length was known cannot go back,
-        // even once it is all here: open it again and read forward.
-        if matches!(
-            sought,
-            Err(Error::SeekError(
-                SeekErrorKind::Unseekable | SeekErrorKind::ForwardOnly
-            ))
-        ) {
+        // A stream opened before its length was known is never sought in: it
+        // cannot go back, the read this seek cut short leaves its parser
+        // midway, and if the length arrives while the FLAC demuxer scans, it
+        // takes overshooting for success. Open it again and read forward.
+        let sought = if dec.seekable {
+            dec.seek(secs, mode)
+        } else {
             let again = progress.rewound(self.seeking.clone());
-            let suffix = track.suffix.as_deref();
-            if let Ok(again) = Dec::open(Box::new(again), mime, suffix) {
+            Dec::open(Box::new(again), mime, track.suffix.as_deref()).and_then(|again| {
                 *dec = again;
-                sought = dec.seek(secs, SeekMode::Accurate);
-            }
-        }
+                dec.seek(secs, SeekMode::Accurate)
+            })
+        };
         // A newer seek cuts this one short; that is not a failure.
         if sought.is_err() && !self.seeking.pending() {
             // Past the last packet: treat it as the end of the track.

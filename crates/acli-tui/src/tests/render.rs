@@ -421,7 +421,10 @@ fn a_queue_of_thousands_stays_around_the_cursor() {
 fn thousands_of_albums_load_a_page_at_a_time() {
     let mut ui = Ui::new(100, 30);
     ui.library.set().albums = 250;
-    ui.keys("2G");
+    // `keys` waits for the answers only after its last key, and G on a list
+    // still loading has no end to jump to.
+    ui.keys("2");
+    ui.keys("G");
     ui.keys("G");
     ui.keys("G");
     assert_eq!(ui.library.asked("albums"), 3);

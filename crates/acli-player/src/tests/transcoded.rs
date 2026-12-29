@@ -120,6 +120,8 @@ fn what_is_already_downloaded_is_not_asked_for_again() {
     let server = live();
     let mut rig = Rig::new(RATE, 1);
     rig.player.play(track(&server, 1, Format::Opus, true));
+    // Paused: a track that ends takes its waveform with it.
+    rig.player.pause();
     rig.run_until("the waveform", |r| {
         r.player
             .waveform()

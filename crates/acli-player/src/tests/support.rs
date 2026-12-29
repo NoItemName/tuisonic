@@ -269,15 +269,18 @@ impl Rig {
     /// Plays until `frames` frames have been heard in all.
     pub(super) fn until_heard(&mut self, frames: usize) {
         let channels = self.device.lock().channels;
-        while self.heard.len() < frames * channels {
-            let want = (frames - self.heard.len() / channels).min(256);
-            let had = self.heard.len();
-            self.run_until("audio", |r| {
-                let chunk = r.device.pull(want);
-                r.heard.extend(chunk);
-                r.heard.len() > had
-            });
-        }
+        // Not `run_until`, which pulls on its own and would overshoot.
+        wait_for("audio", || {
+            while self.heard.len() < frames * channels {
+                let want = (frames - self.heard.len() / channels).min(256);
+                let chunk = self.device.pull(want);
+                if chunk.is_empty() {
+                    return false;
+                }
+                self.heard.extend(chunk);
+            }
+            true
+        });
     }
 
     /// Waits, without playing anything, for the ring to hold `frames`.
@@ -319,6 +322,8 @@ pub(super) enum Fault {
     /// Hangs up without answering.
     Refuse,
     Status(u16),
+    /// The same, once `release` is called.
+    LateStatus(u16),
     /// HTTP 200 with a document instead of audio.
     Document(&'static str, &'static str),
     IgnoreRange,
@@ -528,7 +533,13 @@ fn respond(served: &Served, mut stream: TcpStream) {
     };
     match fault {
         Some(Fault::Refuse) => return,
-        Some(Fault::Status(code)) => {
+        Some(Fault::Status(code) | Fault::LateStatus(code)) => {
+            if matches!(fault, Some(Fault::LateStatus(_))) {
+                while !served.released.load(Ordering::SeqCst) && !served.stop.load(Ordering::SeqCst)
+                {
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
             let head =
                 format!("HTTP/1.1 {code} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             let _ = stream.write_all(head.as_bytes());

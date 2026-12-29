@@ -66,8 +66,12 @@ fn an_outage_shorter_than_the_patience_is_survived() {
 fn a_stalled_response_is_abandoned_and_resumed() {
     let server = Server::new();
     server.script("mono.wav", [Fault::Stall(6000)]);
+    // The limit also covers the wait for the response headers. A loopback server
+    // on a loaded machine can miss a few hundred milliseconds, which shows up
+    // as an extra request; this is the one deadline here that cannot be a
+    // condition, being what is tested.
     let tuning = Tuning {
-        stall: Duration::from_millis(300),
+        stall: Duration::from_secs(2),
         ..tuning()
     };
     recovers(&server, tuning);
@@ -185,17 +189,16 @@ fn running_out_of_patience_fails_the_track_and_the_player_stays_usable() {
     for cut in [None, Some(6000)] {
         let server = Server::new();
         match cut {
-            Some(n) => server.script("mono.wav", [Fault::Drop(n)]),
+            // Refusals for longer than the patience lasts, scripted up front:
+            // taking the server down after the cut could lose to the retry.
+            Some(n) => {
+                let refusals = std::iter::repeat_n(Fault::Refuse, 10_000);
+                server.script("mono.wav", std::iter::once(Fault::Drop(n)).chain(refusals));
+            }
             None => server.set_down(true),
         }
         let mut rig = Rig::with(8000, 1, tuning);
         rig.player.play(server.track(1, "mono.wav"));
-        if cut.is_some() {
-            wait_for("the first request", || {
-                !server.requests("mono.wav").is_empty()
-            });
-            server.set_down(true);
-        }
         rig.until_event("Failed(1)");
         let message = rig.failures().remove(0);
         assert!(message.contains("network error"), "{message}");
@@ -314,11 +317,17 @@ fn a_far_jump_is_requested_and_the_gap_filled_later() {
     let mut buf = [0; 100];
 
     source.seek(SeekFrom::End(-1000)).expect("seek");
+    let tap = source.tap();
     let waiting = std::thread::spawn(move || {
         source.read_exact(&mut buf).expect("read the tail");
         (source, buf)
     });
-    // The stalled response only notices the jump once it moves again.
+    // The stalled response only notices the jump once it moves again, and if
+    // it moves before the reader asks, it just sends the whole file. Asked
+    // early enough, the jump is already a second request.
+    wait_for("the jump", || {
+        tap.jumping() || server.requests("big.bin").len() >= 2
+    });
     server.release();
     let (mut source, buf) = waiting.join().expect("reader");
     assert_eq!(buf[..], body[899_000..899_100]);
@@ -403,13 +412,24 @@ fn going_back_works_while_the_length_is_unknown() {
     for name in ["mono.wav", "mono.flac", "tone.mp3"] {
         let server = Server::new();
         server.script(name, [Fault::NoLengthStall(fixture(name).len() * 9 / 10)]);
-        let mut rig = Rig::new(8000, 1);
+        // The client must not give up on the stall and ask again, which would
+        // tell it the length halfway through the test.
+        let tuning = Tuning {
+            stall: Duration::from_secs(60),
+            ..tuning()
+        };
+        let mut rig = Rig::with(8000, 1, tuning);
         rig.player.play(server.track(1, name));
         rig.until_heard(4000);
+        // Seek with the decoder waiting for the network, not wherever it got to.
+        rig.run_until("the download to run dry", |r| {
+            r.player.status().state == PlayState::Loading
+        });
         let first = rig.heard.clone();
         rig.seek_paused(Duration::from_millis(125));
         rig.heard.clear();
         rig.player.resume();
+        // Served from what is here: the stall only ends at `release`.
         rig.until_heard(2000);
         let error = rms_error(&rig.heard[200..], &first[1200..3000]);
         assert!(error < 0.02, "{name}: rms error {error}");
@@ -426,7 +446,9 @@ fn going_back_works_after_a_download_that_started_without_a_length() {
     let mut rig = Rig::new(8000, 1);
     rig.player.play(server.track(1, "mono.wav"));
     rig.until_heard(2000);
-    // A complete waveform means the whole file has arrived.
+    // Paused, or the track could end, and take the waveform with it, before the
+    // analysis catches up. A complete one means the whole file has arrived.
+    rig.player.pause();
     rig.run_until("the download", |r| {
         r.player
             .waveform()
