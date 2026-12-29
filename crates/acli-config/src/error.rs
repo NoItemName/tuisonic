@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use acli_domain::Lang;
+
 /// Errors from reading, writing or resolving configuration and passwords.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -26,15 +28,36 @@ pub enum ConfigError {
         #[source]
         source: toml::de::Error,
     },
-    /// The configuration could not be serialized.
-    #[error("could not serialize configuration: {0}")]
-    Serialize(#[from] toml::ser::Error),
+    /// The configuration file could not be edited because it is not valid TOML.
+    #[error("invalid configuration in {}: {source}", .path.display())]
+    Syntax {
+        /// Configuration file that failed to parse.
+        path: PathBuf,
+        /// Underlying TOML error.
+        #[source]
+        source: Box<toml_edit::TomlError>,
+    },
+    /// The old preferences were copied, but their file could not be renamed.
+    #[error(
+        "the settings are now in config.toml, but {} could not be renamed: {source}",
+        .path.display()
+    )]
+    Retire {
+        /// The old preferences file.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
     /// The configuration contains a key that is not recognised.
     #[error("unknown configuration key `{0}`")]
     UnknownKey(String),
     /// The `language` key holds something else than `es` or `en`.
     #[error("unknown language `{0}`; use \"es\" or \"en\"")]
     InvalidLanguage(String),
+    /// The `browse` key holds something else than `tags` or `folders`.
+    #[error("unknown browse mode `{0}`; use \"tags\" or \"folders\"")]
+    InvalidBrowse(String),
     /// A password was written in the configuration file.
     #[error(
         "passwords must not be stored in config.toml; use one of: `airsonic-cli login` (system keyring), \
@@ -73,4 +96,57 @@ pub enum ConfigError {
     /// The system keyring reported an error.
     #[error("keyring error: {0}")]
     Keyring(#[from] keyring::Error),
+}
+
+impl ConfigError {
+    /// The message for the user in `lang`. In English it is the `Display` text.
+    pub fn message(&self, lang: Lang) -> String {
+        match lang {
+            Lang::En => self.to_string(),
+            Lang::Es => self.spanish(),
+        }
+    }
+
+    fn spanish(&self) -> String {
+        match self {
+            Self::NoConfigDir => "no se pudo determinar la carpeta de configuración".to_owned(),
+            Self::Io { path, source } => format!("error de E/S en {}: {source}", path.display()),
+            Self::Parse { path, source } => {
+                format!("configuración inválida en {}: {source}", path.display())
+            }
+            Self::Syntax { path, source } => {
+                format!("configuración inválida en {}: {source}", path.display())
+            }
+            Self::Retire { path, source } => format!(
+                "los ajustes ya están en config.toml, pero no se pudo renombrar {}: {source}",
+                path.display()
+            ),
+            Self::UnknownKey(key) => format!("clave de configuración desconocida `{key}`"),
+            Self::InvalidLanguage(code) => {
+                format!("idioma desconocido `{code}`; usá \"es\" o \"en\"")
+            }
+            Self::InvalidBrowse(name) => {
+                format!("modo de navegación desconocido `{name}`; usá \"tags\" o \"folders\"")
+            }
+            Self::PasswordInConfig => {
+                "no guardes contraseñas en config.toml; usá una de estas opciones: \
+                 `airsonic-cli login` (llavero del sistema), `password_command` en la tabla \
+                 [server] o la variable de entorno AIRSONIC_PASSWORD"
+                    .to_owned()
+            }
+            Self::PasswordCommandSpawn { program, source } => {
+                format!("no se pudo ejecutar password_command `{program}`: {source}")
+            }
+            Self::PasswordCommandFailed { program, status } => {
+                format!("password_command `{program}` falló ({status})")
+            }
+            Self::PasswordCommandOutput { program } => {
+                format!("password_command `{program}` no devolvió texto UTF-8")
+            }
+            Self::PasswordCommandEmpty { program } => {
+                format!("password_command `{program}` devolvió una contraseña vacía")
+            }
+            Self::Keyring(error) => format!("error del llavero: {error}"),
+        }
+    }
 }

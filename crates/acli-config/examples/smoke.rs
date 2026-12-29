@@ -49,6 +49,7 @@ fn main() -> Res {
     };
     let cfg = Config {
         language: None,
+        browse: None,
         server: Some(server.clone()),
     };
     cfg.save()?;

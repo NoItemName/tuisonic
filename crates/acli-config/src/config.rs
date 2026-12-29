@@ -5,11 +5,14 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use acli_domain::Lang;
+use acli_domain::{Browse, Lang};
 use serde::{Deserialize, Serialize};
+use toml_edit::{Array, Value};
 
 use crate::dirs;
+use crate::document;
 use crate::error::ConfigError;
+use crate::preferences::Preferences;
 
 const FILE_NAME: &str = "config.toml";
 const ENV_URL: &str = "AIRSONIC_URL";
@@ -32,12 +35,17 @@ pub struct Server {
 }
 
 /// Contents of `config.toml`.
+///
+/// Unknown keys are rejected by `check_keys`. The `[state]` table is not held
+/// here: it belongs to [`Preferences`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Config {
     /// Language of the interface, `es` or `en`; absent follows the locale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// How the library is browsed at first, `tags` or `folders`; absent is tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browse: Option<String>,
     /// The `[server]` table, if configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Server>,
@@ -47,6 +55,15 @@ impl Config {
     /// The configured language, if any.
     pub fn language(&self) -> Option<Lang> {
         self.language.as_deref().and_then(Lang::parse)
+    }
+
+    /// The browse mode to start with: the last one chosen, else the
+    /// configured one, else tags.
+    pub fn start_browse(&self, saved: &Preferences) -> Browse {
+        let named = |name: &Option<String>| name.as_deref().and_then(Browse::parse);
+        named(&saved.browse)
+            .or_else(|| named(&self.browse))
+            .unwrap_or_default()
     }
 
     /// Path of the file: `<config dir>/airsonic-cli/config.toml` (`~/.config/...` on Linux).
@@ -75,20 +92,33 @@ impl Config {
         parse(&text, path)
     }
 
-    /// Writes the file atomically (temp file and rename), mode 0600 on Unix.
+    /// Writes these keys atomically (temp file and rename), mode 0600 on Unix.
+    /// Comments and the `[state]` table stay as they were.
     pub fn save(&self) -> Result<(), ConfigError> {
         self.save_to(&Self::path()?)
     }
 
-    /// Writes the file at `path`, creating its directory when needed.
+    /// Writes into the file at `path`, creating its directory when needed.
     pub(crate) fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
-        let dir = path.parent().ok_or(ConfigError::NoConfigDir)?;
-        fs::create_dir_all(dir).map_err(|source| ConfigError::Io {
-            path: dir.to_path_buf(),
-            source,
-        })?;
-        let text = toml::to_string_pretty(self)?;
-        write_atomic(path, text.as_bytes())
+        document::update(path, |document| {
+            let root = document.as_table_mut();
+            let text = |value: &Option<String>| value.as_deref().map(Value::from);
+            document::set(root, "language", text(&self.language));
+            document::set(root, "browse", text(&self.browse));
+            let Some(server) = &self.server else {
+                root.remove("server");
+                return;
+            };
+            if let Some(table) = document::table(document, "server") {
+                let command = server
+                    .password_command
+                    .as_ref()
+                    .map(|c| Value::Array(c.iter().map(String::as_str).collect::<Array>()));
+                document::set(table, "url", Some(server.url.as_str().into()));
+                document::set(table, "username", Some(server.username.as_str().into()));
+                document::set(table, "password_command", command);
+            }
+        })
     }
 
     /// Effective server: `AIRSONIC_URL` and `AIRSONIC_USER` override the file.
@@ -176,6 +206,17 @@ fn check_keys(table: &toml::Table) -> Result<(), ConfigError> {
                     return Err(ConfigError::InvalidLanguage(code.to_owned()));
                 }
             }
+            "browse" => {
+                // A value that is not text is left to serde, which reports it.
+                if let Some(name) = value.as_str()
+                    && Browse::parse(name).is_none()
+                {
+                    return Err(ConfigError::InvalidBrowse(name.to_owned()));
+                }
+            }
+            // Written by the program and read key by key, forgiving what a
+            // newer version may have left there.
+            "state" => {}
             other => return Err(ConfigError::UnknownKey(other.to_owned())),
         }
     }

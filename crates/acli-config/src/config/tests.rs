@@ -15,6 +15,7 @@ fn server() -> Server {
 fn config_with(server: Server) -> Config {
     Config {
         language: None,
+        browse: None,
         server: Some(server),
     }
 }
@@ -168,6 +169,47 @@ fn the_language_is_optional_and_checked() {
 }
 
 #[test]
+fn the_browse_mode_is_optional_and_checked() {
+    use acli_domain::{Browse, Lang};
+    let unsaved = crate::Preferences::default();
+    let none = parse_str("").expect("empty");
+    assert_eq!(none.browse, None);
+    assert_eq!(none.start_browse(&unsaved), Browse::Tags);
+    for (name, mode) in [("tags", Browse::Tags), ("folders", Browse::Folders)] {
+        let config = parse_str(&format!("browse = \"{name}\"")).expect("known mode");
+        assert_eq!(config.start_browse(&unsaved), mode);
+    }
+    let err = parse_str("browse = \"genres\"").expect_err("unknown mode");
+    assert!(
+        matches!(&err, ConfigError::InvalidBrowse(name) if name == "genres"),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "unknown browse mode `genres`; use \"tags\" or \"folders\""
+    );
+    assert_eq!(
+        err.message(Lang::Es),
+        "modo de navegación desconocido `genres`; usá \"tags\" o \"folders\""
+    );
+    let err = parse_str("browse = 1").expect_err("wrong type");
+    assert!(matches!(err, ConfigError::Parse { .. }), "{err:?}");
+}
+
+#[test]
+fn the_last_chosen_browse_mode_wins_over_the_configured_one() {
+    use acli_domain::Browse;
+    let config = parse_str("browse = \"folders\"").expect("folders");
+    let saved = |name: &str| crate::Preferences {
+        browse: Some(name.to_owned()),
+        ..crate::Preferences::default()
+    };
+    assert_eq!(config.start_browse(&saved("tags")), Browse::Tags);
+    // A name from a newer or damaged file is ignored.
+    assert_eq!(config.start_browse(&saved("genres")), Browse::Folders);
+}
+
+#[test]
 fn unknown_key_inside_server_is_named_with_its_table() {
     let text = "[server]\nurl = \"https://x.test\"\nusername = \"a\"\ncolor = \"red\"";
     let err = parse_str(text).expect_err("unknown");
@@ -232,6 +274,92 @@ fn save_without_password_command_omits_the_key() {
     assert!(!text.contains("password_command"));
     assert!(!text.contains("password"));
     assert!(text.contains("username = \"ana\""));
+}
+
+#[test]
+fn saving_a_login_keeps_comments_format_and_the_state() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    let text = "\
+# Mi configuración
+language = 'es' # en castellano
+
+# El server de casa
+[server]
+url = \"https://music.example.test\" # sin barra final
+username = 'ana'
+password_command = [
+    \"pass\", # el de siempre
+]
+
+[state]
+# bajito
+volume = 10
+hidden_folders = [\"2\"]
+";
+    fs::write(&path, text).expect("seed");
+    let mut config = Config::load_from(&path).expect("load");
+    config.save_to(&path).expect("save");
+    assert_eq!(fs::read_to_string(&path).expect("read"), text);
+
+    let server = config.server.as_mut().expect("server");
+    server.url = "https://other.test".into();
+    server.password_command = None;
+    config.save_to(&path).expect("save");
+    let expected = text
+        .replace("https://music.example.test", "https://other.test")
+        .replace(
+            "password_command = [\n    \"pass\", # el de siempre\n]\n",
+            "",
+        );
+    assert_eq!(fs::read_to_string(&path).expect("read"), expected);
+}
+
+#[test]
+fn a_first_login_adds_the_server_beside_the_state() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "[state]\nvolume = 10\n").expect("seed");
+    let mut with_command = server();
+    with_command.password_command = Some(vec!["pw".into()]);
+    let config = config_with(with_command);
+    config.save_to(&path).expect("save");
+    assert_eq!(Config::load_from(&path).expect("load"), config);
+    let text = fs::read_to_string(&path).expect("read");
+    assert!(text.starts_with("[state]\nvolume = 10\n"), "{text}");
+}
+
+#[test]
+fn saving_without_a_server_removes_only_that_table() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    config_with(server()).save_to(&path).expect("save");
+    let language = Config {
+        language: Some("en".into()),
+        browse: Some("folders".into()),
+        server: None,
+    };
+    language.save_to(&path).expect("save");
+    assert_eq!(Config::load_from(&path).expect("load"), language);
+}
+
+#[test]
+fn a_comment_at_the_end_stays_above_a_new_table() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    for ending in ["\n", ""] {
+        fs::write(&path, format!("# solo una nota{ending}")).expect("seed");
+        config_with(server()).save_to(&path).expect("save");
+        let text = fs::read_to_string(&path).expect("read");
+        assert!(text.starts_with("# solo una nota\n\n[server]\n"), "{text}");
+    }
+}
+
+#[test]
+fn a_state_table_is_accepted_but_not_a_password_inside_it() {
+    assert!(parse_str("[state]\nfuture = 1\nvolume = \"loud\"").is_ok());
+    let err = parse_str("[state]\npassword = \"sesame\"").expect_err("password");
+    assert!(matches!(err, ConfigError::PasswordInConfig), "{err:?}");
 }
 
 #[cfg(unix)]
@@ -366,4 +494,21 @@ fn resolved_server_keeps_the_password_command_from_the_file() {
         .expect("resolved");
     assert_eq!(resolved.password_command, Some(vec!["pw".to_owned()]));
     assert_eq!(resolved.username, "bob");
+}
+
+#[test]
+fn errors_are_told_in_the_chosen_language() {
+    use acli_domain::Lang;
+    let error = ConfigError::Io {
+        path: "/x/config.toml".into(),
+        source: std::io::Error::other("disk full"),
+    };
+    assert_eq!(
+        error.message(Lang::Es),
+        "error de E/S en /x/config.toml: disk full"
+    );
+    assert_eq!(
+        error.message(Lang::En),
+        "I/O error on /x/config.toml: disk full"
+    );
 }

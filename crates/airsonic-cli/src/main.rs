@@ -16,7 +16,7 @@ use acli_desktop::MediaControls;
 use acli_domain::{Lang, MusicSource, Player, Text};
 use acli_player::NativePlayer;
 use acli_tui::Remote;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use secrecy::SecretString;
 
 use crate::desktop::Desktop;
@@ -28,7 +28,7 @@ use crate::session::{Console, System};
 #[command(version, about)]
 struct Cli {
     /// Language of the interface and messages [default: config, then locale].
-    #[arg(long, global = true, value_name = "es|en", value_parser = parse_lang)]
+    #[arg(long, global = true, value_name = "es|en", value_parser = |code: &str| parse_lang(code, Lang::En))]
     lang: Option<Lang>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -42,15 +42,27 @@ enum Command {
     Logout,
 }
 
-fn parse_lang(code: &str) -> std::result::Result<Lang, String> {
-    Lang::parse(code).ok_or_else(|| "use es or en".to_owned())
+/// `lang` is the one in effect without `--lang`, for the hint.
+fn parse_lang(code: &str, lang: Lang) -> std::result::Result<Lang, String> {
+    Lang::parse(code).ok_or_else(|| Text::UseEsOrEn.get(lang).to_owned())
+}
+
+/// The command line, or the exit clap asks for.
+fn command_line(lang: Lang) -> Cli {
+    let matches = Cli::command()
+        .mut_arg("lang", |arg| {
+            arg.value_parser(move |code: &str| parse_lang(code, lang))
+        })
+        .get_matches();
+    Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit())
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
     // A broken configuration is reported later, by whoever needs it.
     let configured = Config::load().ok().and_then(|config| config.language());
-    let lang = session::language(cli.lang, configured, |name| std::env::var(name).ok());
+    let env = |name: &str| std::env::var(name).ok();
+    let cli = command_line(session::language(None, configured, env));
+    let lang = session::language(cli.lang, configured, env);
     match run(cli, lang) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -73,7 +85,10 @@ fn run(cli: Cli, lang: Lang) -> Result<()> {
         password: &mut |prompt| read_password(prompt, lang),
     };
     match cli.command {
-        Some(Command::Login) => session::login(&System, &mut console, &runtime).map(drop),
+        Some(Command::Login) => {
+            let source = session::login(&System, &mut console, &runtime)?;
+            interface(source, &runtime, lang)
+        }
         Some(Command::Logout) => session::logout(&System, &mut console),
         None => {
             let source = session::open(&System, &mut console, &runtime)?;
@@ -91,14 +106,23 @@ fn interface(
     let (player, events) = NativePlayer::new()?;
     let remote = MediaControls::start()
         .map(|(controls, commands)| Box::new(Desktop { controls, commands }) as Box<dyn Remote>);
-    let memory = saved::memory(
-        Preferences::load(),
+    let (preferences, warning) = Preferences::load();
+    if let Some(warning) = warning {
+        eprintln!("{}", warning.message(lang));
+    }
+    let mut memory = saved::memory(
+        preferences,
+        // The session has already read and checked this file.
+        &Config::load().unwrap_or_default(),
         player.status().volume,
         std::env::var_os("NO_MOTION"),
         acli_config::data_dir(),
         // Failing to remember is not worth interrupting the music.
         |preferences| drop(preferences.save()),
     );
+    let (themes, problems) = acli_config::load_themes();
+    memory.themes = themes;
+    memory.warnings = problems.iter().map(|p| p.message(lang)).collect();
     acli_tui::run(
         source,
         Arc::new(player),

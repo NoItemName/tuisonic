@@ -78,6 +78,23 @@ fn version_flag_prints_package_version() {
 }
 
 #[test]
+fn an_unknown_language_is_explained_in_the_one_in_effect() {
+    for (locale, hint) in [
+        ("es_AR.UTF-8", "usá es o en"),
+        ("en_US.UTF-8", "use es or en"),
+    ] {
+        let home = TempDir::new().unwrap();
+        let mut play = command(home.path());
+        play.env("LANG", locale).args(["--lang", "fr"]);
+        let output = run(play, "");
+
+        assert!(!output.status.success());
+        let errors = text(&output.stderr);
+        assert!(errors.contains(hint), "{errors}");
+    }
+}
+
+#[test]
 fn login_without_a_terminal_refuses_to_read_the_password() {
     let home = TempDir::new().unwrap();
     let mut login = command(home.path());
@@ -115,7 +132,7 @@ fn a_password_in_the_config_file_is_rejected_without_printing_it() {
 
     assert!(!output.status.success());
     let errors = text(&output.stderr);
-    assert!(errors.contains("passwords must not be stored"), "{errors}");
+    assert!(errors.contains("no guardes contraseñas"), "{errors}");
     assert!(!errors.contains("sesame"));
 }
 
@@ -138,7 +155,7 @@ fn logout_without_a_keyring_says_so() {
     let output = run(logout, "");
 
     assert!(!output.status.success());
-    assert!(text(&output.stderr).contains("keyring"));
+    assert!(text(&output.stderr).contains("llavero"));
     assert!(!text(&output.stdout).contains("olvidada"));
 }
 
@@ -234,6 +251,24 @@ fn login_on_a_terminal(home: &Path, answers: &[(&str, &str)]) -> (bool, String) 
     on_a_terminal(&command(home), None, &line, answers)
 }
 
+/// `login` connects and then opens the interface, so this answers the
+/// questions and quits it, playing into ALSA's `null` device.
+#[cfg(target_os = "linux")]
+fn login_and_quit(home: &Path, answers: &[(&str, &str)]) -> (bool, String) {
+    let alsa = home.join("alsa.conf");
+    fs::write(&alsa, "pcm.!default { type null }\n").unwrap();
+    let mut like = command(home);
+    like.env("ALSA_CONFIG_PATH", alsa).env("TERM", "xterm");
+    let line = format!(
+        "stty cols 120 rows 40 && exec '{}' login",
+        env!("CARGO_BIN_EXE_airsonic-cli")
+    );
+    let mut all = answers.to_vec();
+    all.push(("\u{1b}[5n", "\u{1b}[?62c\u{1b}[6;20;10t\u{1b}[0n"));
+    all.push(("╭", "zq"));
+    on_a_terminal(&like, None, &line, &all)
+}
+
 /// The whole program, playing into ALSA's `null` device (no hardware, no sound)
 /// and on a private D-Bus where there is one.
 #[cfg(target_os = "linux")]
@@ -267,8 +302,10 @@ fn the_interface_opens_remembers_a_choice_and_quits() {
 
     assert!(success, "{screen}");
     assert!(!screen.contains("sesame"));
-    let saved = fs::read_to_string(home.path().join("airsonic-cli/preferences.toml")).unwrap();
+    let saved = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
+    assert!(saved.contains("[state]"), "{saved}");
     assert!(saved.contains("shuffle = true"), "{saved}");
+    assert!(saved.contains("[server]"), "{saved}");
 }
 
 #[cfg(target_os = "linux")]
@@ -280,7 +317,7 @@ fn a_real_login_writes_the_server_but_never_the_password() {
     let (_runtime, server) = server();
     let home = TempDir::new().unwrap();
 
-    let (success, screen) = login_on_a_terminal(
+    let (success, screen) = login_and_quit(
         home.path(),
         &[
             ("Servidor", &server.uri()),
@@ -298,7 +335,7 @@ fn a_real_login_writes_the_server_but_never_the_password() {
     assert!(!config.contains("sesame") && !config.contains("password"));
 
     // The next login offers what was saved.
-    let (success, screen) = login_on_a_terminal(
+    let (success, screen) = login_and_quit(
         home.path(),
         &[
             ("Servidor", ""),
@@ -308,10 +345,10 @@ fn a_real_login_writes_the_server_but_never_the_password() {
     );
     assert!(success, "{screen}");
     assert!(screen.contains(&format!("[{}]", server.uri())), "{screen}");
-    assert_eq!(
-        fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap(),
-        config
-    );
+    // Only `[state]` moves: quitting toggled shuffle once more.
+    let again = fs::read_to_string(home.path().join("airsonic-cli/config.toml")).unwrap();
+    let before_state = |text: &str| text.split("[state]").next().map(str::to_owned);
+    assert_eq!(before_state(&again), before_state(&config));
 }
 
 #[cfg(target_os = "linux")]
