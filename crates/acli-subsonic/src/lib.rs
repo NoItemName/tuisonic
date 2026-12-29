@@ -785,6 +785,16 @@ impl MusicSource for SubsonicSource {
     }
 
     async fn folder_index(&self, root: Option<&MusicFolderId>) -> Result<Directory, SourceError> {
+        // The real folders of a root come from its directory, so that the
+        // folders are the ones on disk and not the artist tags. Servers that
+        // do not answer for a root fall back to the artist index.
+        if let Some(id) = root {
+            match self.directory(&FolderId(id.as_str().to_owned())).await {
+                Ok(directory) => return Ok(directory),
+                Err(SourceError::NotFound | SourceError::Unsupported) => {}
+                Err(e) => return Err(e),
+            }
+        }
         let params: Vec<_> = root
             .map(|id| ("musicFolderId", id.as_str()))
             .into_iter()

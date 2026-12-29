@@ -189,16 +189,18 @@ async fn hidden_content_stays_out_even_if_the_server_ignores_the_root() {
     let asked = queries(&server, "getRandomSongs").await;
     assert_eq!(value(&asked[1], "size"), Some("500"));
 
-    // The hidden root was walked once, until the switches change.
-    assert_eq!(queries(&server, "getMusicDirectory").await.len(), 2);
+    // The hidden root was walked once, until the switches change. The root
+    // itself is asked for first; this server does not answer for it, so that
+    // one request fails and the artist index is read instead.
+    assert_eq!(queries(&server, "getMusicDirectory").await.len(), 3);
     hide(&source, &["2"]);
     source.artists().await.unwrap();
-    assert_eq!(queries(&server, "getMusicDirectory").await.len(), 2);
+    assert_eq!(queries(&server, "getMusicDirectory").await.len(), 3);
     hide(&source, &[]);
     assert_eq!(source.artists().await.unwrap().len(), 3);
     hide(&source, &["2"]);
     source.artists().await.unwrap();
-    assert_eq!(queries(&server, "getMusicDirectory").await.len(), 4);
+    assert_eq!(queries(&server, "getMusicDirectory").await.len(), 6);
 }
 
 #[tokio::test]
