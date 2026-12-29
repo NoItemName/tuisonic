@@ -198,6 +198,7 @@ pub(crate) fn folder_index(value: &Value) -> Directory {
             .filter_map(folder)
             .collect(),
         songs: songs(value, "child"),
+        ..Default::default()
     }
 }
 

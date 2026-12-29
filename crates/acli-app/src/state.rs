@@ -425,12 +425,13 @@ impl Library {
     pub(crate) fn len(&self) -> usize {
         self.switches.len()
             + match &self.contents {
-                Load::Ready(d) => d.folders.len() + d.songs.len(),
+                Load::Ready(d) => directory_len(d),
                 Load::Loading | Load::Failed(_) => 1,
             }
     }
 
-    fn row(&self, i: usize) -> Option<Row<'_>> {
+    /// The row at `i`: the switches first, then what the shown roots hold.
+    pub(crate) fn row(&self, i: usize) -> Option<Row<'_>> {
         let Some(i) = i.checked_sub(self.switches.len()) else {
             return self.switches.get(i).map(Row::Switch);
         };
@@ -442,10 +443,35 @@ impl Library {
     }
 }
 
+/// Rows of a directory: a header per group, then the folders, then the songs.
+fn directory_len(d: &Directory) -> usize {
+    directory_head(d) + d.songs.len()
+}
+
+/// Rows before the songs of a directory: its group headers and folders.
+fn directory_head(d: &Directory) -> usize {
+    d.groups.len() + d.folders.len()
+}
+
+/// The row at `i` of a directory, with the headers of its groups in place.
 fn directory_row(d: &Directory, i: usize) -> Option<Row<'_>> {
-    match d.folders.get(i) {
+    // Headers above row `i`: each group's header sits before its first folder.
+    let mut above = 0;
+    for group in &d.groups {
+        let at = group.first + above;
+        if at == i {
+            return Some(Row::Group(&group.artist));
+        }
+        if at > i {
+            break;
+        }
+        above += 1;
+    }
+    // Every header above `i` was counted, so `above <= i`.
+    let k = i - above;
+    match d.folders.get(k) {
         Some(folder) => Some(Row::Folder(folder)),
-        None => d.songs.get(i - d.folders.len()).map(Row::Song),
+        None => d.songs.get(k - d.folders.len()).map(Row::Song),
     }
 }
 
@@ -454,6 +480,8 @@ fn directory_row(d: &Directory, i: usize) -> Option<Row<'_>> {
 pub enum Row<'a> {
     /// Group title, not selectable.
     Header(Text),
+    /// Title of the folders of one primary artist, not selectable.
+    Group(&'a str),
     /// An artist.
     Artist(&'a Artist),
     /// An album.
@@ -481,7 +509,7 @@ impl Items {
             Self::Search(r) => grouped_len(r),
             Self::Favorites(s) => folders_len(s) + grouped_len(&s.found),
             Self::Library(l) => l.len(),
-            Self::Directory(d) => d.folders.len() + d.songs.len(),
+            Self::Directory(d) => directory_len(d),
             Self::MusicFolders(_) | Self::Scan(_) | Self::Lyrics(_) => 0,
         }
     }
@@ -516,11 +544,11 @@ impl Items {
     pub fn songs_from(&self, cursor: usize) -> Option<(&[Song], usize)> {
         let (songs, first) = match self {
             Self::Songs(s) => (s, 0),
-            Self::Directory(d) => (&d.songs, d.folders.len()),
+            Self::Directory(d) => (&d.songs, directory_head(d)),
             Self::Library(Library {
                 switches,
                 contents: Load::Ready(d),
-            }) => (&d.songs, switches.len() + d.folders.len()),
+            }) => (&d.songs, switches.len() + directory_head(d)),
             Self::Search(r) => (&r.songs, self.len() - r.songs.len()),
             Self::Favorites(s) => (&s.found.songs, self.len() - s.found.songs.len()),
             _ => return None,

@@ -100,11 +100,12 @@ fn answer(request: &Request) -> Items {
         }]),
         Request::FolderIndex(_) | Request::FolderRoots { .. } => Items::Directory(Directory {
             folders: vec![folder(1)],
-            songs: Vec::new(),
+            ..Default::default()
         }),
         Request::Directory(_) => Items::Directory(Directory {
             folders: vec![folder(2)],
             songs: songs(30..=31),
+            ..Default::default()
         }),
         Request::ArtistAlbums(_) | Request::Albums { .. } => {
             Items::Albums(vec![album(1), album(2)])
@@ -2212,14 +2213,16 @@ fn rows(state: &State) -> Vec<String> {
     let Some(Load::Ready(items)) = state.page().map(|p| &p.content) else {
         panic!("no rows on screen");
     };
+    // Every index below `len` must have a row: a count that is too high shows.
     (0..items.len())
-        .filter_map(|i| items.row(i))
+        .map(|i| items.row(i).expect("a row for every index below len"))
         .map(|row| match row {
             Row::Switch(s) if s.shown => format!("[x] {}", s.root.name),
             Row::Switch(s) => format!("[ ] {}", s.root.name),
             Row::Folder(f) => format!("{}/", f.name),
             Row::Song(s) => s.title.clone(),
             Row::Header(text) => format!("({})", text.get(state.lang)),
+            Row::Group(artist) => format!("({artist})"),
             Row::Failed(e) => format!("!{e}"),
             other => panic!("unexpected {other:?}"),
         })
@@ -2255,7 +2258,9 @@ fn reply_contents(state: &mut State, fx: &[Effect], folders: &[&str], songs: &[u
     let found = Directory {
         folders: folders.iter().map(|n| named(n, n)).collect(),
         songs: songs.iter().map(|n| song(*n)).collect(),
-    };
+        ..Default::default()
+    }
+    .grouped();
     send(state, Msg::Loaded(generation, Ok(Items::Directory(found))));
 }
 
@@ -2753,4 +2758,104 @@ fn a_playback_failure_is_recorded() {
     let failure = &state.play_failure;
     assert_eq!((failure.count, failure.token), (1, token));
     assert_eq!(failure.reason, "se agotó el tiempo de espera");
+}
+
+/// Folders mode, inside a folder that holds these subfolders and songs.
+fn inside(folders: &[&str], songs: &[u32]) -> State {
+    let mut state = in_folders();
+    let fx = act(&mut state, Action::Enter);
+    reply_contents(&mut state, &fx, folders, songs);
+    state
+}
+
+#[test]
+fn folders_of_one_artist_sit_under_a_header_and_the_header_is_skipped() {
+    let state = inside(
+        &["Armin Van Buuren, Joa", "Armin Van Buuren", "Zebra"],
+        &[1],
+    );
+    assert_eq!(
+        rows(&state),
+        [
+            "(Armin Van Buuren)",
+            "Armin Van Buuren/",
+            "Armin Van Buuren, Joa/",
+            "Zebra/",
+            "Song 1",
+        ]
+    );
+    // The cursor starts past the header.
+    assert_eq!(at(&state), 1);
+}
+
+#[test]
+fn arrows_jump_over_a_group_header_in_both_directions() {
+    let mut state = inside(&["Alpha & B", "Alpha & C", "Beta, C", "Beta & D"], &[]);
+    assert_eq!(
+        rows(&state),
+        [
+            "(Alpha)",
+            "Alpha & B/",
+            "Alpha & C/",
+            "(Beta)",
+            "Beta & D/",
+            "Beta, C/",
+        ]
+    );
+    act(&mut state, Action::Select(Focus::List, 2));
+    act(&mut state, Action::Down);
+    assert_eq!(at(&state), 4);
+    act(&mut state, Action::Up);
+    assert_eq!(at(&state), 2);
+    // Up from the first folder stays there: the header above it is skipped.
+    act(&mut state, Action::Select(Focus::List, 1));
+    act(&mut state, Action::Up);
+    assert_eq!(at(&state), 1);
+}
+
+#[test]
+fn enter_on_a_folder_under_a_header_opens_that_folder() {
+    let mut state = inside(&["Armin Van Buuren", "Armin Van Buuren & W&W"], &[]);
+    act(&mut state, Action::Down);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(
+        fetches(&fx)[0].1,
+        Request::Directory(FolderId("Armin Van Buuren & W&W".into()))
+    );
+}
+
+#[test]
+fn songs_play_from_their_place_after_the_headers() {
+    let mut state = inside(&["Alpha & B", "Alpha & C", "Gamma"], &[1, 2]);
+    // A header, three folders, then two songs.
+    assert_eq!(rows(&state).len(), 6);
+    act(&mut state, Action::Bottom);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(plays(&fx).len(), 1);
+    assert_eq!(state.queue.entries.len(), 2);
+    assert_eq!(state.queue.current, Some(1));
+}
+
+#[test]
+fn songs_of_a_top_level_with_groups_start_after_all_headers() {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    reply_contents(&mut state, &fx, &["Alpha & B", "Alpha & C"], &[7]);
+    assert_eq!(
+        rows(&state),
+        [
+            "[x] a",
+            "[x] b",
+            "(Alpha)",
+            "Alpha & B/",
+            "Alpha & C/",
+            "Song 7",
+        ]
+    );
+    act(&mut state, Action::Bottom);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(plays(&fx).len(), 1);
+    assert_eq!(state.queue.entries.len(), 1);
+    assert_eq!(state.queue.current, Some(0));
 }

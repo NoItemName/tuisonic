@@ -244,7 +244,7 @@ fn directories_are_merged_by_name_keeping_one_of_each_id() {
     };
     let holding = |folders: Vec<Folder>| Directory {
         folders,
-        songs: Vec::new(),
+        ..Default::default()
     };
     let merged = Directory::merged(
         vec![

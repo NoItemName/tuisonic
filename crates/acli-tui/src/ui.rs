@@ -808,6 +808,12 @@ fn list(
     }
 }
 
+/// A header line over a group of rows, in the accent colour.
+fn render_header(f: &mut Frame, area: Rect, title: &str, accent: Color) {
+    let header = Style::new().fg(accent).add_modifier(Modifier::BOLD);
+    f.render_widget(Paragraph::new(format!("── {title}")).style(header), area);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn row(
     f: &mut Frame,
@@ -832,11 +838,11 @@ fn row(
     };
     let (mut left, right) = match item {
         Row::Header(h) => {
-            let header = Style::new().fg(accent).add_modifier(Modifier::BOLD);
-            f.render_widget(
-                Paragraph::new(format!("── {}", h.get(lang))).style(header),
-                area,
-            );
+            render_header(f, area, h.get(lang), accent);
+            return;
+        }
+        Row::Group(artist) => {
+            render_header(f, area, artist, accent);
             return;
         }
         Row::Artist(a) => (
@@ -888,7 +894,9 @@ fn row(
         Row::Album(a) => a.mark,
         Row::Folder(d) => d.mark,
         Row::Song(s) => s.mark,
-        Row::Header(_) | Row::Playlist(_) | Row::Switch(_) | Row::Failed(_) => Mark::default(),
+        Row::Header(_) | Row::Group(_) | Row::Playlist(_) | Row::Switch(_) | Row::Failed(_) => {
+            Mark::default()
+        }
     });
     if !marked.is_empty() {
         marked = format!(" {marked}  ");

@@ -244,7 +244,7 @@ impl State {
             return None;
         };
         Some(match items.row(page.cursor)? {
-            Row::Header(_) | Row::Switch(_) | Row::Failed(_) => return None,
+            Row::Header(_) | Row::Group(_) | Row::Switch(_) | Row::Failed(_) => return None,
             Row::Artist(a) => Subject::Artist(a.clone()),
             Row::Album(a) => Subject::Album(a.clone()),
             Row::Playlist(p) => Subject::Playlist(p.clone()),

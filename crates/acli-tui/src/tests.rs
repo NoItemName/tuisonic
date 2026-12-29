@@ -274,7 +274,7 @@ impl MusicSource for Library {
                     cover: None,
                     mark: Default::default(),
                 }],
-                songs: Vec::new(),
+                ..Default::default()
             })
         })
     }
@@ -286,6 +286,7 @@ impl MusicSource for Library {
                 .unwrap_or_else(|| Directory {
                     folders: Vec::new(),
                     songs: c.songs.clone(),
+                    ..Default::default()
                 })
         })
     }

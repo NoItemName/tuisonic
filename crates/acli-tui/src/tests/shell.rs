@@ -688,7 +688,9 @@ fn contents(folders: &[&str], songs: &[u32]) -> Directory {
     Directory {
         folders: folders.iter().map(|n| named(n)).collect(),
         songs: songs.iter().map(|n| song(*n)).collect(),
+        ..Default::default()
     }
+    .grouped()
 }
 
 /// Two roots with contents of their own, browsed by folders.
@@ -797,6 +799,7 @@ fn a_folder_is_queued_with_its_subfolders_in_order() {
     let holding = |n: u32, folders: Vec<Folder>| Directory {
         folders,
         songs: vec![song(n)],
+        ..Default::default()
     };
     let mut ui = by_folders(1);
     ui.library.set().tree.extend([

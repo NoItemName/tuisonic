@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::time::Duration;
 
-use crate::{Mark, ReplayGain};
+use crate::{Mark, ReplayGain, groups, sort_folders};
 
 macro_rules! id {
     ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
@@ -112,9 +112,29 @@ pub struct Directory {
     pub folders: Vec<Folder>,
     /// Songs directly inside.
     pub songs: Vec<Song>,
+    /// Headers above the runs of folders that share a primary artist; set by
+    /// [`Directory::grouped`].
+    pub groups: Vec<Group>,
+}
+
+/// A header above the folders of one primary artist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// Index, among the folders, of the first folder of the group.
+    pub first: usize,
+    /// The primary artist, spelled as the first folder spells it.
+    pub artist: String,
 }
 
 impl Directory {
+    /// The folders sorted by primary artist, with a header for each artist that
+    /// has two or more of them.
+    pub fn grouped(mut self) -> Self {
+        sort_folders(&mut self.folders);
+        self.groups = groups(&self.folders);
+        self
+    }
+
     /// Several directories as one, by name whatever the case, without what
     /// `left_out` holds. An id is listed once; equal names are not enough.
     pub fn merged(found: Vec<Self>, left_out: &[Self]) -> Self {

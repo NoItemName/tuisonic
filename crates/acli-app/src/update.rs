@@ -306,11 +306,17 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
                     if page.cursor >= library.len() {
                         page.cursor = 0;
                     }
+                    // A group header is not selectable: move past it.
+                    if matches!(library.row(page.cursor), Some(Row::Group(_))) {
+                        page.cursor += 1;
+                    }
                 }
                 (content, items) => {
                     // Start on the first selectable row.
-                    page.cursor =
-                        usize::from(matches!(items, Items::Search(_) | Items::Favorites(_)));
+                    page.cursor = usize::from(
+                        matches!(items, Items::Search(_) | Items::Favorites(_))
+                            || matches!(items.row(0), Some(Row::Group(_))),
+                    );
                     *content = Load::Ready(items);
                 }
             }
@@ -542,7 +548,7 @@ fn move_to(state: &mut State, to: isize) {
     let last = items.len().saturating_sub(1) as isize;
     let forward = to > page.cursor as isize;
     let mut i = to.clamp(0, last) as usize;
-    if matches!(items.row(i), Some(Row::Header(_))) {
+    if matches!(items.row(i), Some(Row::Header(_) | Row::Group(_))) {
         i = if forward || i == 0 { i + 1 } else { i - 1 };
     }
     // A header that ends the list has nothing past it.

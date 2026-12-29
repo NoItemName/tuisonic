@@ -950,11 +950,13 @@ async fn fetch(source: &dyn MusicSource, request: Request) -> Result<Items, Sour
         Request::MusicFolders => Items::MusicFolders(source.music_folders().await?),
         Request::StartScan => Items::Scan(source.start_scan().await?),
         Request::ScanStatus => Items::Scan(source.scan_status().await?),
-        Request::FolderIndex(id) => Items::Directory(source.folder_index(Some(&id)).await?),
-        Request::FolderRoots { shown, hidden } => {
-            Items::Directory(merged_index(source, &shown, &hidden).await?)
+        Request::FolderIndex(id) => {
+            Items::Directory(source.folder_index(Some(&id)).await?.grouped())
         }
-        Request::Directory(id) => Items::Directory(source.directory(&id).await?),
+        Request::FolderRoots { shown, hidden } => {
+            Items::Directory(merged_index(source, &shown, &hidden).await?.grouped())
+        }
+        Request::Directory(id) => Items::Directory(source.directory(&id).await?.grouped()),
         Request::FolderSongs(id) => Items::Songs(folder_songs(source, id).await?),
         Request::Lyrics(song) => Items::Lyrics(source.lyrics(&song).await?),
         Request::Favorites => Items::Favorites(source.starred().await?),
