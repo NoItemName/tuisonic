@@ -13,8 +13,8 @@ use std::{
 };
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, PlayerStatus, Playlist, PlaylistId, SecretUrl, SongId,
-    Waveform,
+    Album, AlbumId, Artist, ArtistId, Directory, Folder, FolderId, MusicFolder, MusicFolderId,
+    PlayerStatus, Playlist, PlaylistId, SecretUrl, SongId, Waveform,
 };
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -65,6 +65,10 @@ pub(crate) struct Catalogue {
     pub(crate) covers: HashMap<String, Vec<u8>>,
     /// Every request answers with this error while set.
     pub(crate) error: Option<SourceError>,
+    /// Number of music folders.
+    pub(crate) roots: u32,
+    /// Directories with contents of their own; any other one holds `songs`.
+    pub(crate) tree: HashMap<String, Directory>,
 }
 
 pub(crate) struct Library {
@@ -173,6 +177,39 @@ impl MusicSource for Library {
             c.covers.get(id.as_str()).cloned()
         })?;
         found.ok_or(SourceError::NotFound)
+    }
+    async fn music_folders(&self) -> Result<Vec<MusicFolder>, SourceError> {
+        self.answer("folders".into(), |c| {
+            (0..c.roots)
+                .map(|i| MusicFolder {
+                    id: MusicFolderId(format!("m{i}")),
+                    name: "Música".into(),
+                })
+                .collect()
+        })
+    }
+    async fn folder_index(&self, root: Option<&MusicFolderId>) -> Result<Directory, SourceError> {
+        let root = root.map_or("", MusicFolderId::as_str);
+        self.answer(format!("index {root}"), |_| Directory {
+            folders: vec![Folder {
+                id: FolderId("d0".into()),
+                name: "Carpeta".into(),
+                artist: None,
+                cover: None,
+            }],
+            songs: Vec::new(),
+        })
+    }
+    async fn directory(&self, id: &FolderId) -> Result<Directory, SourceError> {
+        self.answer(format!("directory {id}"), |c| {
+            c.tree
+                .get(id.as_str())
+                .cloned()
+                .unwrap_or_else(|| Directory {
+                    folders: Vec::new(),
+                    songs: c.songs.clone(),
+                })
+        })
     }
     fn stream_url(&self, song: &Song) -> SecretUrl {
         SecretUrl::new(format!("http://music.invalid/{SECRET}&id={}", song.id))
@@ -314,6 +351,8 @@ impl Ui {
                 songs: (1..=3).map(song).collect(),
                 covers: HashMap::new(),
                 error: None,
+                roots: 1,
+                tree: HashMap::new(),
             }),
             log: Mutex::default(),
             gate: Semaphore::new(0),

@@ -336,3 +336,67 @@ fn the_mouse_is_ignored_under_the_help() {
     assert_eq!(ui.shell.state.section, Section::Artists);
     assert!(ui.shell.state.help);
 }
+
+#[test]
+fn the_settings_button_opens_a_panel_the_mouse_changes() {
+    use acli_app::Setting;
+    let mut ui = Ui::new(160, 45);
+    let button = ui.shell.hits.settings_button;
+    assert_eq!(ui.find("⚙ ajustes").y, button.y);
+    click(&mut ui, Position::new(button.x + 2, button.y));
+    assert_eq!(ui.shell.state.settings_panel, Some(0), "{}", ui.screen());
+
+    let rows = ui.shell.hits.settings_rows;
+    click(&mut ui, row(rows, 0));
+    assert_eq!(ui.shell.state.status.volume, 0.6);
+    assert!(ui.text_in(rows).contains("60 %"), "{}", ui.screen());
+    wheel(&mut ui, false, row(rows, 0));
+    assert_eq!(ui.shell.state.settings_panel, Some(1));
+    assert!(!ui.shell.state.queue.shuffle, "the wheel only moves");
+
+    // Every row can be clicked, and the ones for art pin it.
+    for (i, setting) in (0..).zip(Setting::ALL) {
+        if matches!(setting, Setting::Character | Setting::Scene) {
+            click(&mut ui, row(rows, i));
+        }
+    }
+    let [character, scene] = ui.shell.scenery.pinned();
+    assert!(character.is_some() && scene.is_some(), "{}", ui.screen());
+
+    click(&mut ui, Position::new(0, 0));
+    assert_eq!(ui.shell.state.settings_panel, None);
+}
+
+#[test]
+fn a_short_terminal_scrolls_the_settings() {
+    let mut ui = Ui::new(60, 15);
+    ui.keys("o");
+    for _ in 0..20 {
+        ui.key(KeyCode::Down);
+    }
+    let rows = ui.shell.hits.settings_rows;
+    assert!(ui.text_in(rows).contains("Navegación"), "{}", ui.screen());
+    assert!(ui.text_in(rows).contains("Música"), "{}", ui.screen());
+    // Above the only folder there is a header, which does nothing.
+    click(&mut ui, row(rows, rows.height - 2));
+    assert_eq!(ui.shell.state.browse, acli_domain::Browse::Tags);
+    click(&mut ui, row(rows, rows.height - 1));
+    assert!(ui.shell.state.hidden_folders.contains("m0"));
+    assert!(ui.text_in(rows).contains("no visible"), "{}", ui.screen());
+    click(&mut ui, row(rows, rows.height - 3));
+    assert_eq!(ui.shell.state.theme.as_deref(), Some("latte"));
+    // Choosing a row higher up scrolls the list, so look for this one again.
+    let browse = ui.find("Navegación");
+    click(&mut ui, browse);
+    assert_eq!(ui.shell.state.browse, acli_domain::Browse::Folders);
+}
+
+#[test]
+fn the_settings_say_when_there_are_no_folders() {
+    let mut ui = Ui::unstarted(100, 30);
+    ui.library.catalogue.lock().expect("catalogue").roots = 0;
+    ui.start();
+    ui.keys("o");
+    ui.ms(500);
+    assert!(ui.screen().contains("No hay carpetas"), "{}", ui.screen());
+}

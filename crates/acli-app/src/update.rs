@@ -1,10 +1,12 @@
 use std::time::Duration;
 
-use acli_domain::{PlayState, PlayerEvent, Text, playback_failed, queued, search_title};
+use acli_domain::{
+    Browse, MusicFolderId, PlayState, PlayerEvent, Text, playback_failed, queued, search_title,
+};
 
 use crate::{
     ALBUM_PAGE, Action, Effect, Focus, Gallery, Items, Load, Motion, Msg, Page, Repeat, Request,
-    Row, Section, State, Toast, Viz,
+    Row, Section, Setting, State, Toast, Viz,
 };
 
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -76,7 +78,10 @@ fn go(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
     let again = state.section == section;
     state.section = section;
     let request = match section {
-        Section::Artists => Request::Artists,
+        Section::Artists => match state.browse {
+            Browse::Tags => Request::Artists,
+            Browse::Folders => Request::MusicFolders,
+        },
         Section::Albums => Request::Albums { offset: 0 },
         Section::Random => Request::Random,
         Section::Playlists => Request::Playlists,
@@ -87,7 +92,7 @@ fn go(state: &mut State, section: Section, fx: &mut Vec<Effect>) {
         || (again && section == Section::Random)
         || matches!(stack.first().map(|p| &p.content), Some(Load::Failed(_)));
     if reload {
-        let root = page(state, section.title(state.lang).into(), request, fx);
+        let root = page(state, state.section_title(section).into(), request, fx);
         state.stacks[section.index()] = vec![root];
     } else if again {
         state.stacks[section.index()].truncate(1);
@@ -153,6 +158,23 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
         }
         return;
     }
+    if state.folders_fetch == Some(generation) {
+        state.folders_fetch = None;
+    }
+    // Keep every root for the settings panel; the pages only get the shown ones.
+    let result = result.map(|items| match items {
+        Items::MusicFolders(mut roots) => {
+            state.music_folders.clone_from(&roots);
+            roots.retain(|r| !state.hidden_folders.contains(r.id.as_str()));
+            Items::MusicFolders(roots)
+        }
+        other => other,
+    });
+    if let Ok(Items::MusicFolders(roots)) = &result
+        && let [only] = roots.as_slice()
+    {
+        return skip_roots(state, generation, only.id.clone(), fx);
+    }
     let Some(page) = state
         .stacks
         .iter_mut()
@@ -186,6 +208,24 @@ fn loaded(state: &mut State, generation: u64, result: Result<Items, String>, fx:
         }
         Err(e) => page.content = Load::Failed(e),
     }
+}
+
+/// A lone music folder is not worth a level of its own: the page waiting for
+/// the roots shows its index instead.
+fn skip_roots(state: &mut State, generation: u64, root: MusicFolderId, fx: &mut Vec<Effect>) {
+    let next = state.last_generation + 1;
+    let Some(page) = state
+        .stacks
+        .iter_mut()
+        .flatten()
+        .find(|p| p.generation == generation)
+    else {
+        return;
+    };
+    page.request = Request::FolderIndex(root);
+    page.generation = next;
+    state.last_generation = next;
+    fx.push(Effect::Fetch(next, page.request.clone()));
 }
 
 fn load_more(state: &mut State, fx: &mut Vec<Effect>) {
@@ -261,7 +301,10 @@ fn player(state: &mut State, event: PlayerEvent, fx: &mut Vec<Effect>) {
         }
         PlayerEvent::Finished(_) => {}
         PlayerEvent::Failed(token, message) => {
-            toast(state, playback_failed(state.lang, &message));
+            toast(
+                state,
+                playback_failed(state.lang, &message.message(state.lang)),
+            );
             if current != Some(token) {
                 // The prepared track failed: skip it and let the current one finish.
                 if state.queue.following().is_some_and(|e| e.token == token) {
@@ -364,10 +407,15 @@ fn enter(state: &mut State, fx: &mut Vec<Effect>) {
                 Some(Row::Artist(a)) => (a.name.clone(), Request::ArtistAlbums(a.id.clone())),
                 Some(Row::Album(a)) => (a.name.clone(), Request::AlbumSongs(a.id.clone())),
                 Some(Row::Playlist(p)) => (p.name.clone(), Request::PlaylistSongs(p.id.clone())),
+                Some(Row::MusicFolder(m)) => (m.name.clone(), Request::FolderIndex(m.id.clone())),
+                Some(Row::Folder(f)) => (f.name.clone(), Request::Directory(f.id.clone())),
                 Some(Row::Song(_)) => {
                     // Play the list of songs from the selected one.
                     let (songs, index) = match items {
                         Items::Songs(s) => (s.clone(), page.cursor),
+                        Items::Directory(d) => {
+                            (d.songs.clone(), page.cursor.saturating_sub(d.folders.len()))
+                        }
                         Items::Search(r) => {
                             let first = items.len() - r.songs.len();
                             (r.songs.clone(), page.cursor.saturating_sub(first))
@@ -399,6 +447,7 @@ fn enqueue(state: &mut State, next: bool, fx: &mut Vec<Effect>) {
         }
         Some(Row::Album(a)) => Request::AlbumSongs(a.id.clone()),
         Some(Row::Playlist(p)) => Request::PlaylistSongs(p.id.clone()),
+        Some(Row::Folder(f)) => Request::FolderSongs(f.id.clone()),
         _ => return,
     };
     let generation = fetch(state, request, fx);
@@ -434,6 +483,7 @@ fn ambient_allows(action: Action) -> bool {
             | Action::FocusNext
             | Action::FocusPrev
             | Action::Go(_)
+            | Action::ToggleBrowse
             | Action::Append
             | Action::PlayNext
             | Action::Remove
@@ -469,7 +519,13 @@ fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
         Action::Back | Action::Gallery => state.gallery = None,
         Action::Append | Action::PlayNext | Action::Remove | Action::Focus(_) => {}
         // Anything that changes the view closes the gallery first.
-        Action::Search | Action::Help | Action::FullScreen | Action::Ambient | Action::Go(_) => {
+        Action::Search
+        | Action::Help
+        | Action::FullScreen
+        | Action::Ambient
+        | Action::Go(_)
+        | Action::OpenSettings
+        | Action::ToggleBrowse => {
             state.gallery = None;
             return false;
         }
@@ -478,8 +534,120 @@ fn in_gallery(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
     true
 }
 
+/// Handles what belongs to the open settings panel; returns whether it did.
+fn in_settings(state: &mut State, action: Action, fx: &mut Vec<Effect>) -> bool {
+    let Some(cursor) = state.settings_panel else {
+        return false;
+    };
+    let last = state.settings_rows() as isize - 1;
+    let to = |i: isize| Some(i.clamp(0, last) as usize);
+    let at = cursor as isize;
+    match action {
+        Action::Up => state.settings_panel = to(at - 1),
+        Action::Down => state.settings_panel = to(at + 1),
+        Action::PageUp | Action::Top => state.settings_panel = to(0),
+        Action::PageDown | Action::Bottom => state.settings_panel = to(last),
+        Action::SettingsMove(delta) => {
+            state.settings_panel = to(at.saturating_add(delta as isize));
+        }
+        Action::Enter => change_setting(state, cursor, fx),
+        Action::SettingsActivate(i) => change_setting(state, i, fx),
+        Action::Back | Action::OpenSettings | Action::CloseSettings => state.settings_panel = None,
+        // These would act on what the panel covers.
+        Action::FocusNext
+        | Action::FocusPrev
+        | Action::Append
+        | Action::PlayNext
+        | Action::Remove
+        | Action::Focus(_)
+        | Action::Select(..)
+        | Action::Scroll(..) => {}
+        // Anything that changes the view closes the panel first.
+        Action::Search
+        | Action::Help
+        | Action::FullScreen
+        | Action::Ambient
+        | Action::Gallery
+        | Action::Go(_) => {
+            state.settings_panel = None;
+            return false;
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Moves one setting to its next value.
+fn change_setting(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
+    let Some(setting) = Setting::ALL.get(index) else {
+        return toggle_folder(state, index, fx);
+    };
+    state.settings_panel = Some(index);
+    let same_as = match setting {
+        Setting::Volume => {
+            let volume = state.status.volume;
+            let next = if volume >= 0.995 { 0.0 } else { volume + 0.1 };
+            return set_volume(state, next, fx);
+        }
+        Setting::Character => return fx.push(Effect::CycleArt(0)),
+        Setting::Scene => return fx.push(Effect::CycleArt(1)),
+        Setting::Theme => return next_theme(state),
+        Setting::Shuffle => Action::Shuffle,
+        Setting::Repeat => Action::Repeat,
+        Setting::Sidebar => Action::ToggleSidebar,
+        Setting::Stage => Action::ToggleStage,
+        Setting::Cover => Action::ToggleCover,
+        Setting::Viz => Action::CycleViz,
+        Setting::Motion => Action::CycleMotion,
+        Setting::Browse => Action::ToggleBrowse,
+    };
+    action(state, same_as, fx);
+}
+
+/// Chooses the theme after the one in use.
+fn next_theme(state: &mut State) {
+    let current = state.themes.iter().position(|n| n == state.theme_name());
+    let next = current.map_or(0, |i| (i + 1) % state.themes.len());
+    if let Some(name) = state.themes.get(next) {
+        state.theme = Some(name.clone());
+    }
+}
+
+/// Shows or hides the library root listed at the panel row `index`.
+fn toggle_folder(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
+    let Some(root) = state.music_folders.get(index - Setting::ALL.len()) else {
+        return;
+    };
+    let id = root.id.as_str().to_string();
+    state.settings_panel = Some(index);
+    if !state.hidden_folders.remove(&id) {
+        state.hidden_folders.insert(id);
+    }
+    if state.browse == Browse::Folders {
+        reload_folders(state, fx);
+    }
+}
+
+/// The folder pages may belong to a root that is now hidden: start again at
+/// the top, now if it is on screen or on the next visit.
+fn reload_folders(state: &mut State, fx: &mut Vec<Effect>) {
+    let stack = &mut state.stacks[Section::Artists.index()];
+    if stack.iter().any(searching) {
+        state.query.clear();
+        state.search_due = None;
+        state.search_from = None;
+    }
+    stack.clear();
+    if state.section == Section::Artists {
+        go(state, Section::Artists, fx);
+    }
+}
+
 fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
-    if in_gallery(state, action, fx) || state.ambient && !ambient_allows(action) {
+    if in_gallery(state, action, fx)
+        || in_settings(state, action, fx)
+        || state.ambient && !ambient_allows(action)
+    {
         return;
     }
     match action {
@@ -705,7 +873,32 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         }
         Action::FullScreen => state.full = !state.full,
         Action::ToggleCover => state.hide_cover = !state.hide_cover,
+        Action::ToggleBrowse => {
+            state.browse = state.browse.toggled();
+            state.chosen_browse = Some(state.browse);
+            // The other mode's pages mean nothing now: start again at its root.
+            state.stacks[Section::Artists.index()].clear();
+            state.full = false;
+            state.focus = Focus::List;
+            switch(state, Section::Artists, fx);
+            let mode = match state.browse {
+                Browse::Tags => Text::BrowseTags,
+                Browse::Folders => Text::BrowseFolders,
+            };
+            toast(state, mode.get(state.lang));
+        }
         Action::Help => state.help = !state.help,
+        Action::OpenSettings => {
+            state.help = false;
+            state.ambient = false;
+            state.typing = false;
+            state.settings_panel = Some(0);
+            if state.music_folders.is_empty() && state.folders_fetch.is_none() {
+                state.folders_fetch = Some(fetch(state, Request::MusicFolders, fx));
+            }
+        }
+        // Only meaningful while the panel is open.
+        Action::CloseSettings | Action::SettingsMove(_) | Action::SettingsActivate(_) => {}
         Action::Quit => {
             state.quit = true;
             fx.push(Effect::Stop);

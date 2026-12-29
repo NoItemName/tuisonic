@@ -1,3 +1,7 @@
+use std::collections::BTreeSet;
+
+use acli_domain::Browse;
+
 use crate::{Motion, Repeat, State, Viz};
 
 /// The choices remembered from one session to the next.
@@ -23,6 +27,15 @@ pub struct Settings {
     pub character: Option<String>,
     /// Pinned scene; `None` means random.
     pub scene: Option<String>,
+    /// How the library is browsed.
+    pub browse: Browse,
+    /// The mode picked with the toggle, now or in an earlier session. Only
+    /// this is remembered; `None` leaves the choice to the configuration.
+    pub chosen_browse: Option<Browse>,
+    /// Ids of the library roots left out when browsing by folders.
+    pub hidden_folders: BTreeSet<String>,
+    /// Chosen theme; `None` means the default one.
+    pub theme: Option<String>,
 }
 
 impl State {
@@ -36,6 +49,10 @@ impl State {
         self.hide_cover = settings.hide_cover;
         self.viz = settings.viz;
         self.motion = settings.motion;
+        self.browse = settings.browse;
+        self.chosen_browse = settings.chosen_browse;
+        self.hidden_folders.clone_from(&settings.hidden_folders);
+        self.theme.clone_from(&settings.theme);
     }
 
     /// The current choices, with the pinned character and scene.
@@ -51,6 +68,10 @@ impl State {
             motion: self.motion,
             character,
             scene,
+            browse: self.browse,
+            chosen_browse: self.chosen_browse,
+            hidden_folders: self.hidden_folders.clone(),
+            theme: self.theme.clone(),
         }
     }
 }

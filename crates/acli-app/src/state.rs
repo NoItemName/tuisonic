@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, Lang, PlayerEvent, PlayerStatus, Playlist, PlaylistId,
-    SearchResults, Song, Text,
+    Album, AlbumId, Artist, ArtistId, Browse, Directory, Folder, FolderId, Lang, MusicFolder,
+    MusicFolderId, PlayerEvent, PlayerStatus, Playlist, PlaylistId, SearchResults, Song, Text,
 };
 
 use crate::Queue;
@@ -90,6 +90,53 @@ pub enum Motion {
     Off,
 }
 
+/// An option of the settings panel that can be changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// Volume, in steps of 10 %.
+    Volume,
+    /// Shuffled playback.
+    Shuffle,
+    /// Repeat mode.
+    Repeat,
+    /// The library panel.
+    Sidebar,
+    /// The stage.
+    Stage,
+    /// The cover.
+    Cover,
+    /// Visualiser mode.
+    Viz,
+    /// Animation level.
+    Motion,
+    /// Pinned character.
+    Character,
+    /// Pinned scene.
+    Scene,
+    /// Browsing by tags or by folders.
+    Browse,
+    /// Colour theme.
+    Theme,
+}
+
+impl Setting {
+    /// All settings in display order.
+    pub const ALL: [Self; 12] = [
+        Self::Volume,
+        Self::Shuffle,
+        Self::Repeat,
+        Self::Sidebar,
+        Self::Stage,
+        Self::Cover,
+        Self::Viz,
+        Self::Motion,
+        Self::Character,
+        Self::Scene,
+        Self::Browse,
+        Self::Theme,
+    ];
+}
+
 /// Something the user asked for, from the keyboard or the mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -163,8 +210,19 @@ pub enum Action {
     FullScreen,
     /// Show or hide the cover.
     ToggleCover,
+    /// Switch between browsing by tags and by folders.
+    ToggleBrowse,
     /// Toggle help.
     Help,
+    /// Open the settings panel, or close it if it is open.
+    OpenSettings,
+    /// Close the settings panel.
+    CloseSettings,
+    /// Move the highlighted row of the settings panel.
+    SettingsMove(i32),
+    /// Change the setting at this position of [`Setting::ALL`]; the positions
+    /// after it are the switches of [`State::music_folders`].
+    SettingsActivate(usize),
     /// Quit.
     Quit,
     /// Focus an area.
@@ -219,6 +277,14 @@ pub enum Request {
     Playlists,
     /// Library search.
     Search(String),
+    /// The server's library roots.
+    MusicFolders,
+    /// The top level of one library root.
+    FolderIndex(MusicFolderId),
+    /// The contents of a directory.
+    Directory(FolderId),
+    /// Every song under a directory, subdirectories included.
+    FolderSongs(FolderId),
 }
 
 /// Size of an album page.
@@ -237,6 +303,10 @@ pub enum Items {
     Playlists(Vec<Playlist>),
     /// Grouped search results.
     Search(SearchResults),
+    /// Library roots.
+    MusicFolders(Vec<MusicFolder>),
+    /// Subdirectories followed by songs.
+    Directory(Directory),
 }
 
 /// One row of a list.
@@ -252,6 +322,10 @@ pub enum Row<'a> {
     Song(&'a Song),
     /// A playlist.
     Playlist(&'a Playlist),
+    /// A library root.
+    MusicFolder(&'a MusicFolder),
+    /// A directory.
+    Folder(&'a Folder),
 }
 
 impl Items {
@@ -267,6 +341,8 @@ impl Items {
                 .filter(|n| **n > 0)
                 .map(|n| n + 1)
                 .sum(),
+            Self::MusicFolders(v) => v.len(),
+            Self::Directory(d) => d.folders.len() + d.songs.len(),
         }
     }
 
@@ -282,6 +358,11 @@ impl Items {
             Self::Albums(v) => v.get(i).map(Row::Album),
             Self::Songs(v) => v.get(i).map(Row::Song),
             Self::Playlists(v) => v.get(i).map(Row::Playlist),
+            Self::MusicFolders(v) => v.get(i).map(Row::MusicFolder),
+            Self::Directory(d) => match d.folders.get(i) {
+                Some(folder) => Some(Row::Folder(folder)),
+                None => d.songs.get(i - d.folders.len()).map(Row::Song),
+            },
             Self::Search(r) => {
                 let mut i = i;
                 if !r.artists.is_empty() {
@@ -403,6 +484,8 @@ pub struct State {
     pub gallery: Option<Gallery>,
     /// Help overlay visible.
     pub help: bool,
+    /// Highlighted row of the settings panel, while it is open.
+    pub settings_panel: Option<usize>,
     /// Full screen player visible.
     pub full: bool,
     /// Visualiser mode.
@@ -411,6 +494,22 @@ pub struct State {
     pub motion: Motion,
     /// The cover is switched off.
     pub hide_cover: bool,
+    /// Whether the library is browsed by tags or by folders.
+    pub browse: Browse,
+    /// The browse mode picked with the toggle, see
+    /// [`crate::Settings::chosen_browse`].
+    pub chosen_browse: Option<Browse>,
+    /// Every library root of the server, hidden ones included, as last heard.
+    pub music_folders: Vec<MusicFolder>,
+    /// Ids of the roots left out when browsing by folders. Those the server no
+    /// longer has do no harm.
+    pub hidden_folders: BTreeSet<String>,
+    /// Theme chosen, now or in an earlier session, whether or not it exists.
+    pub theme: Option<String>,
+    /// Names of the themes there are; the first one is the default.
+    pub themes: Vec<String>,
+    /// Generation of the roots asked for by the settings panel, while pending.
+    pub folders_fetch: Option<u64>,
     /// Pending messages.
     pub toasts: Vec<Toast>,
     /// The user asked to leave.
@@ -430,6 +529,27 @@ impl State {
     /// The page on top of the current section.
     pub fn page(&self) -> Option<&Page> {
         self.stacks[self.section.index()].last()
+    }
+
+    /// Label of a section; the artists one holds the folders when browsing
+    /// by them.
+    pub fn section_title(&self, section: Section) -> &'static str {
+        match (section, self.browse) {
+            (Section::Artists, Browse::Folders) => Text::Folders.get(self.lang),
+            _ => section.title(self.lang),
+        }
+    }
+
+    /// Name of the theme in use: the chosen one if there is such a theme,
+    /// else the default. Empty when there are none.
+    pub fn theme_name(&self) -> &str {
+        let chosen = self.themes.iter().find(|n| Some(*n) == self.theme.as_ref());
+        chosen.or(self.themes.first()).map_or("", String::as_str)
+    }
+
+    /// Rows of the settings panel that can be changed.
+    pub fn settings_rows(&self) -> usize {
+        Setting::ALL.len() + self.music_folders.len()
     }
 
     /// Mutable version of [`State::page`].
@@ -480,4 +600,6 @@ pub enum Effect {
     SelectArt(usize, usize),
     /// Pick other random art.
     ShuffleArt,
+    /// Pin the next character (tab 0) or scene (tab 1), random included.
+    CycleArt(usize),
 }

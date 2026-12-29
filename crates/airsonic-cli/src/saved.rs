@@ -1,11 +1,12 @@
 //! What is remembered between sessions, and its form on disk.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use acli_app::{Motion, Repeat, Settings, Viz};
-use acli_config::Preferences;
-use acli_tui::Memory;
+use acli_config::{Config, Preferences};
+use acli_domain::Browse;
+use acli_tui::{About, Memory};
 
 const REPEAT: [(Repeat, &str); 3] = [
     (Repeat::Off, "off"),
@@ -38,8 +39,12 @@ fn name_of<T: PartialEq>(table: &[(T, &str)], value: T) -> Option<String> {
 }
 
 /// What the interface starts with.
-pub(crate) fn settings(saved: Preferences, volume: f32) -> Settings {
+pub(crate) fn settings(saved: Preferences, config: &Config, volume: f32) -> Settings {
+    let browse = config.start_browse(&saved);
+    let chosen_browse = saved.browse.as_deref().and_then(Browse::parse);
     Settings {
+        browse,
+        chosen_browse,
         volume: saved
             .volume
             .map_or(volume, |v| f32::from(v.min(100)) / 100.0),
@@ -52,6 +57,8 @@ pub(crate) fn settings(saved: Preferences, volume: f32) -> Settings {
         motion: named(&MOTION, saved.animations.as_deref()),
         character: saved.character,
         scene: saved.scene,
+        hidden_folders: saved.hidden_folders.into_iter().flatten().collect(),
+        theme: saved.theme,
     }
 }
 
@@ -68,6 +75,10 @@ pub(crate) fn preferences(settings: &Settings) -> Preferences {
         animations: name_of(&MOTION, settings.motion),
         character: settings.character.clone(),
         scene: settings.scene.clone(),
+        browse: settings.chosen_browse.map(|b| b.name().to_owned()),
+        hidden_folders: (!settings.hidden_folders.is_empty())
+            .then(|| settings.hidden_folders.iter().cloned().collect()),
+        theme: settings.theme.clone(),
     }
 }
 
@@ -76,18 +87,52 @@ fn no_motion(value: Option<OsString>) -> bool {
     value.is_some_and(|v| !v.is_empty())
 }
 
+/// What the settings panel shows of the configuration.
+fn about(config: &Config) -> About {
+    let file = Config::path().ok();
+    let home = std::env::home_dir().filter(|h| !h.as_os_str().is_empty());
+    let config_file = file.map_or_else(String::new, |file| shorten(&file, home.as_deref()));
+    let server = config.resolve_server();
+    About {
+        config_file,
+        server: server.map_or_else(String::new, |s| without_credentials(&s.url)),
+    }
+}
+
+/// The path with the home directory written as `~`.
+fn shorten(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// The address without any `user[:password]@` part, which must not be shown.
+fn without_credentials(url: &str) -> String {
+    let start = url.find("//").map_or(0, |i| i + 2);
+    let (scheme, rest) = url.split_at(start);
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let from = rest[..end].rfind('@').map_or(0, |i| i + 1);
+    format!("{scheme}{}", &rest[from..])
+}
+
 /// The interface's memory: what was `saved`, and where changes go.
 pub(crate) fn memory(
     saved: Preferences,
+    config: &Config,
     volume: f32,
     still: Option<OsString>,
     art: Option<PathBuf>,
     mut store: impl FnMut(Preferences) + 'static,
 ) -> Memory {
     Memory {
-        settings: settings(saved, volume),
+        about: about(config),
+        settings: settings(saved, config, volume),
         still: no_motion(still),
         art,
+        // Filled in by whoever reads the theme files.
+        themes: Vec::new(),
+        warnings: Vec::new(),
         save: Box::new(move |settings| store(preferences(settings))),
     }
 }

@@ -159,6 +159,33 @@ fn panels_depend_on_the_width() {
 }
 
 #[test]
+fn a_wide_centre_puts_the_stage_in_a_column_beside_the_list() {
+    // 160 columns leave 104 for the centre; a short screen does not matter.
+    for (w, h) in [(160, 45), (160, 24)] {
+        let mut ui = Ui::new(w, h);
+        let stage = ui.find("Escenario");
+        let list = ui.shell.hits.list;
+        assert!(stage.x > list.right(), "{}", ui.screen());
+        assert!(stage.y < list.y, "{}", ui.screen());
+        assert!(ui.shell.hits.stage);
+        ui.keys("e");
+        assert!(!ui.screen().contains("Escenario"));
+        assert!(!ui.shell.hits.stage);
+        assert!(ui.shell.hits.list.width > list.width);
+    }
+}
+
+#[test]
+fn a_narrow_centre_keeps_the_stage_under_the_list() {
+    // 140 columns leave 84 for the centre.
+    let ui = Ui::new(140, 40);
+    let stage = ui.find("Escenario");
+    let list = ui.shell.hits.list;
+    assert!(stage.y >= list.bottom(), "{}", ui.screen());
+    assert!(stage.x <= list.x + 2, "{}", ui.screen());
+}
+
+#[test]
 fn the_focus_moves_off_a_panel_that_disappears() {
     let mut ui = Ui::new(100, 30);
     ui.key(KeyCode::Tab);
@@ -293,7 +320,7 @@ fn lists_say_when_they_load_fail_or_are_empty() {
     let mut ui = Ui::unstarted(100, 30);
     ui.library.set().error = Some(SourceError::Network("sin ruta".into()));
     ui.start();
-    assert!(ui.screen().contains("✖ network error: sin ruta"));
+    assert!(ui.screen().contains("✖ error de red: sin ruta"));
     assert!(ui.screen().contains("Enter para reintentar"));
     ui.library.set().error = None;
     ui.library.set().artists = 0;

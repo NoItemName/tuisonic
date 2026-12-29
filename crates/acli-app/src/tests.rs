@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use acli_domain::{
-    Album, AlbumId, Artist, ArtistId, PlayState, PlayerEvent, PlayerStatus, Playlist, PlaylistId,
-    SearchResults, Song, SongId, Text,
+    Album, AlbumId, Artist, ArtistId, Browse, Directory, Folder, FolderId, MusicFolder,
+    MusicFolderId, PlayState, PlayerEvent, PlayerStatus, Playlist, PlaylistId, SearchResults, Song,
+    SongId, Text,
 };
 
 use crate::{
@@ -69,13 +70,35 @@ fn playlist(n: u32) -> Playlist {
     }
 }
 
+fn folder(n: u32) -> Folder {
+    Folder {
+        id: FolderId(format!("d{n}")),
+        name: format!("Dir {n}"),
+        artist: None,
+        cover: None,
+    }
+}
+
 /// What the fake music source answers for each request.
 fn answer(request: &Request) -> Items {
     match request {
         Request::Artists => Items::Artists(vec![artist(1), artist(2), artist(3)]),
+        Request::MusicFolders => Items::MusicFolders(vec![MusicFolder {
+            id: MusicFolderId("m1".into()),
+            name: "Music".into(),
+        }]),
+        Request::FolderIndex(_) => Items::Directory(Directory {
+            folders: vec![folder(1)],
+            songs: Vec::new(),
+        }),
+        Request::Directory(_) => Items::Directory(Directory {
+            folders: vec![folder(2)],
+            songs: songs(30..=31),
+        }),
         Request::ArtistAlbums(_) | Request::Albums { .. } => {
             Items::Albums(vec![album(1), album(2)])
         }
+        Request::FolderSongs(_) => Items::Songs(songs(30..=31)),
         Request::AlbumSongs(_) => Items::Songs(songs(1..=3)),
         Request::PlaylistSongs(_) => Items::Songs(songs(10..=11)),
         Request::Random => Items::Songs(songs(20..=22)),
@@ -1861,6 +1884,10 @@ fn settings_round_trip_through_the_state() {
         motion: Motion::Reduced,
         character: Some("fox".into()),
         scene: None,
+        browse: acli_domain::Browse::Folders,
+        chosen_browse: Some(acli_domain::Browse::Folders),
+        hidden_folders: ["m2".to_string()].into(),
+        theme: Some("latte".into()),
     };
     let mut state = State::default();
     state.apply(&saved);
@@ -2042,4 +2069,221 @@ fn random_sessions_keep_the_prepared_track_in_step_with_the_queue() {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- folders
+
+/// Toggles into folders mode and answers until the top level is shown.
+fn in_folders() -> State {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    let fx = answer_all(&mut state, &fx);
+    answer_all(&mut state, &fx);
+    state
+}
+
+#[test]
+fn toggling_reloads_the_library_from_the_new_root() {
+    let mut state = State::default();
+    let fx = send(&mut state, Msg::Init);
+    answer_all(&mut state, &fx);
+    act(&mut state, Action::Go(Section::Albums));
+
+    let fx = act(&mut state, Action::ToggleBrowse);
+    assert_eq!(state.browse, Browse::Folders);
+    assert_eq!(state.section, Section::Artists);
+    assert_eq!(fetches(&fx)[0].1, Request::MusicFolders);
+    assert_eq!(state.page().map(|p| p.title.as_str()), Some("Carpetas"));
+    assert_eq!(state.toasts[0].text, "Navegar por carpetas");
+
+    let fx = act(&mut state, Action::ToggleBrowse);
+    assert_eq!(state.browse, Browse::Tags);
+    assert_eq!(fetches(&fx)[0].1, Request::Artists);
+    assert_eq!(state.stacks[0].len(), 1);
+    assert_eq!(state.toasts[1].text, "Navegar por etiquetas");
+}
+
+#[test]
+fn folders_are_entered_played_and_left() {
+    let mut state = in_folders();
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(fetches(&fx)[0].1, Request::Directory(FolderId("d1".into())));
+    answer_all(&mut state, &fx);
+
+    // The songs come after the subfolders.
+    act(&mut state, Action::Bottom);
+    let fx = act(&mut state, Action::Enter);
+    assert_eq!(plays(&fx).len(), 1);
+    assert_eq!(state.queue.current, Some(1));
+    assert_eq!(state.queue.entries.len(), 2);
+
+    act(&mut state, Action::Back);
+    assert_eq!(state.stacks[0].len(), 1);
+    assert_eq!(state.page().map(|p| p.title.as_str()), Some("Carpetas"));
+}
+
+#[test]
+fn a_lone_music_folder_is_the_top_level() {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    let fx = answer_all(&mut state, &fx);
+    let index = Request::FolderIndex(MusicFolderId("m1".into()));
+    assert_eq!(fetches(&fx)[0].1, index);
+    answer_all(&mut state, &fx);
+    assert_eq!(state.page().map(|p| &p.request), Some(&index));
+
+    let fx = act(&mut state, Action::Back);
+    assert!(fetches(&fx).is_empty());
+    assert_eq!(state.stacks[0].len(), 1);
+    assert_eq!(state.focus, Focus::Sidebar);
+}
+
+fn roots(ids: &[&str]) -> Items {
+    Items::MusicFolders(
+        ids.iter()
+            .map(|id| MusicFolder {
+                id: MusicFolderId((*id).into()),
+                name: (*id).into(),
+            })
+            .collect(),
+    )
+}
+
+/// Answers the only fetch in `fx` with these roots.
+fn reply_roots(state: &mut State, fx: &[Effect], ids: &[&str]) -> Vec<Effect> {
+    let (generation, request) = fetches(fx)[0].clone();
+    assert_eq!(request, Request::MusicFolders);
+    send(state, Msg::Loaded(generation, Ok(roots(ids))))
+}
+
+fn shown_roots(state: &State) -> Vec<String> {
+    let Some(Load::Ready(Items::MusicFolders(shown))) = state.page().map(|p| &p.content) else {
+        panic!("no roots on screen");
+    };
+    shown.iter().map(|r| r.name.clone()).collect()
+}
+
+#[test]
+fn the_theme_setting_goes_round_the_themes_there_are() {
+    let row = crate::Setting::ALL
+        .iter()
+        .position(|s| *s == crate::Setting::Theme)
+        .unwrap();
+    let mut state = State::default();
+    act(&mut state, Action::OpenSettings);
+    // With no themes there is nothing to choose.
+    act(&mut state, Action::SettingsActivate(row));
+    assert_eq!((state.theme.clone(), state.theme_name()), (None, ""));
+
+    state.themes = ["mocha", "latte", "mía"].map(String::from).to_vec();
+    assert_eq!(state.theme_name(), "mocha");
+    for next in ["latte", "mía", "mocha"] {
+        act(&mut state, Action::SettingsActivate(row));
+        assert_eq!(state.theme.as_deref(), Some(next));
+        assert_eq!(state.settings([None, None]).theme, state.theme);
+    }
+    // A name there is no theme for is kept, and counts as the default.
+    state.theme = Some("perdido".into());
+    assert_eq!(state.theme_name(), "mocha");
+    act(&mut state, Action::Enter);
+    assert_eq!(state.theme.as_deref(), Some("latte"));
+}
+
+/// The panel row of the root at `i`.
+fn root_row(i: usize) -> usize {
+    crate::Setting::ALL.len() + i
+}
+
+#[test]
+fn hidden_roots_are_left_out_but_still_listed_in_the_panel() {
+    let mut state = State::default();
+    state.hidden_folders.extend(["b".into(), "gone".into()]);
+    let fx = act(&mut state, Action::ToggleBrowse);
+    reply_roots(&mut state, &fx, &["a", "b", "c"]);
+    assert_eq!(shown_roots(&state), ["a", "c"]);
+    assert_eq!(state.music_folders.len(), 3);
+    assert_eq!(state.settings_rows(), root_row(3));
+}
+
+#[test]
+fn switching_a_root_reloads_the_folders() {
+    let mut state = State::default();
+    let fx = act(&mut state, Action::ToggleBrowse);
+    reply_roots(&mut state, &fx, &["a", "b", "c"]);
+    assert!(fetches(&act(&mut state, Action::OpenSettings)).is_empty());
+
+    let fx = act(&mut state, Action::SettingsActivate(root_row(1)));
+    assert!(state.hidden_folders.contains("b"));
+    assert_eq!(state.settings_panel, Some(root_row(1)));
+    reply_roots(&mut state, &fx, &["a", "b", "c"]);
+    assert_eq!(shown_roots(&state), ["a", "c"]);
+
+    let fx = act(&mut state, Action::Enter);
+    assert!(state.hidden_folders.is_empty());
+    reply_roots(&mut state, &fx, &["a", "b", "c"]);
+    assert_eq!(shown_roots(&state), ["a", "b", "c"]);
+
+    act(&mut state, Action::Bottom);
+    assert_eq!(state.settings_panel, Some(root_row(2)));
+    assert!(fetches(&act(&mut state, Action::SettingsActivate(root_row(9)))).is_empty());
+    assert_eq!(state.settings_panel, Some(root_row(2)));
+}
+
+#[test]
+fn a_single_shown_root_is_skipped_and_none_leaves_the_list_empty() {
+    let mut state = State::default();
+    state.hidden_folders.insert("b".into());
+    let fx = act(&mut state, Action::ToggleBrowse);
+    let fx = reply_roots(&mut state, &fx, &["a", "b"]);
+    let index = Request::FolderIndex(MusicFolderId("a".into()));
+    assert_eq!(fetches(&fx)[0].1, index);
+
+    act(&mut state, Action::OpenSettings);
+    let fx = act(&mut state, Action::SettingsActivate(root_row(0)));
+    reply_roots(&mut state, &fx, &["a", "b"]);
+    assert!(shown_roots(&state).is_empty());
+}
+
+#[test]
+fn switching_a_root_drops_the_search_made_over_the_folders() {
+    let mut state = in_folders();
+    let fx = search_for(&mut state, "song");
+    answer_all(&mut state, &fx);
+    act(&mut state, Action::SearchBlur);
+    act(&mut state, Action::OpenSettings);
+    let fx = act(&mut state, Action::SettingsActivate(root_row(0)));
+    assert!(state.query.is_empty());
+    assert_eq!(state.stacks[0].len(), 1);
+    assert_eq!(fetches(&fx)[0].1, Request::MusicFolders);
+}
+
+#[test]
+fn the_panel_asks_for_the_roots_once_and_survives_a_failure() {
+    let mut state = library();
+    let fx = act(&mut state, Action::OpenSettings);
+    let (generation, _) = fetches(&fx)[0];
+    act(&mut state, Action::CloseSettings);
+    assert!(fetches(&act(&mut state, Action::OpenSettings)).is_empty());
+
+    send(&mut state, Msg::Loaded(generation, Err("sin red".into())));
+    assert_eq!(state.folders_fetch, None);
+    assert!(state.music_folders.is_empty());
+
+    act(&mut state, Action::CloseSettings);
+    let fx = act(&mut state, Action::OpenSettings);
+    reply_roots(&mut state, &fx, &["a"]);
+    // By tags there are no folder pages to reload.
+    let fx = act(&mut state, Action::SettingsActivate(root_row(0)));
+    assert!(fetches(&fx).is_empty());
+    assert!(state.hidden_folders.contains("a"));
+}
+
+#[test]
+fn a_folder_is_queued_with_everything_under_it() {
+    let mut state = in_folders();
+    let fx = act(&mut state, Action::Append);
+    let under = Request::FolderSongs(FolderId("d1".into()));
+    assert_eq!(fetches(&fx)[0].1, under);
+    answer_all(&mut state, &fx);
+    assert_eq!(state.queue.entries.len(), 2);
 }

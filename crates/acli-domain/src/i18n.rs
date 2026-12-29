@@ -69,6 +69,11 @@ texts! {
     Playlists => "Playlists", "Playlists";
     Queue => "Cola", "Queue";
     Songs => "Canciones", "Songs";
+    Folders => "Carpetas", "Folders";
+    // Browse modes.
+    BrowseTags => "Navegar por etiquetas", "Browsing by tags";
+    BrowseFolders => "Navegar por carpetas", "Browsing by folders";
+    ToggleBrowse => "Etiquetas / carpetas", "Tags / folders";
     // Views.
     TooSmall => "Terminal muy chica (mínimo 60×15)", "Terminal too small (minimum 60×15)";
     Stage => "Escenario", "Stage";
@@ -98,6 +103,42 @@ texts! {
     HelpTitle => "Ayuda — Esc cierra", "Help — Esc closes";
     SidebarHidden => " (oculta)", " (hidden)";
     SidebarVisible => " (visible)", " (visible)";
+    // Settings panel.
+    Settings => "Ajustes", "Settings";
+    SettingsButton => " ⚙ ajustes", " ⚙ settings";
+    SettingsTitle => "Ajustes — Enter cambia · Esc cierra",
+        "Settings — Enter changes · Esc closes";
+    SettingVolume => "Volumen", "Volume";
+    SettingCover => "Carátula", "Cover";
+    SettingViz => "Visualizador", "Visualiser";
+    SettingMotion => "Animaciones", "Animations";
+    SettingCharacter => "Personaje", "Character";
+    SettingScene => "Escena", "Scene";
+    SettingBrowse => "Navegación", "Browse mode";
+    SettingTheme => "Tema", "Theme";
+    FoldersHeader => "Carpetas que se ven al navegar por carpetas",
+        "Folders shown when browsing by folders";
+    NoFolders => "No hay carpetas", "No folders";
+    ReadOnlyNote => "Solo lectura: se edita en config.toml", "Read only: edit in config.toml";
+    ConfigFile => "Archivo", "Config file";
+    Language => "Idioma", "Language";
+    LanguageName => "español", "English";
+    Server => "Servidor", "Server";
+    ValueOn => "sí", "on";
+    ValueOff => "no", "off";
+    ValueAll => "todo", "all";
+    ValueOne => "uno", "one";
+    ValueShown => "visible", "shown";
+    ValueHidden => "no visible", "hidden";
+    VizSpectrum => "espectro", "spectrum";
+    VizMirror => "espejo", "mirror";
+    VizScope => "osciloscopio", "scope";
+    VizOff => "apagado", "off";
+    MotionFull => "completas", "full";
+    MotionReduced => "reducidas", "reduced";
+    MotionOff => "apagadas", "off";
+    ByTags => "etiquetas", "tags";
+    ByFolders => "carpetas", "folders";
     // Notices.
     AnimationsFull => "Animaciones: completas", "Animations: full";
     AnimationsReduced => "Animaciones: reducidas", "Animations: reduced";
@@ -142,6 +183,7 @@ texts! {
     Help => "Ayuda", "Help";
     Quit => "Salir", "Quit";
     // Command line.
+    UseEsOrEn => "usá es o en", "use es or en";
     ServerPrompt => "Servidor (https://…)", "Server (https://…)";
     UserPrompt => "Usuario", "Username";
     CredentialsInUrl => "no pongas usuario ni contraseña en la dirección del servidor",
@@ -275,6 +317,22 @@ pub fn background_failed(lang: Lang, place: &str) -> String {
             "aviso: una tarea de fondo falló en",
             "warning: a background task failed at"
         )
+    )
+}
+
+/// The configuration names a theme there is not.
+pub fn unknown_theme(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Es => format!("aviso: no hay un tema llamado «{name}», se usa mocha"),
+        Lang::En => format!("warning: there is no theme called \"{name}\", using mocha"),
+    }
+}
+
+/// A theme file that was left out; `why` says what is wrong with it.
+pub fn theme_skipped(lang: Lang, file: &str, why: &str) -> String {
+    format!(
+        "{} {file}: {why}",
+        lang.pick("aviso: se ignora el tema", "warning: ignoring theme")
     )
 }
 
