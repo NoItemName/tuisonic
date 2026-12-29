@@ -240,7 +240,9 @@ fn a_seek_during_an_outage_is_applied_at_once() {
         server.wall(name, fixture(name).len() * 6 / 10);
         let mut rig = Rig::with(8000, 1, ranged());
         rig.player.play(server.track(1, name));
-        rig.until_heard(2000);
+        // Wait for enough sound before the download runs dry: how much plays
+        // before that depends on thread timing, and the comparison needs 3000.
+        rig.until_heard(3000);
         rig.run_until("the download to run dry", |r| {
             r.player.status().state == PlayState::Loading
         });
