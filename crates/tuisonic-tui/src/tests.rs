@@ -5,6 +5,7 @@ mod covers;
 mod marks;
 mod mouse;
 mod palette;
+mod pictures;
 mod playlists;
 mod render;
 mod scan;

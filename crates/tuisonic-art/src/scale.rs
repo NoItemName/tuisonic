@@ -67,16 +67,6 @@ pub(crate) fn integer_factor(from: (u32, u32), to: (u32, u32)) -> Option<u32> {
     whole.then_some(k)
 }
 
-/// Pixel `(x, y)` of an image enlarged by the whole factor `k` (see
-/// [`integer_factor`]): the source pixel whose block contains it.
-pub(crate) fn sample_nearest(
-    (x, y): (u32, u32),
-    k: u32,
-    pixel: impl Fn(u32, u32) -> [u8; 4],
-) -> [u8; 4] {
-    pixel(x / k.max(1), y / k.max(1))
-}
-
 /// Like [`sample`], but takes the colour that covers most of the area instead
 /// of mixing, so that small faces and outlines stay sharp. Ties go to the
 /// darker colour, which is usually the outline or an eye.

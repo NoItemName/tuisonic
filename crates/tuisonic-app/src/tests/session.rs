@@ -428,3 +428,68 @@ fn ambient_mode_has_no_lyrics_and_the_gallery_gives_way() {
         assert!(state.gallery.is_none() && state.settings_panel.is_none());
     }
 }
+
+/// Whether somebody sings at each of `seconds` of a song with these lines.
+fn singing_at(lines: &[(u64, &str)], seconds: &[u64]) -> Vec<bool> {
+    let mut state = playing();
+    let fx = act(&mut state, Action::Lyrics);
+    let lines = lines.iter().map(|(at, text)| LyricLine {
+        at: Some(secs(*at)),
+        text: (*text).to_owned(),
+    });
+    let lyrics = Lyrics {
+        synced: true,
+        lines: lines.collect(),
+    };
+    let reply = Ok(Items::Lyrics(Some(lyrics)));
+    send(&mut state, Msg::Loaded(asked(&fx)[0].0, reply));
+    // Hidden again: the words are still at hand.
+    act(&mut state, Action::Lyrics);
+    let at = |s: &u64| {
+        state.status.position = secs(*s);
+        state.singing()
+    };
+    seconds.iter().map(at).collect()
+}
+
+#[test]
+fn somebody_sings_while_there_are_words() {
+    // Nothing before the first line; the last one is sung for eight seconds.
+    let lines = [(5, "one"), (10, "two")];
+    let found = singing_at(&lines, &[0, 4, 5, 9, 10, 17, 18, 60]);
+    assert_eq!(found, [false, false, true, true, true, true, false, false]);
+}
+
+#[test]
+fn a_breath_does_not_stop_the_singing_and_a_solo_does() {
+    // Three seconds between the empty line and the next words, then ten.
+    let lines = [(5, "one"), (8, ""), (11, "two"), (14, "♪"), (24, "three")];
+    let found = singing_at(&lines, &[7, 8, 10, 11, 13, 14, 20, 23, 24]);
+    assert_eq!(
+        found,
+        [true, true, true, true, true, false, false, false, true]
+    );
+    // Without a mark for it, a long gap after a line is silence too.
+    let lines = [(0, "one"), (11, "two"), (40, "three")];
+    let found = singing_at(&lines, &[9, 12, 19, 39, 41]);
+    assert_eq!(found, [true, true, false, false, true]);
+}
+
+#[test]
+fn nobody_sings_without_timed_words_of_this_song() {
+    let mut state = playing();
+    assert!(!state.singing(), "no words");
+    let fx = act(&mut state, Action::Lyrics);
+    let generation = asked(&fx)[0].0;
+    let reply = |synced| Ok(Items::Lyrics(Some(words(synced))));
+    state.status.position = secs(6);
+    send(&mut state, Msg::Loaded(generation, reply(false)));
+    assert!(!state.singing(), "no times");
+    send(&mut state, Msg::Loaded(generation, reply(true)));
+    assert!(state.singing());
+    // The words at hand are of the song before.
+    act(&mut state, Action::Lyrics);
+    act(&mut state, Action::Next);
+    state.status.position = secs(6);
+    assert!(!state.singing());
+}

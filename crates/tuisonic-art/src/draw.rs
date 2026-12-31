@@ -19,6 +19,76 @@ pub(crate) fn scene_size((width, height): (u32, u32), canvas: &Canvas) -> (u32, 
     ((width * tall).div_ceil(height) as u32, tall as u32)
 }
 
+/// The pixel grid of a picture of the stage: how many screen pixels wide each
+/// of its pixels is, and the size of the scene on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Grid {
+    /// Side of a picture pixel on the screen.
+    pub(crate) pixel: u32,
+    /// Size of the scene in picture pixels.
+    pub(crate) scene: Option<(u32, u32)>,
+}
+
+/// The grid for a picture of `area` screen pixels whose character, of size
+/// `figure`, has `room` for itself. Everything keeps its own pixels, enlarged
+/// by whole factors. The scene decides their size; a character too detailed to
+/// fit that way gets finer ones, and the scene's are then whole blocks of them.
+pub(crate) fn grid(
+    area: (u32, u32),
+    room: (u32, u32),
+    scene: Option<(u32, u32)>,
+    figure: Option<(u32, u32)>,
+) -> Grid {
+    // The largest factor at which the whole figure is seen.
+    let figure = figure.map(|(w, h)| (room.0 / w.max(1)).min(room.1 / h.max(1)).max(1));
+    let Some(scene) = scene else {
+        return Grid {
+            pixel: figure.unwrap_or(1),
+            scene: None,
+        };
+    };
+    if scene.0 > area.0 && scene.1 > area.1 {
+        // Too big even with one screen pixel each: it has to shrink.
+        let (w, h) = (u64::from(scene.0), u64::from(scene.1));
+        let (aw, ah) = (u64::from(area.0.max(1)), u64::from(area.1.max(1)));
+        let size = if aw * h > ah * w {
+            (aw, (h * aw).div_ceil(w))
+        } else {
+            ((w * ah).div_ceil(h), ah)
+        };
+        return Grid {
+            pixel: 1,
+            scene: Some((size.0 as u32, size.1 as u32)),
+        };
+    }
+    let own = scene_factor(scene, area, 1);
+    let pixel = figure.map_or(own, |fits| fits.min(own));
+    let zoom = scene_factor(scene, area, pixel) / pixel;
+    Grid {
+        pixel,
+        scene: Some((scene.0 * zoom, scene.1 * zoom)),
+    }
+}
+
+/// The multiple of `step` that shows a scene best on `area`: with little of it
+/// cut off and, which looks worse, little of the area left to fill.
+fn scene_factor(scene: (u32, u32), area: (u32, u32), step: u32) -> u32 {
+    let (sw, sh) = (f64::from(scene.0.max(1)), f64::from(scene.1.max(1)));
+    let (aw, ah) = (f64::from(area.0.max(1)), f64::from(area.1.max(1)));
+    let score = |factor: u32| {
+        let (w, h) = (sw * f64::from(factor), sh * f64::from(factor));
+        let seen = (aw / w).min(1.0) * (ah / h).min(1.0);
+        let filled = (w / aw).min(1.0) * (h / ah).min(1.0);
+        seen * filled * filled
+    };
+    // One step past covering the area only cuts more off.
+    let covers = (aw / sw).max(ah / sh).ceil() as u32;
+    (1..=covers.div_ceil(step).max(1))
+        .map(|n| n * step)
+        .max_by(|a, b| score(*a).total_cmp(&score(*b)))
+        .unwrap_or(step)
+}
+
 /// Where a scene, already resized, lands on the canvas.
 #[derive(Clone, Copy)]
 pub(crate) struct Placement {
@@ -51,10 +121,8 @@ impl Placement {
         if y < self.y {
             return true;
         }
-        let sx = (x - self.x).clamp(0, self.width - 1) as usize;
-        let sy = (y - self.y) as usize;
-        let index = sy * scene.background.width as usize + sx;
-        scene.open_sky.get(index).copied().unwrap_or(false)
+        let sx = (x - self.x).clamp(0, self.width - 1);
+        scene.is_open(sx as u32, (y - self.y) as u32)
     }
 
     /// Draws one layer, repeating its edge columns over the sides.
@@ -166,6 +234,7 @@ pub(crate) fn character(
 ) {
     let fallbacks: &[Mood] = match mood {
         Mood::Happy => &[Mood::Happy, Mood::Dance, Mood::Idle],
+        Mood::Sing => &[Mood::Sing, Mood::Dance, Mood::Idle],
         Mood::Idle => &[Mood::Idle],
         Mood::Dance => &[Mood::Dance, Mood::Idle],
         Mood::Sleep => &[Mood::Sleep, Mood::Idle],
@@ -197,19 +266,22 @@ pub(crate) fn character(
     let feet = ground
         .map(|g| g + 1)
         .filter(|&f| f <= bounds.bottom && (f - bounds.top) * 2 >= room_h.min(h))
-        .unwrap_or(bounds.bottom);
+        .unwrap_or(bounds.bottom)
+        // A tall figure steps closer rather than losing its head.
+        .max(bounds.top + h.min(room_h));
 
-    let dancing = matches!(mood, Mood::Dance | Mood::Happy);
+    let dancing = matches!(mood, Mood::Dance | Mood::Sing | Mood::Happy);
     let position = motion.beat_position();
-    let frame = if used == Mood::Dance {
+    let frame = if matches!(used, Mood::Dance | Mood::Sing) {
         let phase = (position / f64::from(anim.beats)).fract();
         (phase * f64::from(anim.frames)) as u32
     } else {
         anim.frame_at(motion.now)
     };
     let hop = if dancing && used == Mood::Idle && !motion.calm {
-        // Three pixels of the full-size figure.
-        ((position.fract() * std::f64::consts::PI).sin() * 3.0).round() as i32 * h / full_height
+        // Three pixels of the full-size figure, in proportion for a big one.
+        ((position.fract() * std::f64::consts::PI).sin() * 3.0).round() as i32 * h
+            / full_height.min(MARKED)
     } else {
         0
     };
@@ -228,21 +300,26 @@ pub(crate) fn character(
         }
     }
 
+    // Marks grow in whole steps with the figure, or a big one would hide them.
+    let unit = (h / MARKED).max(1);
     match mood {
-        Mood::Sleep => snore(canvas, left + w * 3 / 4, top + h / 4, motion.now),
+        Mood::Sleep => snore(canvas, left + w * 3 / 4, top + h / 4, unit, motion.now),
         Mood::Search => {
             let bob = (motion.now * 2.0).sin().round() as i32;
-            glyph(
-                canvas,
-                left + w - 2,
-                top - 4 + bob,
-                &MAGNIFIER,
-                [255, 224, 130],
-            );
+            let (mut x, mut y) = (left + w - 2 * unit, top + (bob - 4) * unit);
+            if h >= MARKED {
+                // A big figure may fill its room; the mark stays in sight.
+                x = x.min(bounds.right - 8 * unit);
+                y = y.max(bounds.top + bob * unit);
+            }
+            glyph(canvas, x, y, &MAGNIFIER, [255, 224, 130], unit);
         }
         _ => {}
     }
 }
+
+/// Height of the figures the marks are drawn for.
+const MARKED: i32 = 64;
 
 const BIG_Z: [&str; 5] = ["#####", "...#.", "..#..", ".#...", "#####"];
 const SMALL_Z: [&str; 3] = ["###", ".#.", "###"];
@@ -251,23 +328,32 @@ const MAGNIFIER: [&str; 7] = [
 ];
 
 /// Three letters rising from the sleeper.
-fn snore(canvas: &mut Canvas, x: i32, y: i32, now: f64) {
+fn snore(canvas: &mut Canvas, x: i32, y: i32, unit: i32, now: f64) {
     for i in 0..3 {
         let t = (now / 3.0 + f64::from(i) / 3.0).fract();
         let dx = (t * 10.0) as i32 + (t * 9.0).sin().round() as i32;
         let dy = (t * 14.0) as i32;
         let rows: &[&str] = if t < 0.5 { &SMALL_Z } else { &BIG_Z };
-        glyph(canvas, x + dx, y - dy, rows, [200, 220, 255]);
+        let (x, y) = (x + dx * unit, y - dy * unit);
+        glyph(canvas, x, y, rows, [200, 220, 255], unit);
     }
 }
 
-/// A small mark with a dark shadow so that it reads on any background.
-fn glyph(canvas: &mut Canvas, x: i32, y: i32, rows: &[&str], colour: [u8; 3]) {
+/// A small mark made of blocks of side `unit`, with a dark shadow so that it
+/// reads on any background.
+fn glyph(canvas: &mut Canvas, x: i32, y: i32, rows: &[&str], colour: [u8; 3], unit: i32) {
     for (shift, [r, g, b]) in [(1, [20, 20, 40]), (0, colour)] {
         for (dy, row) in rows.iter().enumerate() {
             for (dx, c) in row.chars().enumerate() {
-                if c == '#' {
-                    canvas.set(x + dx as i32 + shift, y + dy as i32 + shift, [r, g, b, 255]);
+                if c != '#' {
+                    continue;
+                }
+                let (x, y) = (
+                    x + (dx as i32 + shift) * unit,
+                    y + (dy as i32 + shift) * unit,
+                );
+                for (i, j) in (0..unit).flat_map(|j| (0..unit).map(move |i| (i, j))) {
+                    canvas.set(x + i, y + j, [r, g, b, 255]);
                 }
             }
         }

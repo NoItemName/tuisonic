@@ -11,7 +11,7 @@ use ratatui::{
 };
 use ratatui_image::{
     FilterType, Image, Resize,
-    picker::{Picker, ProtocolType},
+    picker::{Capability, Picker, ProtocolType},
     protocol::Protocol,
 };
 
@@ -83,6 +83,19 @@ impl Graphics {
         self.picker
             .as_ref()
             .is_some_and(|p| p.protocol_type() != ProtocolType::Kitty)
+    }
+
+    /// Size of a cell in pixels if the stage can be shown as a picture too. It
+    /// changes many times a second, which only the Kitty protocol, compressed
+    /// and without tmux in between, takes well.
+    pub(crate) fn animated(&self) -> Option<(u32, u32)> {
+        let picker = self.picker.as_ref()?;
+        let compressed = Capability::KittyCompression;
+        let able = picker.protocol_type() == ProtocolType::Kitty
+            && picker.capabilities().contains(&compressed)
+            && !picker.tmux_detected();
+        let font = picker.font_size();
+        able.then(|| (u32::from(font.width), u32::from(font.height)))
     }
 
     /// Rows of a square picture `cols` wide.

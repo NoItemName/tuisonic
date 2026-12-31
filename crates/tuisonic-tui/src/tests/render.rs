@@ -431,3 +431,119 @@ fn thousands_of_albums_load_a_page_at_a_time() {
     assert_eq!(ui.library.asked("albums"), 3);
     assert!(ui.text_in(ui.shell.hits.list).contains("Disco 0249"));
 }
+
+/// The queue, or a list of songs, with a title of `columns` in the middle.
+fn titled(width: u16, height: u16, count: u32, title: &str) -> Ui {
+    let mut ui = Ui::new(width, height);
+    let mut songs: Vec<Song> = (1..=count).map(song).collect();
+    songs[count as usize / 2].title = title.into();
+    ui.library.set().songs = songs;
+    ui.keys("3");
+    ui
+}
+
+/// Columns of the stage, without borders.
+fn stage_columns(ui: &Ui) -> u16 {
+    let at = ui.find("╭ Escenario");
+    let area = ui.buffer().area;
+    let right = (at.x..area.width)
+        .find(|&x| ui.buffer()[(x, at.y)].symbol() == "╮")
+        .unwrap();
+    right - at.x - 1
+}
+
+#[test]
+fn the_stage_takes_what_the_names_leave() {
+    // 200 columns leave 144 for the centre.
+    let short = titled(200, 50, 3, "Corto");
+    assert_eq!(stage_columns(&short), 144 - 36 - 2);
+    let title = "Un nombre de canción bastante más largo que los demás";
+    let long = titled(200, 50, 3, title);
+    assert!(long.screen().contains(title), "{}", long.screen());
+    assert!(!long.text_in(long.shell.hits.list).contains('…'));
+    assert!(stage_columns(&long) < stage_columns(&short));
+    // Not a column more than needed.
+    let list = long.shell.hits.list;
+    let row = long.line(long.line_of(title));
+    let row: String = row.chars().skip(usize::from(list.x)).collect();
+    assert!(row.contains("Banda 3:20 │"), "{row}");
+    // A name that fits nowhere leaves the stage its minimum.
+    let endless = titled(200, 50, 3, LONG);
+    assert_eq!(stage_columns(&endless), 44 - 2);
+    assert!(endless.text_in(endless.shell.hits.list).contains('…'));
+}
+
+#[test]
+fn wide_characters_count_for_what_they_take() {
+    let title = "日本語のとても長いタイトルがここにあります";
+    let ui = titled(200, 50, 3, title);
+    let list = ui.shell.hits.list;
+    assert!(ui.text_in(list).contains(title), "{}", ui.screen());
+    assert!(list.width > 42 + 4, "two columns per character");
+}
+
+#[test]
+fn scrolling_does_not_move_the_stage() {
+    let title = "Un nombre de canción bastante más largo que los demás";
+    let mut ui = titled(200, 30, 200, title);
+    let (columns, list) = (stage_columns(&ui), ui.shell.hits.list);
+    assert!(!ui.screen().contains(title), "far from the first rows");
+    for keys in ["jjjjjjjjjjjjjjj", "G", "k"] {
+        ui.keys(keys);
+        assert_eq!(stage_columns(&ui), columns, "{keys}");
+        assert_eq!(ui.shell.hits.list, list);
+    }
+}
+
+#[test]
+fn a_list_that_loads_keeps_the_stage_in_place() {
+    let title = "Un nombre de canción bastante más largo que los demás";
+    let mut ui = titled(200, 50, 3, title);
+    let columns = stage_columns(&ui);
+    let page = ui.shell.state.stacks[ui.shell.state.section.index()].last_mut();
+    page.unwrap().content = tuisonic_app::Load::Loading;
+    ui.send(Event::Resize(200, 50));
+    assert!(ui.screen().contains("Cargando"), "{}", ui.screen());
+    assert_eq!(stage_columns(&ui), columns);
+}
+
+#[test]
+fn under_the_list_the_stage_takes_the_rows_left() {
+    let few = titled(120, 50, 3, "Corto");
+    let many = titled(120, 50, 100, "Corto");
+    let stage = |ui: &Ui| 50 - ui.find("╭ Escenario").y;
+    assert!(few.shell.hits.list.height >= 6, "{}", few.screen());
+    assert!(stage(&few) > stage(&many), "{}", few.screen());
+    // The body is 43 rows; the list takes 60 % at most.
+    assert_eq!(many.shell.hits.list.height + 2, 43 * 60 / 100);
+    assert_eq!(few.shell.hits.list.height + 2, 8);
+}
+
+#[test]
+fn the_measure_of_a_row_is_what_it_takes() {
+    use tuisonic_domain::Mark;
+    let mark = Mark {
+        starred: true,
+        rating: Some(4),
+    };
+    for (n, title) in ["Tema", "日本語", "Año — ñandú"].into_iter().enumerate() {
+        let ui = {
+            let mut ui = Ui::new(200, 50);
+            ui.library.set().songs = vec![Song {
+                title: title.repeat(6),
+                duration: Some(Duration::from_secs(if n == 0 { 59 } else { 6000 })),
+                mark,
+                ..song(1)
+            }];
+            ui.play();
+            ui
+        };
+        let list = ui.shell.hits.list;
+        assert!(list.width > 34, "wider than the minimum");
+        let text = ui.text_in(Rect { height: 1, ..list });
+        assert!(!text.contains('…'), "{text}");
+        let time = if n == 0 { "0:59" } else { "100:00" };
+        // The marks come right after the gap.
+        assert!(text.contains(&format!("Banda  ♥ ★4  {time}")), "{text}");
+    }
+}

@@ -240,9 +240,10 @@ impl Analyser {
         let wave = &self.samples[start..start + shown];
         let points = usize::from(area.width) * 2;
         let at = |i: usize| f64::from(wave[i * (shown - 1) / points.max(1)].clamp(-1.0, 1.0));
-        let background = buf.cell((area.x, area.y)).map_or(Color::Reset, |c| c.bg);
+        // The canvas paints one background; each cell keeps its own instead.
+        let area = area.intersection(buf.area);
+        let own: Vec<Color> = area.positions().map(|at| buf[at].bg).collect();
         Canvas::default()
-            .background_color(background)
             .marker(Marker::Braille)
             .x_bounds([0.0, points as f64])
             .y_bounds([-1.0, 1.0])
@@ -258,6 +259,9 @@ impl Analyser {
                 }
             })
             .render(area, buf);
+        for (at, bg) in area.positions().zip(own) {
+            buf[at].bg = bg;
+        }
     }
 }
 

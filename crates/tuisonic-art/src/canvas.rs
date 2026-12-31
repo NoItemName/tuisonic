@@ -21,6 +21,11 @@ impl Canvas {
         self.pixels.resize((width * height) as usize, [0; 4]);
     }
 
+    /// The pixels, row by row.
+    pub(crate) fn pixels(&self) -> &[[u8; 4]] {
+        &self.pixels
+    }
+
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         (x >= 0 && y >= 0 && x < self.width && y < self.height)
             .then(|| (y * self.width + x) as usize)

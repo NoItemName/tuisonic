@@ -7,6 +7,8 @@ use tuisonic_app::{Gallery, Motion};
 use tuisonic_art::{Animation, Audio, Kind, Mood, Stage};
 use tuisonic_domain::Lang;
 
+use crate::picture::Pictures;
+
 /// Gallery tabs, in order.
 pub(crate) const KINDS: [Kind; 2] = [Kind::Character, Kind::Scene];
 
@@ -24,6 +26,8 @@ pub(crate) struct Scenery {
     previewed: Option<(usize, usize)>,
     /// Remembered names whose art is not there now, maybe for a while.
     missing: [Option<String>; 2],
+    /// Draws real pictures, where the terminal can show them.
+    pub(crate) pictures: Option<Pictures>,
 }
 
 impl Scenery {
@@ -39,14 +43,22 @@ impl Scenery {
             saved: None,
             previewed: None,
             missing: [None, None],
+            pictures: None,
         };
         (scenery, warnings)
     }
 
     /// Draws the scene over `area` and the character inside `character`.
     pub(crate) fn render(&mut self, buf: &mut Buffer, area: Rect, character: Rect) {
-        self.stage
-            .render(buf, area, character, self.mood, &self.audio, self.time);
+        let (mood, audio, now) = (self.mood, &self.audio, self.time);
+        match &mut self.pictures {
+            Some(pictures) if pictures.takes(area) => {
+                let cell = pictures.cell;
+                let picture = self.stage.compose(area, character, cell, mood, audio, now);
+                pictures.draw(buf, area, &picture, now);
+            }
+            _ => self.stage.render(buf, area, character, mood, audio, now),
+        }
     }
 
     /// Sets how much the stage moves.

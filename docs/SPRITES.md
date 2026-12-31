@@ -22,6 +22,7 @@ sprites/
 └── gato/
     ├── idle.png        obligatorio
     ├── dance.png
+    ├── sing.png
     ├── sleep.png
     ├── offline.png
     ├── search.png
@@ -33,17 +34,26 @@ sprites/
 |---|---|---|
 | `idle` | Suena música sin ritmo claro, o no hay nada en la cola | Obligatorio |
 | `dance` | Suena música; avanza con los golpes | `idle` saltando |
+| `sing` | Suena música y en ese momento se canta; avanza con los golpes | `dance` |
 | `sleep` | Pausa | `idle` con «zzz» |
 | `offline` | Sin conexión, desenchufado | `idle` en gris |
 | `search` | Buscando o cargando | `idle` |
 | `happy` | Planeado: al puntuar con 5 o marcar favorito | `dance` |
 
+`sing` se usa mientras suena una línea de la letra, si la canción tiene letra con
+tiempos y el programa ya la cargó. Las pausas cortas entre líneas no lo cortan;
+en un solo o en una parte sin voz vuelve `dance`.
+
 ## Reglas del dibujo
 
-- **Tamaño del cuadro:** 32×32 recomendado, 16×16 para algo chico. Máximo 64×64.
-  El alto tiene que ser par, porque cada celda de la terminal muestra dos píxeles.
+- **Tamaño del cuadro:** de 32×32 a 48×48 para una figura que comparte la escena;
+  de 128×128 a 200×200 para un retrato o un personaje con mucho detalle, que
+  ocupa casi todo el escenario. Máximo 256×256. El alto tiene que ser par, porque
+  sin gráficos cada celda de la terminal muestra dos píxeles.
 - **Animación:** los cuadros van uno al lado del otro en el mismo PNG. Cuatro
-  cuadros de 32×32 son una imagen de 128×32. Hasta 32 cuadros por estado.
+  cuadros de 32×32 son una imagen de 128×32. Hasta 32 cuadros por estado, de
+  cualquier tamaño permitido. Cada tira ocupa en memoria 4 bytes por píxel, con
+  un máximo de 8 MB: 8 cuadros de 200×200 son 1,3 MB.
 - **Mismo tamaño** de cuadro en todos los estados del personaje.
 - **Ancho de cuadro:** sin `frame_width`, si el ancho del PNG es múltiplo del alto
   son cuadros cuadrados; si no, es un solo cuadro.
@@ -113,10 +123,11 @@ fps = 4
 | `fog` | Niebla que se desplaza | No reacciona |
 | `embers` | Brasas que suben | Más brasas con los graves |
 
-- **Tamaño:** 160×90 recomendado, máximo 320×180, siempre con alto par. En la
-  terminal, 160×90 ocupa 160 columnas por 45 filas.
-- **Recorte:** si la terminal es más chica se recorta desde los costados y desde
-  arriba. Lo importante va abajo y al centro.
+- **Tamaño:** 160×90 recomendado, máximo 640×360, siempre con alto par. Un fondo
+  animado puede tener hasta 32 cuadros y dos millones de píxeles en total: 9
+  cuadros de 640×360.
+- **Recorte:** si la forma del escenario no es la del dibujo, se recorta desde los
+  costados y desde arriba. Lo importante va abajo y al centro.
 - **Capas:** todas del mismo tamaño de cuadro que el fondo, con transparencia. Si
   una tiene varios cuadros, usa los `fps` del fondo.
 - **Datos:** `scene.toml` también acepta `author` y `license`.
@@ -126,6 +137,19 @@ fps = 4
   efectos, primer plano.
 - **Relámpagos:** son suaves y espaciados. La tecla `x` los apaga (modo
   «reducidas») y `NO_MOTION=1` también.
+
+## Cómo se ve en la terminal
+
+En una terminal con el protocolo gráfico de Kitty (Ghostty, Kitty) el escenario
+se muestra como una imagen: cada píxel del dibujo es un cuadrado nítido, y todos
+son iguales. El tamaño lo decide la escena, con un múltiplo entero. Si el
+personaje tiene tanto detalle que así no entra, los píxeles son más chicos, para
+que se vea entero, y los de la escena pasan a ser bloques de varios de esos. Un
+dibujo solo se reduce cuando no entra ni con un píxel de pantalla por píxel.
+
+En las demás terminales, y dentro de tmux, el escenario usa medios bloques, dos
+píxeles por celda, y un dibujo con mucho detalle pierde parte.
+`TUISONIC_BLOCKS=1` fuerza ese modo.
 
 ## Dónde se guardan
 

@@ -9,6 +9,7 @@ mod memory;
 mod menu;
 mod palette;
 mod panel;
+mod picture;
 mod playlists;
 mod prompt;
 mod scan;
@@ -22,7 +23,7 @@ mod viz;
 mod wave;
 
 use std::{
-    io,
+    io::{self, Write as _},
     sync::{
         Arc,
         mpsc::{self, Receiver, Sender},
@@ -66,6 +67,8 @@ enum Reply {
     Loaded(u64, Result<Items, String>, bool),
     Cover(String, Box<art::Art>),
     Encoded(String, Size, Option<Protocol>),
+    /// A frame of the stage; not one of the pending requests.
+    Painted(Box<picture::Encoded>),
     Scrobbled(Result<(), String>),
     Written(Target, Change, Result<(), SourceError>),
     Playlist(PlaylistJob, Box<Result<PlaylistReport, SourceError>>),
@@ -91,6 +94,11 @@ trait Input {
     /// Waits up to `timeout` for an event.
     fn poll(&mut self, timeout: Duration) -> io::Result<bool>;
     fn read(&mut self) -> io::Result<Event>;
+    /// Size of a cell in pixels after a change of size, if it can be told;
+    /// `known` is the last one.
+    fn cell(&self, _known: (u32, u32)) -> Option<(u32, u32)> {
+        None
+    }
 }
 
 /// What the loop remembers from one turn to the next.
@@ -125,6 +133,8 @@ struct Shell {
     graphics: cover::Graphics,
     analyser: viz::Analyser,
     hits: ui::Hits,
+    /// Room the list last asked for, kept while another one loads.
+    list_room: ui::ListRoom,
     last_click: Option<(Position, Instant)>,
     remote: Option<Box<dyn Remote>>,
     scenery: stage::Scenery,
@@ -193,6 +203,7 @@ impl Shell {
             graphics: cover::Graphics::default(),
             analyser: viz::Analyser::new(),
             hits: ui::Hits::default(),
+            list_room: ui::ListRoom::default(),
             last_click: None,
             remote: None,
             keeper: None,
@@ -284,6 +295,7 @@ impl Shell {
         } else {
             match self.state.status.state {
                 PlayState::Paused => Mood::Sleep,
+                PlayState::Playing if self.state.singing() => Mood::Sing,
                 PlayState::Playing => Mood::Dance,
                 PlayState::Loading | PlayState::Stopped => Mood::Idle,
             }
@@ -411,6 +423,9 @@ impl Shell {
         }
         // Also when the terminal failed: the choices are worth keeping.
         self.graphics.clear();
+        if let Some(pictures) = &mut self.scenery.pictures {
+            pictures.clear(&mut self.graphics.sink.0);
+        }
         self.remember(true);
         result
     }
@@ -459,8 +474,15 @@ impl Shell {
             pace.dirty = true;
         }
         while let Ok(reply) = self.replies.1.try_recv() {
-            self.pending = self.pending.saturating_sub(1);
+            if !matches!(reply, Reply::Painted(_)) {
+                self.pending = self.pending.saturating_sub(1);
+            }
             match reply {
+                Reply::Painted(encoded) => {
+                    if let Some(pictures) = &mut self.scenery.pictures {
+                        pictures.done(*encoded);
+                    }
+                }
                 Reply::Loaded(g, result, lost) => {
                     self.fetching = self.fetching.saturating_sub(1);
                     self.offline = lost;
@@ -554,14 +576,25 @@ impl Shell {
             }
             pace.last_frame = input.now();
             pace.dirty = false;
+            if let Some(pictures) = &mut self.scenery.pictures {
+                for job in pictures.jobs() {
+                    let replies = self.replies.0.clone();
+                    self.runtime.spawn_blocking(move || {
+                        let _ = replies.send(Reply::Painted(Box::new(job.run())));
+                    });
+                }
+                // The last frame has to arrive also when nothing moves on.
+                pace.dirty = pictures.stale();
+            }
         }
+        let painting = self.scenery.pictures.as_ref().is_some_and(|p| p.busy());
 
         let timeout = if animating {
             let next = if pace.dirty { soonest } else { frame };
             next.saturating_sub(input.now().saturating_duration_since(pace.last_frame))
-        } else if motion == Motion::Off && playing && self.pending == 0 {
+        } else if motion == Motion::Off && playing && self.pending == 0 && !painting {
             STILL_POLL
-        } else if playing || self.pending > 0 || self.state.search_due.is_some() {
+        } else if playing || painting || self.pending > 0 || self.state.search_due.is_some() {
             FRAME
         } else {
             IDLE
@@ -572,7 +605,11 @@ impl Shell {
             self.tick(pace);
             // Drain the backlog so held keys never lag behind.
             loop {
-                pace.dirty |= self.input(input.read()?);
+                let event = input.read()?;
+                if let (Event::Resize(..), Some(pictures)) = (&event, &mut self.scenery.pictures) {
+                    pictures.resized(input.cell(pictures.cell));
+                }
+                pace.dirty |= self.input(event);
                 if self.state.quit || !input.poll(Duration::ZERO)? {
                     break;
                 }
@@ -581,7 +618,35 @@ impl Shell {
         Ok(())
     }
 
+    /// Draws the screen, sending the pictures of the stage around it. They go
+    /// from this thread and never while ratatui writes, so that nothing mixes.
     fn draw<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> io::Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        let Some(pictures) = &mut self.scenery.pictures else {
+            return self.redraw(terminal);
+        };
+        // The picture and the cells change at once where the terminal can.
+        let together = pictures.has_ready();
+        let out = &mut self.graphics.sink.0;
+        if together {
+            out.write_all(b"\x1b[?2026h")?;
+        }
+        let sent = pictures.send(out);
+        let drawn = sent.and_then(|()| self.redraw(terminal));
+        let out = &mut self.graphics.sink.0;
+        if let Some(pictures) = &mut self.scenery.pictures {
+            pictures.sweep(out);
+        }
+        if together {
+            out.write_all(b"\x1b[?2026l")?;
+            out.flush()?;
+        }
+        drawn
+    }
+
+    fn redraw<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> io::Result<()>
     where
         B::Error: Send + Sync + 'static,
     {
@@ -615,10 +680,16 @@ impl Shell {
             keys: &self.keys,
             palette: self.palette.as_ref(),
             menu_at: self.menu_at,
+            list_room: &mut self.list_room,
         };
         let mut hits = ui::Hits::default();
         terminal
-            .draw(|f| hits = ui::draw(f, &mut self.state, &mut view))
+            .draw(|f| {
+                hits = ui::draw(f, &mut self.state, &mut view);
+                if let Some(pictures) = &view.scenery.pictures {
+                    pictures.settle(f.buffer_mut());
+                }
+            })
             .map_err(io::Error::other)?;
         Ok(hits)
     }

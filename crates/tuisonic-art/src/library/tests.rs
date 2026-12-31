@@ -368,14 +368,61 @@ fn a_broken_lights_layer_is_skipped_and_the_scene_loads() {
 #[test]
 fn too_tall_sprite_is_out_of_range() {
     let root = temp();
-    state(root.path(), "tall", "idle", 32, 66, RED);
-    only_warning(root.path(), "idle.png", "tamaño 32×66 fuera de rango");
+    state(root.path(), "tall", "idle", 32, 258, RED);
+    only_warning(root.path(), "idle.png", "tamaño 32×258 fuera de rango");
+}
+
+#[test]
+fn a_detailed_character_may_have_a_long_strip_for_every_state() {
+    let root = temp();
+    for (state_name, _) in STATES {
+        state(root.path(), "big", state_name, 200 * 8, 200, RED);
+    }
+    let library = load(root.path());
+    assert!(library.warnings.is_empty(), "{:?}", library.warnings);
+    for (_, mood) in STATES {
+        let anim = library.characters["big"].state(mood).unwrap();
+        assert_eq!((anim.width, anim.height, anim.frames), (200, 200, 8));
+    }
+}
+
+#[test]
+fn a_whole_strip_has_a_limit_too() {
+    // The largest character may have every frame, the largest scene only 9.
+    let root = temp();
+    state(root.path(), "max", "idle", 256 * 32, 256, RED);
+    assert!(warnings(root.path()).is_empty());
+    let root = temp();
+    solid(
+        &root.path().join("scenes/x/background.png"),
+        640 * 10,
+        360,
+        BLUE,
+    );
+    only_warning(root.path(), "background.png", "fuera de rango");
+}
+
+#[test]
+fn whole_growth_shares_the_pixels() {
+    let root = temp();
+    png(&root.path().join("sprites/k/idle.png"), 4, 2, |x, y| {
+        [x as u8, y as u8, 0, 255]
+    });
+    let library = load(root.path());
+    let idle = library.characters["k"].state(Mood::Idle).unwrap();
+    let big = idle.resized_sharp(6, 6).resized(12, 12);
+    assert!(Arc::ptr_eq(&idle.pixels, &big.pixels));
+    for (frame, y, x) in
+        (0..2).flat_map(|f| (0..12).flat_map(move |y| (0..12).map(move |x| (f, y, x))))
+    {
+        assert_eq!(big.pixel(frame, x, y), idle.pixel(frame, x / 6, y / 6));
+    }
 }
 
 #[test]
 fn too_wide_for_thirty_two_frames_is_out_of_range() {
     let root = temp();
-    state(root.path(), "wide", "idle", 2100, 2, RED);
+    state(root.path(), "wide", "idle", 256 * 32 + 2, 2, RED);
     only_warning(root.path(), "idle.png", "fuera de rango");
 }
 
@@ -415,15 +462,15 @@ fn zero_frame_width_is_refused() {
 #[test]
 fn frame_wider_than_the_limit_is_refused() {
     let root = temp();
-    state(root.path(), "big", "idle", 128, 32, RED);
+    state(root.path(), "big", "idle", 512, 32, RED);
     file(
         &root.path().join("sprites/big/sprite.toml"),
-        b"frame_width = 128\n",
+        b"frame_width = 512\n",
     );
     only_warning(
         root.path(),
         "idle.png",
-        "cuadro de 128×32: el ancho máximo es 64",
+        "cuadro de 512×32: el ancho máximo es 256",
     );
 }
 
@@ -535,12 +582,12 @@ fn ground_below_the_background_is_refused() {
 }
 
 #[test]
-fn scene_background_taller_than_180_is_refused() {
+fn scene_background_taller_than_360_is_refused() {
     let root = temp();
     solid(
         &root.path().join("scenes/tall/background.png"),
         4,
-        182,
+        362,
         BLUE,
     );
     only_warning(root.path(), "background.png", "fuera de rango");
@@ -728,7 +775,8 @@ fn frame_at_follows_the_clock_and_wraps() {
         frames: 2,
         fps: 4.0,
         beats: 1,
-        pixels: vec![[0; 4]; 4],
+        pixels: Arc::new(vec![[0; 4]; 4]),
+        zoom: 1,
     };
     assert_eq!(anim.frame_at(0.0), 0);
     assert_eq!(anim.frame_at(0.25), 1);

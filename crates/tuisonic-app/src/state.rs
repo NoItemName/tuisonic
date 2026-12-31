@@ -483,6 +483,23 @@ fn directory_row(d: &Directory, i: usize) -> Option<Row<'_>> {
     d.songs.get(i - at - singles).map(Row::Song)
 }
 
+/// Every row of a directory, in order. Finding each one with
+/// [`directory_row`] would go through the groups every time.
+fn directory_rows(d: &Directory) -> impl Iterator<Item = Row<'_>> {
+    let mut groups = d.groups.iter().peekable();
+    let mut next = 0;
+    let head = std::iter::from_fn(move || {
+        if let Some(group) = groups.next_if(|g| g.first == next) {
+            next += group.len;
+            let members = &d.folders[group.first..next];
+            return Some(Row::Group(&group.artist, members));
+        }
+        next += 1;
+        d.folders.get(next - 1).map(Row::Folder)
+    });
+    head.chain(d.songs.iter().map(Row::Song))
+}
+
 /// One row of a list.
 #[derive(Clone, Copy, Debug)]
 pub enum Row<'a> {
@@ -545,6 +562,24 @@ impl Items {
                 _ if i == 0 => Some(Row::Header(Text::Folders)),
                 _ => s.folders.get(i - 1).map(Row::Folder),
             },
+        }
+    }
+
+    /// Every row, in order: the same as [`Items::row`] for each index, but
+    /// quick to go through in full.
+    pub fn rows(&self) -> Box<dyn Iterator<Item = Row<'_>> + '_> {
+        match self {
+            Self::Directory(d) => Box::new(directory_rows(d)),
+            Self::Library(l) => {
+                let switches = l.switches.iter().map(Row::Switch);
+                match &l.contents {
+                    Load::Ready(d) => Box::new(switches.chain(directory_rows(d))),
+                    Load::Loading | Load::Failed(_) => {
+                        Box::new(switches.chain(l.row(l.switches.len())))
+                    }
+                }
+            }
+            _ => Box::new((0..self.len()).map_while(|i| self.row(i))),
         }
     }
 

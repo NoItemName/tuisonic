@@ -15,8 +15,10 @@ workspace = true
 tuisonic-app.workspace = true
 tuisonic-art.workspace = true
 tuisonic-domain.workspace = true
+base64 = "0.22"
 crossterm = "0.29"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+flate2 = "1"
+image ={ version = "0.25", default-features = false, features = ["jpeg", "png"] }
 ratatui = "0.30"
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 realfft = "3"

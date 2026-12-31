@@ -138,6 +138,8 @@ pub(crate) struct View<'a> {
     pub(crate) palette: Option<&'a Palette>,
     /// Where the context menu was asked for with the mouse.
     pub(crate) menu_at: Option<Position>,
+    /// Room the list last asked for.
+    pub(crate) list_room: &'a mut ListRoom,
 }
 
 impl View<'_> {
@@ -424,9 +426,110 @@ fn marks(mark: Mark) -> String {
 
 /// From this width of the centre area the stage is a column beside the list.
 const STAGE_COLUMN_FROM: u16 = 90;
+/// Fewest columns of the list and of the stage side by side, with borders.
+const LIST_COLUMNS: u16 = 36;
+const STAGE_COLUMNS: u16 = 44;
+/// Fewest rows of the list over the stage, with borders.
+const LIST_ROWS: u16 = 8;
+
+/// Columns and rows that every row of the list needs to be read whole, borders
+/// included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListRoom {
+    pub(crate) columns: u16,
+    pub(crate) rows: u16,
+}
+
+/// Columns `text` takes on screen.
+fn columns(text: &str) -> usize {
+    // Most names are plain, and long lists are measured in every frame.
+    if text.is_ascii() {
+        text.len()
+    } else {
+        Span::raw(text).width()
+    }
+}
+
+fn digits(n: usize) -> usize {
+    n.checked_ilog10().unwrap_or(0) as usize + 1
+}
+
+/// Columns that [`row`] needs to show `item` without cutting it.
+fn row_columns(item: Row<'_>, number: Option<usize>, lang: Lang) -> usize {
+    let (left, right, mark) = match item {
+        Row::Header(h) => return columns(h.get(lang)) + 3,
+        Row::Failed(_) => return 0,
+        Row::Artist(a) => {
+            let count = a.album_count.map_or(0, |n| columns(&album_count(lang, n)));
+            (columns(&a.name), count, a.mark)
+        }
+        Row::Album(a) => {
+            let artist = a.artist.as_ref().map_or(0, |s| columns(s) + 2);
+            let year = a.year.map_or(0, |y| y.to_string().len());
+            (columns(&a.name) + artist, year, a.mark)
+        }
+        Row::Playlist(p) => {
+            let count = p.song_count.map_or(0, |n| columns(&song_count(lang, n)));
+            (columns(&p.name), count, Mark::default())
+        }
+        Row::Switch(s) => (columns(&s.root.name) + 4, 0, Mark::default()),
+        Row::Folder(d) => (columns(&d.name) + 1, 0, d.mark),
+        Row::Group(artist, _) => (columns(artist) + 1, 0, Mark::default()),
+        Row::Song(s) => {
+            let number = number.or(s.track.map(|t| t as usize)).map_or(3, digits);
+            let artist = s.artist.as_ref().map_or(0, |a| columns(a) + 2);
+            // Minutes, a colon and two digits.
+            let time = s
+                .duration
+                .map_or(0, |d| digits(d.as_secs() as usize / 60) + 3);
+            (number.max(3) + 1 + columns(&s.title) + artist, time, s.mark)
+        }
+    };
+    let marked = match marks(mark).chars().count() {
+        0 => 0,
+        n => n + 3,
+    };
+    // The sign of what is playing, a gap before the right side and one after.
+    1 + left + 1 + marked + right + 1
+}
+
+/// The room the list on screen needs, all its rows counted, so that it does not
+/// change while scrolling. Widths over `most` are not told apart. `None` while
+/// there are no rows to measure.
+fn list_room(state: &State, most: u16) -> Option<ListRoom> {
+    let lang = state.lang;
+    let most = usize::from(most);
+    let widest = |widths: &mut dyn Iterator<Item = usize>| {
+        let mut widest = 0;
+        for width in widths {
+            widest = width.max(widest);
+            if widest >= most {
+                return most;
+            }
+        }
+        widest
+    };
+    let (rows, width) = if state.section == Section::Queue {
+        let songs = state.queue.entries.iter().enumerate();
+        let mut widths = songs.map(|(i, e)| row_columns(Row::Song(&e.song), Some(i + 1), lang));
+        (state.queue.entries.len(), widest(&mut widths))
+    } else {
+        let page = state.stacks[state.section.index()].last()?;
+        let Load::Ready(items) = &page.content else {
+            return None;
+        };
+        let mut widths = items.rows().map(|item| row_columns(item, None, lang));
+        (items.len(), widest(&mut widths))
+    };
+    (rows > 0).then(|| ListRoom {
+        columns: (width + 2).min(usize::from(u16::MAX)) as u16,
+        rows: (rows + 2).min(usize::from(u16::MAX)) as u16,
+    })
+}
 
 /// The list and the stage: a column at its right when there is width for both,
-/// otherwise, on a tall terminal, a row under it.
+/// otherwise, on a tall terminal, a row under it. The list takes the room its
+/// names need and the stage all the rest.
 #[allow(clippy::too_many_arguments)]
 fn centre(
     f: &mut Frame,
@@ -439,18 +542,23 @@ fn centre(
     hits: &mut Hits,
 ) {
     let column = area.width >= STAGE_COLUMN_FROM;
-    let [rest, stage] = if state.hide_stage {
+    let [rest, stage] = if state.hide_stage || !column && screen < 32 {
         [area, Rect::ZERO]
-    } else if column {
-        let cols = (u32::from(area.width) * 40 / 100).clamp(30, 56) as u16;
-        Layout::horizontal([Constraint::Min(0), Constraint::Length(cols)]).areas(area)
     } else {
-        let rows = if screen >= 32 {
-            (u32::from(area.height) * 40 / 100).min(20) as u16
+        let most = area.width.saturating_sub(STAGE_COLUMNS);
+        // While another list loads, the room of the last one is kept.
+        if let Some(room) = list_room(state, most) {
+            *view.list_room = room;
+        }
+        let room = *view.list_room;
+        if column {
+            let cols = room.columns.clamp(LIST_COLUMNS, most);
+            Layout::horizontal([Constraint::Length(cols), Constraint::Min(0)]).areas(area)
         } else {
-            0
-        };
-        Layout::vertical([Constraint::Min(0), Constraint::Length(rows)]).areas(area)
+            let most = (u32::from(area.height) * 60 / 100) as u16;
+            let rows = room.rows.clamp(LIST_ROWS.min(most), most);
+            Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).areas(area)
+        }
     };
     list(f, rest, state, view.keys, accent, theme, hits);
     if !stage.is_empty() {

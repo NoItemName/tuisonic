@@ -18,7 +18,7 @@ mod scale;
 use canvas::Canvas;
 use draw::{Bounds, Figures, Placement};
 use effects::Sky;
-use library::{Library, Scene};
+use library::{Character, Library, Scene};
 use motion::Motion;
 use random::{Picker, Rng};
 use scale::Cache;
@@ -31,6 +31,8 @@ pub enum Mood {
     Idle,
     /// Music is playing.
     Dance,
+    /// Music is playing and somebody sings.
+    Sing,
     /// Paused.
     Sleep,
     /// No connection.
@@ -171,8 +173,9 @@ impl Stage {
     }
 
     /// Draws the scene over the whole `area` and the character inside
-    /// `character_area`. `now` is the time since the program started; it drives
-    /// every animation, so the same value draws the same frame.
+    /// `character_area`, in half blocks. `now` is the time since the program
+    /// started; it drives every animation, so the same value draws the same
+    /// frame.
     pub fn render(
         &mut self,
         buf: &mut Buffer,
@@ -182,6 +185,64 @@ impl Stage {
         audio: &Audio,
         now: Duration,
     ) {
+        self.advance(audio, now);
+        if area.intersection(buf.area).is_empty() {
+            return;
+        }
+        let size = (u32::from(area.width), u32::from(area.height) * 2);
+        self.canvas.reset(size.0 as i32, size.1 as i32);
+        let scene = self.scene().map(|(_, full)| {
+            let full = (full.background.width, full.background.height);
+            (draw::scene_size(full, &self.canvas), full)
+        });
+        // The character shares the scale of the scene.
+        let scale = scene.map_or((1, 1), |(size, full)| (size.1, full.1));
+        let bounds = bounds(area, character_area, (1, 2), 1);
+        self.paint(scene.map(|s| s.0), scale, 1, bounds, mood);
+        self.canvas.flush(buf, area);
+    }
+
+    /// Draws the same as [`Stage::render`] as a picture for an area whose cells
+    /// measure `cell` screen pixels. The art keeps every pixel it has, for the
+    /// picture to be enlarged by a whole factor.
+    pub fn compose(
+        &mut self,
+        area: Rect,
+        character_area: Rect,
+        cell: (u32, u32),
+        mood: Mood,
+        audio: &Audio,
+        now: Duration,
+    ) -> Picture<'_> {
+        self.advance(audio, now);
+        let inner = character_area.intersection(area);
+        let pixels = |r: Rect| (u32::from(r.width) * cell.0, u32::from(r.height) * cell.1);
+        let size = pixels(area);
+        let scene = self.scene().map(|(_, s)| &s.background);
+        let scene = scene.map(|b| (b.width, b.height));
+        let figure = self.character().and_then(|(_, art)| art.state(Mood::Idle));
+        let figure = figure.map(|idle| (idle.width, idle.height));
+        let grid = draw::grid(size, pixels(inner), scene, figure);
+        let (width, height) = (size.0.div_ceil(grid.pixel), size.1.div_ceil(grid.pixel));
+        self.canvas.reset(width as i32, height as i32);
+        let unit = match (grid.scene, scene) {
+            (Some(on_grid), Some(full)) => (on_grid.0 / full.0).max(1),
+            _ => 1,
+        };
+        let bounds = bounds(area, inner, cell, grid.pixel);
+        if width > 0 && height > 0 {
+            self.paint(grid.scene, (1, 1), unit as i32, bounds, mood);
+        }
+        Picture {
+            width,
+            height,
+            scale: grid.pixel,
+            pixels: self.canvas.pixels(),
+        }
+    }
+
+    /// Moves the animations on to `now`.
+    fn advance(&mut self, audio: &Audio, now: Duration) {
         let still = Audio::default();
         let (audio, now) = match self.animation {
             Animation::Full => (audio, now),
@@ -194,64 +255,61 @@ impl Stage {
         };
         self.motion.update(audio, now);
         self.motion.calm = self.animation != Animation::Full;
-        let visible = area.intersection(buf.area);
-        if visible.is_empty() {
-            return;
-        }
-        let canvas = &mut self.canvas;
-        canvas.reset(i32::from(area.width), i32::from(area.height) * 2);
+    }
 
-        let scene = self
-            .scene
-            .current
-            .as_ref()
-            .and_then(|name| Some((name, self.library.scenes.get(name)?)));
-        let art = self
-            .character
-            .current
-            .as_ref()
-            .and_then(|name| Some((name, self.library.characters.get(name)?)));
-        // The scale of the scene, resized height over full height, which the
-        // character shares.
-        let mut scale = (1, 1);
+    /// The scene on stage.
+    fn scene(&self) -> Option<(&String, &Scene)> {
+        let name = self.scene.current.as_ref()?;
+        Some((name, self.library.scenes.get(name)?))
+    }
+
+    /// The character on stage. A scene without ground has no room for one
+    /// nobody asked for.
+    fn character(&self) -> Option<(&String, &Character)> {
+        let ground = self.scene().is_none_or(|(_, s)| s.ground.is_some());
+        let name = self.character.current.as_ref()?;
+        let art = self.library.characters.get(name)?;
+        (ground || self.character.pinned).then_some((name, art))
+    }
+
+    /// Paints the canvas: the scene resized to `size`, with effects in blocks
+    /// of `unit` pixels, and the character inside `bounds`.
+    fn paint(
+        &mut self,
+        size: Option<(u32, u32)>,
+        scale: (u32, u32),
+        unit: i32,
+        bounds: Bounds,
+        mood: Mood,
+    ) {
+        // Taken out so that the caches can change while the library is read.
+        let mut canvas = std::mem::take(&mut self.canvas);
+        let mut scenes = std::mem::take(&mut self.scenes);
+        let mut figures = std::mem::take(&mut self.figures);
         let mut full_width = 0;
-        let stage = scene.map(|(name, full)| {
-            let size = (full.background.width, full.background.height);
-            let (width, height) = draw::scene_size(size, canvas);
-            scale = (height, size.1);
-            full_width = size.0;
-            let scene = self.scenes.get(
-                |k| k.0 == *name && (k.1, k.2) == (width, height),
-                || ((name.clone(), width, height), full.resized(width, height)),
+        let stage = self.scene().zip(size).map(|((name, full), (w, h))| {
+            full_width = full.background.width;
+            let scene = scenes.get(
+                |k| k.0 == *name && (k.1, k.2) == (w, h),
+                || ((name.clone(), w, h), full.resized(w, h)),
             );
             Sky {
                 scene,
-                place: Placement::new(scene, canvas),
+                place: Placement::new(scene, &canvas),
                 motion: &self.motion,
+                unit,
             }
         });
         if let Some(sky) = &stage {
             sky.place
-                .backdrop(canvas, sky.scene, full_width, &self.motion);
-            sky.behind(canvas);
+                .backdrop(&mut canvas, sky.scene, full_width, &self.motion);
+            sky.behind(&mut canvas);
         }
-
-        // A scene without ground has no room for a character nobody asked for.
-        let welcome = scene.is_none_or(|(_, s)| s.ground.is_some()) || self.character.pinned;
-        if let Some((name, art)) = art.filter(|_| welcome) {
-            let inner = character_area.intersection(area);
-            let left = i32::from(inner.x.saturating_sub(area.x));
-            let top = i32::from(inner.y.saturating_sub(area.y)) * 2;
-            let bounds = Bounds {
-                left,
-                top,
-                right: left + i32::from(inner.width),
-                bottom: top + i32::from(inner.height) * 2,
-            };
+        if let Some((name, art)) = self.character() {
             let ground = stage.as_ref().and_then(|s| s.place.ground(s.scene));
             draw::character(
-                canvas,
-                &mut self.figures,
+                &mut canvas,
+                &mut figures,
                 (name, art),
                 bounds,
                 ground,
@@ -260,12 +318,14 @@ impl Stage {
                 &self.motion,
             );
         }
-
         if let Some(sky) = &stage {
-            sky.in_front(canvas);
-            sky.place.foreground(canvas, sky.scene, self.motion.now);
+            sky.in_front(&mut canvas);
+            sky.place
+                .foreground(&mut canvas, sky.scene, self.motion.now);
         }
-        canvas.flush(buf, area);
+        self.canvas = canvas;
+        self.scenes = scenes;
+        self.figures = figures;
     }
 
     fn picker(&self, kind: Kind) -> &Picker {
@@ -273,6 +333,36 @@ impl Stage {
             Kind::Character => &self.character,
             Kind::Scene => &self.scene,
         }
+    }
+}
+
+/// The stage as pixels, to be shown enlarged `scale` times and cut to the area.
+#[derive(Clone, Copy, Debug)]
+pub struct Picture<'a> {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Side of each pixel on the screen, in screen pixels.
+    pub scale: u32,
+    /// The pixels, row by row. Alpha is 0 where nothing is drawn.
+    pub pixels: &'a [[u8; 4]],
+}
+
+/// Where `inner` falls on a canvas over `area`, whose cells measure `cell`
+/// units and whose pixels measure `pixel` of them.
+fn bounds(area: Rect, inner: Rect, cell: (u32, u32), pixel: u32) -> Bounds {
+    let inner = inner.intersection(area);
+    let on = |cells: u16, side: u32| (u32::from(cells) * side / pixel) as i32;
+    let (left, top) = (
+        inner.x.saturating_sub(area.x),
+        inner.y.saturating_sub(area.y),
+    );
+    Bounds {
+        left: on(left, cell.0),
+        top: on(top, cell.1),
+        right: on(left + inner.width, cell.0),
+        bottom: on(top + inner.height, cell.1),
     }
 }
 

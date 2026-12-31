@@ -1,6 +1,8 @@
 //! The lyrics of the song in the full screen view.
 
-use tuisonic_domain::{Lyrics, SongId};
+use std::time::Duration;
+
+use tuisonic_domain::{LyricLine, Lyrics, SongId};
 
 use crate::{Action, Effect, Focus, Load, Request, State, update::fetch};
 
@@ -36,6 +38,51 @@ impl State {
         let lyrics = self.lyrics_text().filter(|_| self.lyrics_open())?;
         lyrics.line_at(self.status.position)
     }
+
+    /// Whether somebody is singing now, going by the timed words of the
+    /// current song, if they are at hand.
+    pub fn singing(&self) -> bool {
+        let current = self.queue.current_entry().map(|e| &e.song.id);
+        current.is_some()
+            && current == self.lyrics.song.as_ref()
+            && self
+                .lyrics_text()
+                .is_some_and(|lyrics| sung_at(lyrics, self.status.position))
+    }
+}
+
+/// How long a line is sung for, unless the next one comes first.
+const SUNG: Duration = Duration::from_secs(8);
+/// A shorter silence between lines is a breath, not the end of the singing.
+const BREATH: Duration = Duration::from_secs(4);
+
+/// Whether a line has words, and not only spaces, notes or dots that stand for
+/// music without voice.
+fn has_words(line: &LyricLine) -> bool {
+    line.text.chars().any(char::is_alphanumeric)
+}
+
+/// Whether `position` falls in a sung stretch. It depends on nothing else, so
+/// the answer does not flicker, whatever way the song got there.
+fn sung_at(lyrics: &Lyrics, position: Duration) -> bool {
+    let Some(at) = lyrics.line_at(position) else {
+        return false;
+    };
+    let (past, coming) = lyrics.lines.split_at(at + 1);
+    // The last line with words, and when it stopped being sung.
+    let Some(last) = past.iter().rposition(has_words) else {
+        return false;
+    };
+    let start = |line: &LyricLine| line.at.unwrap_or_default();
+    let mut end = start(&past[last]) + SUNG;
+    if let Some(next) = lyrics.lines.get(last + 1) {
+        end = end.min(start(next));
+    }
+    position < end
+        || coming
+            .iter()
+            .find(|line| has_words(line))
+            .is_some_and(|next| start(next) <= end + BREATH)
 }
 
 /// Shows or hides the lyrics, opening the full screen view if needed.

@@ -13,9 +13,10 @@ use image::{Rgba, RgbaImage};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 use tuisonic_art::{Audio, Kind, Mood, Stage};
 
-const MOODS: [(&str, Mood); 6] = [
+const MOODS: [(&str, Mood); 7] = [
     ("idle", Mood::Idle),
     ("dance", Mood::Dance),
+    ("sing", Mood::Sing),
     ("sleep", Mood::Sleep),
     ("offline", Mood::Offline),
     ("search", Mood::Search),

@@ -197,6 +197,11 @@ con `es`, inglés en cualquier otro caso.
 `NO_MOTION=1` arranca con las animaciones apagadas. En modo «reducidas» no
 aparecen los relámpagos. La ayuda (`?`) muestra la lista completa.
 
+El escenario ocupa todo el lugar que la lista no necesita para mostrar enteros
+los nombres. Con el protocolo gráfico de Kitty (Ghostty, Kitty) se ve como imagen,
+píxel por píxel; en las demás terminales y dentro de tmux, con medios bloques.
+`TUISONIC_BLOCKS=1` fuerza los medios bloques.
+
 Las letras con tiempos (servidores OpenSubsonic con `songLyrics`) resaltan la
 línea actual y se desplazan solas; un clic en una línea salta ahí. Las demás se
 piden con `getLyrics` y se desplazan con `j` `k`, `RePág`, `AvPág` o la rueda.

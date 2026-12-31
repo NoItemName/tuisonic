@@ -1,6 +1,8 @@
 //! Shared helpers for the unit tests, and the tests of the public `Stage`.
 //! Fixtures are real PNG and TOML files written into temporary folders.
 
+mod compose;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

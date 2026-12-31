@@ -688,3 +688,32 @@ fn a_still_scene_draws_the_same_frame_twice() {
     let b = frame(&mut stage, (8, 2), Mood::Idle, &audio(0.0, 0.0), 0.0);
     assert_eq!(a, b, "lights do not accumulate between frames");
 }
+
+#[test]
+fn singing_falls_back_to_dance_and_then_to_idle() {
+    let root = temp();
+    unscaled(root.path(), 8);
+    let mut shown = Vec::new();
+    for (name, colour) in [("idle", RED), ("dance", BLUE), ("sing", GREEN)] {
+        state(root.path(), "cat", name, 4, 4, colour);
+        let mut stage = stage(root.path());
+        pin(&mut stage, "open", "cat");
+        let buf = frame(&mut stage, (8, 4), Mood::Sing, &audio(0.0, 0.0), 0.0);
+        shown.push(rgb(&buf, 3, 2));
+    }
+    assert_eq!(shown, [RED_RGB, [0, 0, 255], GREEN_RGB]);
+}
+
+#[test]
+fn without_its_art_singing_looks_just_like_dancing() {
+    let root = temp();
+    unscaled(root.path(), 16);
+    state(root.path(), "cat", "idle", 4, 4, RED);
+    let mut stage = stage(root.path());
+    pin(&mut stage, "open", "cat");
+    for now in [0.0, 0.1, 0.25, 0.4, 0.6] {
+        let dance = frame(&mut stage, (12, 8), Mood::Dance, &audio(0.0, 0.0), now);
+        let sing = frame(&mut stage, (12, 8), Mood::Sing, &audio(0.0, 0.0), now);
+        assert_eq!(dance, sing, "{now}");
+    }
+}

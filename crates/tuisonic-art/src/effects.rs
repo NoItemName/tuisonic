@@ -13,6 +13,64 @@ pub(crate) struct Sky<'a> {
     pub(crate) scene: &'a Scene,
     pub(crate) place: Placement,
     pub(crate) motion: &'a Motion,
+    /// Side in canvas pixels of a pixel of the scene, which the effects share.
+    pub(crate) unit: i32,
+}
+
+/// The canvas seen in blocks of `unit` pixels, in step with those of the scene.
+struct Blocks<'a> {
+    canvas: &'a mut Canvas,
+    unit: i32,
+    /// Canvas position of the first block, at most `unit - 1` pixels outside.
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+impl<'a> Blocks<'a> {
+    fn new(canvas: &'a mut Canvas, unit: i32, place: &Placement) -> Self {
+        let unit = unit.max(1);
+        let first = |at: i32| match at.rem_euclid(unit) {
+            0 => 0,
+            rest => rest - unit,
+        };
+        let (x, y) = (first(place.x), first(place.y));
+        let (width, height) = (canvas.width - x, canvas.height - y);
+        Self {
+            unit,
+            x,
+            y,
+            width: (width + unit - 1) / unit,
+            height: (height + unit - 1) / unit,
+            canvas,
+        }
+    }
+
+    /// Canvas position of a block.
+    fn at(&self, x: i32, y: i32) -> (i32, i32) {
+        (self.x + x * self.unit, self.y + y * self.unit)
+    }
+
+    /// The row of blocks that holds a canvas row.
+    fn row(&self, y: i32) -> i32 {
+        (y - self.y).div_euclid(self.unit)
+    }
+
+    /// Whether anything is drawn in a block.
+    fn is_drawn(&self, x: i32, y: i32) -> bool {
+        let (x, y) = self.at(x, y);
+        self.canvas.get(x.max(0), y.max(0))[3] > 0
+    }
+
+    fn blend(&mut self, x: i32, y: i32, colour: [u8; 3], amount: f32) {
+        let (x, y) = self.at(x, y);
+        for j in 0..self.unit {
+            for i in 0..self.unit {
+                self.canvas.blend(x + i, y + j, colour, amount);
+            }
+        }
+    }
 }
 
 impl Sky<'_> {
@@ -20,13 +78,19 @@ impl Sky<'_> {
         self.scene.effects.contains(&effect)
     }
 
+    fn is_sky(&self, canvas: &Blocks<'_>, x: i32, y: i32) -> bool {
+        let (x, y) = canvas.at(x, y);
+        self.place.is_sky(self.scene, x, y)
+    }
+
     /// Particle count for one every `pixels` pixels.
-    fn count(canvas: &Canvas, pixels: i32) -> u64 {
+    fn count(canvas: &Blocks<'_>, pixels: i32) -> u64 {
         ((canvas.width * canvas.height) / pixels) as u64
     }
 
     /// Effects that stay behind the character: stars and fog.
     pub(crate) fn behind(&self, canvas: &mut Canvas) {
+        let canvas = &mut Blocks::new(canvas, self.unit, &self.place);
         if self.has(Effect::Stars) {
             self.stars(canvas);
         }
@@ -37,6 +101,7 @@ impl Sky<'_> {
 
     /// Effects in front of the character.
     pub(crate) fn in_front(&self, canvas: &mut Canvas) {
+        let canvas = &mut Blocks::new(canvas, self.unit, &self.place);
         let storm = self.has(Effect::Storm);
         if self.has(Effect::Rain) || storm {
             self.rain(canvas);
@@ -55,12 +120,12 @@ impl Sky<'_> {
         }
     }
 
-    fn stars(&self, canvas: &mut Canvas) {
+    fn stars(&self, canvas: &mut Blocks<'_>) {
         let now = self.motion.drift();
         for i in 0..Self::count(canvas, 170) {
             let x = (unit(i, 1) * canvas.width as f32) as i32;
             let y = (unit(i, 2) * canvas.height as f32 * 0.75) as i32;
-            if !self.place.is_sky(self.scene, x, y) {
+            if !self.is_sky(canvas, x, y) {
                 continue;
             }
             let twinkle = (now * (0.6 + unit(i, 3) * 1.8) + unit(i, 4) * TAU).sin() * 0.5 + 0.5;
@@ -69,7 +134,7 @@ impl Sky<'_> {
             // A few big ones get a soft cross.
             if unit(i, 6) > 0.93 {
                 for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    if self.place.is_sky(self.scene, x + dx, y + dy) {
+                    if self.is_sky(canvas, x + dx, y + dy) {
                         canvas.blend(x + dx, y + dy, [180, 195, 255], bright * twinkle * 0.45);
                     }
                 }
@@ -77,7 +142,7 @@ impl Sky<'_> {
         }
     }
 
-    fn fog(&self, canvas: &mut Canvas) {
+    fn fog(&self, canvas: &mut Blocks<'_>) {
         let now = self.motion.drift();
         let height = canvas.height as f32;
         // Three drifting bands near the bottom.
@@ -95,7 +160,7 @@ impl Sky<'_> {
                     let amount = (fade * (0.5 + 0.3 * wave)).clamp(0.0, 1.0) * 0.32;
                     // Stepped, to keep the look of pixel art.
                     let amount = (amount * 12.0).round() / 12.0;
-                    if canvas.get(x, y)[3] > 0 && amount > 0.0 {
+                    if canvas.is_drawn(x, y) && amount > 0.0 {
                         canvas.blend(x, y, [150, 140, 190], amount);
                     }
                 }
@@ -103,13 +168,14 @@ impl Sky<'_> {
         }
     }
 
-    fn rain(&self, canvas: &mut Canvas) {
+    fn rain(&self, canvas: &mut Blocks<'_>) {
         let now = self.motion.drift();
         let drops = Self::count(canvas, 110) as f32 * (0.55 + 0.45 * self.motion.level);
         let height = canvas.height;
         let ground = self
             .place
             .ground(self.scene)
+            .map(|row| canvas.row(row))
             .unwrap_or(height - 3)
             .clamp(0, height - 1);
         for i in 0..drops as u64 {
@@ -145,7 +211,7 @@ impl Sky<'_> {
         }
     }
 
-    fn snow(&self, canvas: &mut Canvas) {
+    fn snow(&self, canvas: &mut Blocks<'_>) {
         let now = self.motion.drift();
         let span = canvas.height as f32 + 4.0;
         let wind = self.motion.bass * 6.0;
@@ -161,7 +227,7 @@ impl Sky<'_> {
         }
     }
 
-    fn embers(&self, canvas: &mut Canvas) {
+    fn embers(&self, canvas: &mut Blocks<'_>) {
         let now = self.motion.drift();
         let height = canvas.height as f32;
         let total = Self::count(canvas, 220) as f32 * (0.4 + 0.6 * self.motion.bass);
@@ -176,7 +242,7 @@ impl Sky<'_> {
         }
     }
 
-    fn fireflies(&self, canvas: &mut Canvas) {
+    fn fireflies(&self, canvas: &mut Blocks<'_>) {
         let now = self.motion.drift();
         let (w, h) = (canvas.width as f32, canvas.height as f32);
         for i in 0..Self::count(canvas, 600).max(3) {
@@ -196,7 +262,7 @@ impl Sky<'_> {
     }
 
     /// A soft glow over the scene, never a white flash.
-    fn lightning(&self, canvas: &mut Canvas) {
+    fn lightning(&self, canvas: &mut Blocks<'_>) {
         let Some(flash) = self.motion.flash.filter(|_| !self.motion.calm) else {
             return;
         };
@@ -209,7 +275,7 @@ impl Sky<'_> {
         for y in 0..canvas.height {
             let fade = 1.0 - 0.6 * y as f32 / canvas.height as f32;
             for x in 0..canvas.width {
-                if canvas.get(x, y)[3] > 0 {
+                if canvas.is_drawn(x, y) {
                     canvas.blend(x, y, [185, 195, 255], strength * fade);
                 }
             }

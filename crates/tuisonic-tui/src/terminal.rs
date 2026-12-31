@@ -23,6 +23,7 @@ use tuisonic_domain::{Lang, MusicSource, Player, PlayerEvent, ThemeSpec, backgro
 use crate::{
     Input, Memory, Remote, Shell, cover,
     login::{Connect, End, Entered, Prompt, View},
+    picture::{self, Pictures},
     stage,
     theme::Themes,
 };
@@ -44,6 +45,12 @@ impl Input for Keyboard {
     fn read(&mut self) -> io::Result<Event> {
         event::read()
     }
+
+    fn cell(&self, known: (u32, u32)) -> Option<(u32, u32)> {
+        let window = crossterm::terminal::window_size().ok()?;
+        let cells = (window.columns, window.rows);
+        picture::cell_size(cells, (window.width, window.height), known)
+    }
 }
 
 /// Asks the terminal what it supports. Call in the alternate screen, before
@@ -51,6 +58,7 @@ impl Input for Keyboard {
 fn graphics() -> cover::Graphics {
     let options = QueryStdioOptions {
         timeout_ms: QUERY_MS,
+        kitty_compression: true,
         ..QueryStdioOptions::default()
     };
     let picker = Picker::from_query_stdio_with_options(options)
@@ -179,6 +187,10 @@ impl Screen {
         shell.remote = remote;
         shell.recall(memory);
         shell.graphics = std::mem::take(&mut self.graphics);
+        // A way back to blocks for terminals that say more than they can do.
+        if std::env::var_os("TUISONIC_BLOCKS").is_none_or(|v| v.is_empty()) {
+            shell.scenery.pictures = shell.graphics.animated().map(Pictures::new);
+        }
         // Whatever was on screen, such as the login view, is drawn over in full.
         // Not `Terminal::clear`, which asks the terminal where the cursor is.
         self.terminal.backend_mut().clear()?;

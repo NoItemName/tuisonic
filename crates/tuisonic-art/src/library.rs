@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use image::{ImageFormat, ImageReader};
 use serde::Deserialize;
@@ -20,9 +21,16 @@ mod embedded {
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_FRAMES: u32 = 32;
-const STATES: [(&str, Mood); 6] = [
+/// Largest frame of a character and of a scene.
+const MAX_FIGURE: (u32, u32) = (256, 256);
+const MAX_SCENE: (u32, u32) = (640, 360);
+/// Pixels of a whole strip, 8 MiB in memory: 32 frames of the largest
+/// character, or 9 of the largest scene.
+const MAX_STRIP: u64 = 1 << 21;
+const STATES: [(&str, Mood); 7] = [
     ("idle", Mood::Idle),
     ("dance", Mood::Dance),
+    ("sing", Mood::Sing),
     ("sleep", Mood::Sleep),
     ("offline", Mood::Offline),
     ("search", Mood::Search),
@@ -39,16 +47,31 @@ pub(crate) struct Anim {
     pub(crate) frames: u32,
     pub(crate) fps: f32,
     pub(crate) beats: u32,
-    /// The whole strip, row by row.
-    pixels: Vec<[u8; 4]>,
+    /// The whole strip, row by row. Shared by the enlarged copies.
+    pixels: Arc<Vec<[u8; 4]>>,
+    /// Side of the block each stored pixel shows as.
+    zoom: u32,
 }
 
 impl Anim {
     /// Pixel of one frame; coordinates must be inside the frame.
     pub(crate) fn pixel(&self, frame: u32, x: u32, y: u32) -> [u8; 4] {
-        let stride = (self.width * self.frames) as usize;
-        let index = y as usize * stride + (frame % self.frames * self.width + x) as usize;
+        let width = self.width / self.zoom;
+        let stride = (width * self.frames) as usize;
+        let (x, y) = (x / self.zoom, y / self.zoom);
+        let index = y as usize * stride + (frame % self.frames * width + x) as usize;
         self.pixels.get(index).copied().unwrap_or_default()
+    }
+
+    /// A copy where every pixel is a `k` × `k` block. It takes no memory.
+    fn enlarged(&self, k: u32) -> Anim {
+        Anim {
+            width: self.width * k,
+            height: self.height * k,
+            pixels: Arc::clone(&self.pixels),
+            zoom: self.zoom * k,
+            ..*self
+        }
     }
 
     /// A copy with every frame resized to `width` × `height`, mixing colours.
@@ -65,16 +88,16 @@ impl Anim {
 
     fn resampled(&self, width: u32, height: u32, sharp: bool) -> Anim {
         let (from, to) = ((self.width, self.height), (width, height));
+        if let Some(k) = scale::integer_factor(from, to) {
+            return self.enlarged(k);
+        }
         let mut pixels = Vec::with_capacity((width * self.frames * height) as usize);
         for y in 0..height {
             for frame in 0..self.frames {
                 for x in 0..width {
                     let source = |sx, sy| self.pixel(frame, sx, sy);
                     pixels.push(if sharp {
-                        match scale::integer_factor(from, to) {
-                            Some(k) => scale::sample_nearest((x, y), k, source),
-                            None => scale::sample_sharp((x, y), from, to, source),
-                        }
+                        scale::sample_sharp((x, y), from, to, source)
                     } else {
                         scale::sample((x, y), from, to, source)
                     });
@@ -84,7 +107,8 @@ impl Anim {
         Anim {
             width,
             height,
-            pixels,
+            pixels: Arc::new(pixels),
+            zoom: 1,
             ..*self
         }
     }
@@ -141,10 +165,17 @@ pub(crate) struct Scene {
     pub(crate) sky: [u8; 3],
     pub(crate) ground: Option<u32>,
     /// Background pixels that belong to the sky, where stars may show.
-    pub(crate) open_sky: Vec<bool>,
+    pub(crate) open_sky: Arc<Vec<bool>>,
 }
 
 impl Scene {
+    /// Whether a background pixel belongs to the sky.
+    pub(crate) fn is_open(&self, x: u32, y: u32) -> bool {
+        let zoom = self.background.zoom;
+        let index = y / zoom * (self.background.width / zoom) + x / zoom;
+        self.open_sky.get(index as usize).copied().unwrap_or(false)
+    }
+
     /// A copy with every layer, the ground and the sky mask resized so that the
     /// background measures `width` × `height`.
     pub(crate) fn resized(&self, width: u32, height: u32) -> Scene {
@@ -156,18 +187,21 @@ impl Scene {
             anim.resized(w, h)
         };
         let sky = |x: u32, y: u32| {
-            let open = self.open_sky.get((y * from.0 + x) as usize);
             // Opaque means sky, so the majority of the area decides.
-            if open.copied().unwrap_or(false) {
+            if self.is_open(x, y) {
                 [0, 0, 0, 255]
             } else {
                 [0; 4]
             }
         };
-        let open_sky = (0..height)
-            .flat_map(|y| (0..width).map(move |x| (x, y)))
-            .map(|at| scale::sample(at, from, (width, height), sky)[3] > 0)
-            .collect();
+        let open_sky = if scale::integer_factor(from, (width, height)).is_some() {
+            Arc::clone(&self.open_sky)
+        } else {
+            let mask = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .map(|at| scale::sample(at, from, (width, height), sky)[3] > 0);
+            Arc::new(mask.collect())
+        };
         Scene {
             background: self.background.resized(width, height),
             lights: self.lights.as_ref().map(layer),
@@ -209,6 +243,7 @@ struct SpriteToml {
     frame_width: Option<u32>,
     idle: Timing,
     dance: Timing,
+    sing: Timing,
     sleep: Timing,
     offline: Timing,
     search: Timing,
@@ -340,7 +375,8 @@ fn decode(data: &Data, (max_w, max_h): (u32, u32), lang: Lang) -> Result<Decoded
     let broken = |_| Text::BadPng.get(lang).to_owned();
     // Dimensions come from the header, before any large allocation.
     let (w, h) = reader().into_dimensions().map_err(broken)?;
-    if w == 0 || h == 0 || w > max_w * MAX_FRAMES || h > max_h {
+    let pixels = u64::from(w) * u64::from(h);
+    if w == 0 || h == 0 || w > max_w * MAX_FRAMES || h > max_h || pixels > MAX_STRIP {
         return Err(size_out_of_range(lang, w, h));
     }
     if h % 2 != 0 {
@@ -387,7 +423,8 @@ fn anim(
             4.0
         },
         beats: timing.beats.unwrap_or(1).clamp(1, 64),
-        pixels,
+        pixels: Arc::new(pixels),
+        zoom: 1,
     })
 }
 
@@ -401,6 +438,7 @@ fn character(
     let timings = [
         &meta.idle,
         &meta.dance,
+        &meta.sing,
         &meta.sleep,
         &meta.offline,
         &meta.search,
@@ -409,13 +447,13 @@ fn character(
     let mut states: BTreeMap<&'static str, Anim> = BTreeMap::new();
     for ((state, _), timing) in STATES.iter().zip(timings) {
         let file = format!("{state}.png");
-        let loaded = match source.png(&file, (64, 64)) {
+        let loaded = match source.png(&file, MAX_FIGURE) {
             Ok(None) => continue,
             Ok(Some(png)) => {
                 let (w, h) = (png.0, png.1);
                 let guess = if w % h == 0 { h } else { w };
                 let frame = meta.frame_width.unwrap_or(guess);
-                anim(&file, png, frame, 64, timing, source.lang).and_then(|anim| {
+                anim(&file, png, frame, MAX_FIGURE.0, timing, source.lang).and_then(|anim| {
                     let idle = states.get("idle").map(|idle| (idle.width, idle.height));
                     match idle {
                         Some(size) if size != (anim.width, anim.height) => Err(Problem(
@@ -457,20 +495,27 @@ fn scene(
         beats: None,
     };
     let file = "background.png";
-    let png = source.png(file, (320, 180))?.ok_or_else(|| {
+    let png = source.png(file, MAX_SCENE)?.ok_or_else(|| {
         Problem(
             String::new(),
             Text::MissingBackground.get(source.lang).into(),
         )
     })?;
     let frame_width = meta.background.frame_width.unwrap_or(png.0);
-    let background = anim(file, png, frame_width, 320, &timing, source.lang)?;
+    let background = anim(file, png, frame_width, MAX_SCENE.0, &timing, source.lang)?;
     let mut layer = |file: &str| -> Option<Anim> {
-        let loaded = source.png(file, (320, 180)).and_then(|png| {
+        let loaded = source.png(file, MAX_SCENE).and_then(|png| {
             let Some(png) = png else {
                 return Ok(None);
             };
-            let layer = anim(file, png, background.width, 320, &timing, source.lang)?;
+            let layer = anim(
+                file,
+                png,
+                background.width,
+                MAX_SCENE.0,
+                &timing,
+                source.lang,
+            )?;
             if layer.height != background.height {
                 return Err(Problem(
                     file.into(),
@@ -516,15 +561,15 @@ fn scene(
 
 /// Pixels with a sky colour: one found on the top row or on the upper half of
 /// either side column.
-fn open_sky(image: &Anim) -> Vec<bool> {
+fn open_sky(image: &Anim) -> Arc<Vec<bool>> {
     let (w, h) = (image.width, image.height);
     let top = (0..w).map(|x| image.pixel(0, x, 0));
     let sides = (0..h / 2).flat_map(|y| [image.pixel(0, 0, y), image.pixel(0, w - 1, y)]);
     let colours: BTreeSet<[u8; 4]> = top.chain(sides).collect();
-    (0..h)
+    let mask = (0..h)
         .flat_map(|y| (0..w).map(move |x| (x, y)))
-        .map(|(x, y)| colours.contains(&image.pixel(0, x, y)))
-        .collect()
+        .map(|(x, y)| colours.contains(&image.pixel(0, x, y)));
+    Arc::new(mask.collect())
 }
 
 fn parse_colour(text: &str) -> Option<[u8; 3]> {

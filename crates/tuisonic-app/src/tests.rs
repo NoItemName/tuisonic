@@ -2858,6 +2858,16 @@ fn singletons_and_groups_count_rows_and_songs_correctly() {
     );
     // The three Beta folders share one row, so there are four rows, not six.
     assert_eq!(rows(&state), ["Alpha/", "Beta/", "Gamma/", "Song 1"]);
+    // Going through all of them at once finds the same ones.
+    let Some(Load::Ready(items)) = state.page().map(|p| &p.content) else {
+        panic!("the page is there");
+    };
+    let one_by_one = (0..items.len()).filter_map(|i| items.row(i));
+    let all: Vec<String> = items.rows().map(|r| format!("{r:?}")).collect();
+    assert_eq!(
+        all,
+        one_by_one.map(|r| format!("{r:?}")).collect::<Vec<_>>()
+    );
     act(&mut state, Action::Bottom);
     assert_eq!(at(&state), 3);
     let fx = act(&mut state, Action::Enter);

@@ -65,14 +65,6 @@ fn whole_factors_need_the_same_multiple_on_both_axes() {
 fn whole_growth_turns_every_pixel_into_an_exact_block() {
     // Two by two to four by four: each source pixel fills a 2 × 2 block.
     let pixel = |x, y| [[RED, GREEN], [CLEAR, RED]][y as usize][x as usize];
-    let k = integer_factor((2, 2), (4, 4)).unwrap();
-    for y in 0..4 {
-        for x in 0..4 {
-            let got = sample_nearest((x, y), k, pixel);
-            assert_eq!(got, pixel(x / 2, y / 2), "{x},{y}");
-        }
-    }
-    // Sharp sampling agrees on whole factors, so the blocks stay exact there too.
     for y in 0..4 {
         for x in 0..4 {
             let sharp = sample_sharp((x, y), (2, 2), (4, 4), pixel);
