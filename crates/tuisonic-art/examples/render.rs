@@ -108,7 +108,7 @@ fn sheets(stage: &mut Stage, out: &Path) -> Result<(), Box<dyn Error>> {
     }
     // Every character in every mood.
     stage.select(Kind::Scene, Some("casa-lluvia"));
-    let mut image = blank(6 * 328, characters.len() as u32 * 328);
+    let mut image = blank(MOODS.len() as u32 * 328, characters.len() as u32 * 328);
     for (row, character) in characters.iter().enumerate() {
         for (col, (_, mood)) in MOODS.iter().enumerate() {
             stage.select(Kind::Character, Some(character));
