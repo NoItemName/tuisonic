@@ -5,16 +5,19 @@ use std::io::Read;
 
 const CELL: (u32, u32) = (10, 20);
 
-/// What a terminal reads in a transmission: the keys, and the pixels.
+/// What a terminal reads in a transmission: the keys, the pixels and, once
+/// they are all there, where they go.
 struct Sent {
     keys: String,
     raw: Vec<u8>,
+    placement: String,
 }
 
 fn read(text: &str) -> Sent {
     let mut keys = String::new();
     let mut data = String::new();
-    let commands: Vec<&str> = text.split_terminator("\x1b\\").collect();
+    let mut commands: Vec<&str> = text.split_terminator("\x1b\\").collect();
+    let placement = commands.pop().unwrap().strip_prefix("\x1b_G").unwrap();
     for (i, command) in commands.iter().enumerate() {
         let command = command.strip_prefix("\x1b_G").expect("a command");
         let (head, body) = command.split_once(';').unwrap();
@@ -31,7 +34,11 @@ fn read(text: &str) -> Sent {
     let packed = STANDARD.decode(data).unwrap();
     let mut raw = Vec::new();
     ZlibDecoder::new(&packed[..]).read_to_end(&mut raw).unwrap();
-    Sent { keys, raw }
+    Sent {
+        keys,
+        raw,
+        placement: placement.into(),
+    }
 }
 
 fn encoded(pictures: &mut Pictures) -> Encoded {
@@ -78,9 +85,11 @@ fn every_pixel_becomes_a_block_of_the_same_size() {
     let mut pictures = Pictures::new(CELL);
     frame(&mut pictures, &art, 0);
     let sent = read(&encoded(&mut pictures).text);
-    for key in ["q=2,a=T,U=1,i=", ",p=1,f=24,o=z,s=70,v=60,c=7,r=3,"] {
-        assert!(sent.keys.contains(key), "{}", sent.keys);
-    }
+    let id = pictures.surfaces[0].id;
+    let keys = format!("q=2,a=t,i={id},f=24,o=z,s=70,v=60,m=0");
+    assert_eq!(sent.keys, keys);
+    let placement = format!("q=2,a=p,U=1,i={id},p=1,c=7,r=3");
+    assert_eq!(sent.placement, placement);
     assert_eq!(sent.raw.len(), 70 * 60 * 3);
     for y in 0..60 {
         for x in 0..70 {
@@ -166,7 +175,7 @@ fn the_same_frame_is_not_sent_again_and_cells_do_not_change() {
     let second = encoded(&mut pictures);
     pictures.done(second);
     let (sent, after) = frame(&mut pictures, &other, 10_050);
-    assert!(sent.contains("a=T"));
+    assert!(sent.contains("a=t"));
     assert_eq!(before, after);
 }
 
@@ -271,10 +280,10 @@ fn every_frame_of_the_stage_gets_through() {
     let mut sent = 0;
     for i in 0..20 {
         let (out, _) = frame(&mut pictures, &pixels(10, 9, i as u8), i * 50);
-        sent += usize::from(out.contains("a=T"));
+        sent += usize::from(out.contains("a=t"));
         for job in pictures.jobs() {
             // As for a real one of 100 KB.
-            let text = "a=T".repeat(33_000);
+            let text = "a=t".repeat(33_000);
             let took = Duration::from_millis(4);
             pictures.done(Encoded {
                 text,

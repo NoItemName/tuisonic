@@ -125,10 +125,9 @@ fn transmission(id: u32, frame: &Frame) -> io::Result<String> {
     let data = STANDARD.encode(encoder.finish()?);
     let mut text = String::with_capacity(data.len() + data.len() / CHUNK * 16 + 128);
     let format = depth * 8;
-    // One placement with a number of its own, so that each frame replaces it.
     let _ = write!(
         text,
-        "\x1b_Gq=2,a=T,U=1,i={id},p=1,f={format},o=z,s={width},v={height},c={columns},r={rows},"
+        "\x1b_Gq=2,a=t,i={id},f={format},o=z,s={width},v={height},"
     );
     let last = data.len().div_ceil(CHUNK).saturating_sub(1);
     for (i, start) in (0..data.len()).step_by(CHUNK).enumerate() {
@@ -138,6 +137,13 @@ fn transmission(id: u32, frame: &Frame) -> io::Result<String> {
         let chunk = &data[start..data.len().min(start + CHUNK)];
         let _ = write!(text, "m={};{chunk}\x1b\\", u8::from(i < last));
     }
+    // Placed only once it is whole: Kitty looks for the cells to paint when
+    // the placement comes, and over a slow link the data may still be on its
+    // way. The placement has a number, so that each frame replaces the last.
+    let _ = write!(
+        text,
+        "\x1b_Gq=2,a=p,U=1,i={id},p=1,c={columns},r={rows}\x1b\\"
+    );
     Ok(text)
 }
 

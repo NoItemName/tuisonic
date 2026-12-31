@@ -63,7 +63,7 @@ fn placeholders(ui: &Ui) -> usize {
 fn a_still_stage_is_sent_once_between_sync_marks() {
     let (mut ui, written) = pictured(Motion::Off);
     let sent = written.take();
-    assert!(sent.starts_with("\x1b[?2026h\x1b_Gq=2,a=T"), "{:.60}", sent);
+    assert!(sent.starts_with("\x1b[?2026h\x1b_Gq=2,a=t"), "{:.60}", sent);
     assert!(sent.ends_with("\x1b\\\x1b[?2026l"));
     // The stage has 144 - 36 - 2 columns and 43 - 2 rows.
     assert_eq!(placeholders(&ui), 106 * 41);
@@ -78,7 +78,7 @@ fn an_animated_stage_keeps_sending() {
         ui.turn();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(written.take().matches("a=T").count() > 2);
+    assert!(written.take().matches("a=t").count() > 2);
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn hiding_the_stage_and_leaving_free_the_picture() {
     ui.keys("e");
     painted(&mut ui);
     assert!(placeholders(&ui) > 0);
-    assert!(written.take().contains("a=T"));
+    assert!(written.take().contains("a=t"));
     ui.keys("b");
     painted(&mut ui);
     // Another size of the same picture takes the place of the last one.
@@ -127,7 +127,7 @@ fn a_resized_terminal_gets_everything_again() {
     written.take();
     ui.send(Event::Resize(200, 50));
     painted(&mut ui);
-    assert!(written.take().contains("a=T"));
+    assert!(written.take().contains("a=t"));
 }
 
 #[test]
