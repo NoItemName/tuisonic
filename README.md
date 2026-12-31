@@ -1,4 +1,6 @@
-# rusonic-cli
+# tuisonic
+
+> **Nota:** este proyecto fue desarrollado con fuerte asistencia de IA (Claude, de Anthropic). Antes de usarlo en serio conviene revisar el código y correr las pruebas.
 
 Cliente de música para la terminal, escrito en Rust. Se conecta a
 `rusonic` y a servidores compatibles con la API Subsonic. Reproduce el
@@ -7,8 +9,7 @@ audio por sí mismo.
 ## Estado
 
 Usable, pero temprano. Se probó contra `rusonic` y Airsonic (API 1.15.0).
-Navidrome todavía no se probó. Por ahora se prueba solo en Linux. Ver el
-[plan](docs/PLAN.md).
+Navidrome todavía no se probó. Por ahora se prueba solo en Linux.
 
 ## Qué hace
 
