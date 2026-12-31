@@ -194,6 +194,12 @@ CLAUDE.local.md
 .aider*
 .cursor/
 
+# --- Private notes (not published) and local AI assistant files ---------
+/docs/PLAN.md
+/HANDOVER.md
+/AGENTS.md
+/.claude/
+
 # --- Operating systems --------------------------------------------------
 .DS_Store
 ._*
