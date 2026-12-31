@@ -538,6 +538,36 @@ fn broken_personal_art_is_reported() {
 }
 
 #[test]
+fn the_choreography_goes_by_the_position_in_the_song() {
+    let dir = tempfile::tempdir().unwrap();
+    let dancer = dir.path().join("sprites/bailarina");
+    std::fs::create_dir_all(&dancer).unwrap();
+    let toml = "[moves.a]\n[moves.b]\n[choreo]\nsteps = [\"a x2\", \"b x2\"]\n";
+    std::fs::write(dancer.join("sprite.toml"), toml).unwrap();
+    let (a, b) = ([255, 1, 2], [3, 255, 4]);
+    for (name, colour) in [("idle", [9, 9, 9]), ("move-a", a), ("move-b", b)] {
+        std::fs::write(dancer.join(format!("{name}.png")), png(32, colour)).unwrap();
+    }
+    let mut ui = Ui::unstarted(WIDE.0, WIDE.1);
+    let (scenery, warnings) = stage::Scenery::load(Some(dir.path()), tuisonic_domain::Lang::Es);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    ui.shell.scenery = scenery;
+    ui.start();
+    ui.shell.scenery.pin([Some("bailarina"), None]);
+    ui.play();
+    let shows = |ui: &Ui, [r, g, b]: [u8; 3]| {
+        let colour = Color::Rgb(r, g, b);
+        ui.buffer().content.iter().any(|c| c.fg == colour)
+    };
+    // Without beats it goes at 120 bpm: a second for each half.
+    for (seconds, shown, other) in [(20.4, a, b), (21.4, b, a), (20.4, a, b)] {
+        ui.player.deck().status.position = Duration::from_secs_f64(seconds);
+        ui.ms(200);
+        assert!(shows(&ui, shown) && !shows(&ui, other), "{seconds}");
+    }
+}
+
+#[test]
 fn the_gallery_previews_and_cancelling_restores() {
     let (mut ui, saved) = recalled(Settings::default(), false);
     ui.keys("m");

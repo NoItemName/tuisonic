@@ -8,6 +8,8 @@ use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 use tuisonic_domain::Lang;
 
 mod canvas;
+mod choreo;
+mod clock;
 mod draw;
 mod effects;
 mod library;
@@ -56,6 +58,17 @@ pub struct Audio {
     pub beat: bool,
 }
 
+/// The song that plays. The dance goes by the position in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Song {
+    /// Tells one entry of the queue from another.
+    pub entry: u64,
+    /// Position in the song.
+    pub position: Duration,
+    /// Whether it advances.
+    pub playing: bool,
+}
+
 /// Kind of art.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -101,6 +114,7 @@ pub struct Stage {
     character: Picker,
     scene: Picker,
     motion: Motion,
+    song: Option<Song>,
     canvas: Canvas,
     animation: Animation,
     /// Scenes resized for the canvases on screen, keyed by name and size.
@@ -162,6 +176,11 @@ impl Stage {
     /// Sets how much the stage moves.
     pub fn set_animation(&mut self, animation: Animation) {
         self.animation = animation;
+    }
+
+    /// Tells which song plays and where it is; `None` if there is none.
+    pub fn follow(&mut self, song: Option<Song>) {
+        self.song = song;
     }
 
     /// Picks other random art right now, without repeating until all were seen.
@@ -244,16 +263,20 @@ impl Stage {
     /// Moves the animations on to `now`.
     fn advance(&mut self, audio: &Audio, now: Duration) {
         let still = Audio::default();
-        let (audio, now) = match self.animation {
-            Animation::Full => (audio, now),
-            // Time advances in steps, however often the screen is drawn.
-            Animation::Reduced => (
-                &still,
-                Duration::from_millis(now.as_millis() as u64 / 125 * 125),
-            ),
-            Animation::Off => (&still, Duration::ZERO),
+        // Time advances in steps, however often the screen is drawn.
+        let step = |t: Duration| Duration::from_millis(t.as_millis() as u64 / 125 * 125);
+        let (audio, song, now) = match self.animation {
+            Animation::Full => (audio, self.song, now),
+            Animation::Reduced => {
+                let song = self.song.map(|song| Song {
+                    position: step(song.position),
+                    ..song
+                });
+                (&still, song, step(now))
+            }
+            Animation::Off => (&still, None, Duration::ZERO),
         };
-        self.motion.update(audio, now);
+        self.motion.update(audio, song, now);
         self.motion.calm = self.animation != Animation::Full;
     }
 

@@ -632,11 +632,11 @@ fn dance_frames_follow_the_beats() {
     file(&dir.join("sprite.toml"), b"[dance]\nbeats = 2\n");
     let mut stage = stage(root.path());
     pin(&mut stage, "open", "disco");
-    // First beat: the cycle is half done, which is the second frame.
-    let first = frame(&mut stage, (8, 4), Mood::Dance, &beat(0.0, 0.0), 1.0);
+    // First beat, at 120 bpm: the cycle is half done, which is the second frame.
+    let first = frame(&mut stage, (8, 4), Mood::Dance, &beat(0.0, 0.0), 0.5);
     assert_eq!(rgb(&first, 3, 2), [0, 0, 255]);
     // Second beat: the cycle starts again.
-    let second = frame(&mut stage, (8, 4), Mood::Dance, &beat(0.0, 0.0), 2.0);
+    let second = frame(&mut stage, (8, 4), Mood::Dance, &beat(0.0, 0.0), 1.0);
     assert_eq!(rgb(&second, 3, 2), RED_RGB);
 }
 

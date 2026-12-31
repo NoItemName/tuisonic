@@ -197,8 +197,16 @@ pub(crate) struct Bounds {
     pub(crate) bottom: i32,
 }
 
-/// Resized character strips, keyed by name, state and size.
-pub(crate) type Figures = Cache<(String, Mood, u32, u32), Anim>;
+/// Which strip of a character is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Strip {
+    State(Mood),
+    /// A move of the choreography, by its index.
+    Move(usize),
+}
+
+/// Resized character strips, keyed by name, strip and size.
+pub(crate) type Figures = Cache<(String, Strip, u32, u32), Anim>;
 
 /// The size of a `w` × `h` figure scaled by `scale` and then, keeping its
 /// aspect ratio, shrunk to fit `room`. When that size is at least the source
@@ -241,7 +249,27 @@ pub(crate) fn character(
         Mood::Offline => &[Mood::Offline, Mood::Idle],
         Mood::Search => &[Mood::Search, Mood::Idle],
     };
-    let Some((used, anim)) = fallbacks.iter().find_map(|&m| Some((m, art.state(m)?))) else {
+    let position = motion.beat_position();
+    let danced = |m: Mood| matches!(m, Mood::Dance | Mood::Sing);
+    // The choreography takes the place of dancing, also while somebody sings.
+    let routine = || {
+        let (i, anim, frame) = art.choreo.as_ref()?.at(position)?;
+        Some((Strip::Move(i), anim, frame))
+    };
+    let state = |m: Mood| {
+        let anim = art.state(m)?;
+        let frame = if danced(m) {
+            anim.frame_on(position)
+        } else {
+            anim.frame_at(motion.now)
+        };
+        Some((Strip::State(m), anim, frame))
+    };
+    let chosen = fallbacks.iter().find_map(|&m| {
+        let routine = danced(m).then(routine).flatten();
+        routine.or_else(|| state(m))
+    });
+    let Some((used, anim, frame)) = chosen else {
         return;
     };
     let (room_w, room_h) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
@@ -271,21 +299,14 @@ pub(crate) fn character(
         .max(bounds.top + h.min(room_h));
 
     let dancing = matches!(mood, Mood::Dance | Mood::Sing | Mood::Happy);
-    let position = motion.beat_position();
-    let frame = if matches!(used, Mood::Dance | Mood::Sing) {
-        let phase = (position / f64::from(anim.beats)).fract();
-        (phase * f64::from(anim.frames)) as u32
-    } else {
-        anim.frame_at(motion.now)
-    };
-    let hop = if dancing && used == Mood::Idle && !motion.calm {
+    let hop = if dancing && used == Strip::State(Mood::Idle) && !motion.calm {
         // Three pixels of the full-size figure, in proportion for a big one.
-        ((position.fract() * std::f64::consts::PI).sin() * 3.0).round() as i32 * h
+        ((position.rem_euclid(1.0) * std::f64::consts::PI).sin() * 3.0).round() as i32 * h
             / full_height.min(MARKED)
     } else {
         0
     };
-    let grey = mood == Mood::Offline && used != Mood::Offline;
+    let grey = mood == Mood::Offline && used != Strip::State(Mood::Offline);
 
     let left = bounds.left + (room_w - w) / 2;
     let top = feet - h - hop;

@@ -9,10 +9,11 @@ use std::sync::Arc;
 use image::{ImageFormat, ImageReader};
 use serde::Deserialize;
 use tuisonic_domain::{
-    Lang, Text, bad_colour, bad_toml, builtin_title, frame_too_wide, odd_height, size_out_of_range,
-    too_many_frames, width_not_multiple,
+    Lang, Text, bad_colour, bad_move_beats, bad_move_name, bad_toml, builtin_title, frame_too_wide,
+    missing_move, odd_height, size_out_of_range, too_many_frames, width_not_multiple,
 };
 
+use crate::choreo::{Choreo, MAX_MOVES};
 use crate::{Entry, Kind, Mood, scale};
 
 mod embedded {
@@ -27,6 +28,10 @@ const MAX_SCENE: (u32, u32) = (640, 360);
 /// Pixels of a whole strip, 8 MiB in memory: 32 frames of the largest
 /// character, or 9 of the largest scene.
 const MAX_STRIP: u64 = 1 << 21;
+/// Pixels of all the moves of a character, 16 MiB in memory.
+const MAX_MOVES_PIXELS: usize = 1 << 22;
+/// Longest move, in beats.
+const MAX_BEATS: u32 = 64;
 const STATES: [(&str, Mood); 7] = [
     ("idle", Mood::Idle),
     ("dance", Mood::Dance),
@@ -117,6 +122,13 @@ impl Anim {
     pub(crate) fn frame_at(&self, seconds: f64) -> u32 {
         (seconds * f64::from(self.fps)) as u64 as u32 % self.frames
     }
+
+    /// Frame shown at `beat` when the strip lasts its `beats`.
+    pub(crate) fn frame_on(&self, beat: f64) -> u32 {
+        let beats = f64::from(self.beats);
+        let frame = beat.rem_euclid(beats) / beats * f64::from(self.frames);
+        (frame as u32).min(self.frames - 1)
+    }
 }
 
 /// Procedural effect asked by a scene.
@@ -146,6 +158,8 @@ pub(crate) enum React {
 #[derive(Debug)]
 pub(crate) struct Character {
     states: BTreeMap<&'static str, Anim>,
+    /// Danced instead of the dance strip.
+    pub(crate) choreo: Option<Choreo>,
 }
 
 impl Character {
@@ -231,6 +245,27 @@ struct Timing {
     beats: Option<u32>,
 }
 
+/// A move of a choreography; its strip is `move-<name>.png`.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct MoveToml {
+    beats: u32,
+}
+
+impl Default for MoveToml {
+    fn default() -> Self {
+        Self { beats: 1 }
+    }
+}
+
+/// The routine danced with any song. Unknown keys are errors, which leaves
+/// room for routines of single songs.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ChoreoToml {
+    steps: Vec<String>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct SpriteToml {
@@ -248,6 +283,8 @@ struct SpriteToml {
     offline: Timing,
     search: Timing,
     happy: Timing,
+    moves: BTreeMap<String, MoveToml>,
+    choreo: Option<ChoreoToml>,
 }
 
 #[derive(Default, Deserialize)]
@@ -422,7 +459,7 @@ fn anim(
         } else {
             4.0
         },
-        beats: timing.beats.unwrap_or(1).clamp(1, 64),
+        beats: timing.beats.unwrap_or(1).clamp(1, MAX_BEATS),
         pixels: Arc::new(pixels),
         zoom: 1,
     })
@@ -447,40 +484,106 @@ fn character(
     let mut states: BTreeMap<&'static str, Anim> = BTreeMap::new();
     for ((state, _), timing) in STATES.iter().zip(timings) {
         let file = format!("{state}.png");
-        let loaded = match source.png(&file, MAX_FIGURE) {
-            Ok(None) => continue,
-            Ok(Some(png)) => {
-                let (w, h) = (png.0, png.1);
-                let guess = if w % h == 0 { h } else { w };
-                let frame = meta.frame_width.unwrap_or(guess);
-                anim(&file, png, frame, MAX_FIGURE.0, timing, source.lang).and_then(|anim| {
-                    let idle = states.get("idle").map(|idle| (idle.width, idle.height));
-                    match idle {
-                        Some(size) if size != (anim.width, anim.height) => Err(Problem(
-                            file.clone(),
-                            Text::FrameNotAsIdle.get(source.lang).into(),
-                        )),
-                        _ => Ok(anim),
-                    }
-                })
-            }
-            Err(problem) => Err(problem),
-        };
-        match loaded {
-            Ok(anim) => {
+        let idle = states.get("idle");
+        match strip(source, &file, meta.frame_width, timing, idle) {
+            Ok(None) => {}
+            Ok(Some(anim)) => {
                 states.insert(state, anim);
             }
             Err(problem) if *state == "idle" => return Err(problem),
             Err(problem) => warnings.push(source.describe(problem)),
         }
     }
-    if !states.contains_key("idle") {
+    let Some(idle) = states.get("idle") else {
         return Err(Problem(
             String::new(),
             Text::MissingIdle.get(source.lang).into(),
         ));
+    };
+    for file in source.files.keys() {
+        let name = move_name(file);
+        if name.is_some_and(|name| !meta.moves.contains_key(name)) {
+            let why = Text::MoveNotListed.get(source.lang).into();
+            warnings.push(source.describe(Problem(file.clone(), why)));
+        }
     }
-    Ok((Character { states }, meta.name, meta.tags))
+    let choreo = choreo(source, &meta, idle).unwrap_or_else(|problem| {
+        warnings.push(source.describe(problem));
+        None
+    });
+    Ok((Character { states, choreo }, meta.name, meta.tags))
+}
+
+/// One strip of a character, whose frames measure the same as those of `idle`;
+/// `None` if there is no such file.
+fn strip(
+    source: &Source,
+    file: &str,
+    frame_width: Option<u32>,
+    timing: &Timing,
+    idle: Option<&Anim>,
+) -> Loaded<Option<Anim>> {
+    let Some(png) = source.png(file, MAX_FIGURE)? else {
+        return Ok(None);
+    };
+    let (w, h) = (png.0, png.1);
+    let guess = if w % h == 0 { h } else { w };
+    let frame = frame_width.unwrap_or(guess);
+    let anim = anim(file, png, frame, MAX_FIGURE.0, timing, source.lang)?;
+    if idle.is_some_and(|idle| (idle.width, idle.height) != (anim.width, anim.height)) {
+        let why = Text::FrameNotAsIdle.get(source.lang).into();
+        return Err(Problem(file.into(), why));
+    }
+    Ok(Some(anim))
+}
+
+/// The move whose strip is in `file`.
+fn move_name(file: &str) -> Option<&str> {
+    file.strip_prefix("move-")?.strip_suffix(".png")
+}
+
+/// The choreography of a character, if it has one. Any mistake leaves it out
+/// whole: a routine with holes would be worse than the plain dance.
+fn choreo(source: &Source, meta: &SpriteToml, idle: &Anim) -> Loaded<Option<Choreo>> {
+    let lang = source.lang;
+    let problem = |why: String| Problem("sprite.toml".into(), why);
+    let Some(routine) = &meta.choreo else {
+        return if meta.moves.is_empty() {
+            Ok(None)
+        } else {
+            Err(problem(Text::MovesUnused.get(lang).into()))
+        };
+    };
+    if meta.moves.len() > MAX_MOVES {
+        return Err(problem(Text::TooManyMoves.get(lang).into()));
+    }
+    let mut moves = Vec::new();
+    let mut pixels = 0;
+    for (name, MoveToml { beats }) in &meta.moves {
+        let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_';
+        if name.is_empty() || !name.bytes().all(plain) {
+            return Err(problem(bad_move_name(lang, name)));
+        }
+        if !(1..=MAX_BEATS).contains(beats) {
+            return Err(problem(bad_move_beats(lang, name)));
+        }
+        let timing = Timing {
+            fps: None,
+            beats: Some(*beats),
+        };
+        let file = format!("move-{name}.png");
+        let anim = strip(source, &file, meta.frame_width, &timing, Some(idle))?
+            .ok_or_else(|| problem(missing_move(lang, name)))?;
+        pixels += anim.pixels.len();
+        if pixels > MAX_MOVES_PIXELS {
+            return Err(problem(Text::MovesTooBig.get(lang).into()));
+        }
+        moves.push(anim);
+    }
+    let names: Vec<&String> = meta.moves.keys().collect();
+    Choreo::new(&names, moves, &routine.steps, lang)
+        .map(Some)
+        .map_err(problem)
 }
 
 /// Loads a scene. Background is required; a lights or foreground layer that
@@ -741,7 +844,10 @@ fn disk_sources(
             for file in list(&path, warnings, lang) {
                 if let Some(f) = file.file_name().and_then(|n| n.to_str()) {
                     let known = match kind {
-                        Kind::Character => STATES.iter().any(|(s, _)| f == format!("{s}.png")),
+                        Kind::Character => {
+                            move_name(f).is_some()
+                                || STATES.iter().any(|(s, _)| f == format!("{s}.png"))
+                        }
                         Kind::Scene => {
                             ["background.png", "lights.png", "foreground.png"].contains(&f)
                         }

@@ -342,6 +342,15 @@ texts! {
     NameNotUtf8 => "el nombre no es UTF-8", "the name is not UTF-8";
     UnknownName => "nombre desconocido, no se usa", "unknown name, not used";
     RepeatedName => "nombre repetido, gana la carpeta", "repeated name, the folder wins";
+    // Choreographies.
+    NoSteps => "[choreo] no tiene pasos: falta steps", "[choreo] has no steps";
+    TooManySteps => "[choreo] tiene más de 256 pasos", "[choreo] has more than 256 steps";
+    TooManyMoves => "hay más de 16 movimientos en [moves]", "more than 16 moves in [moves]";
+    MovesTooBig => "los movimientos suman más de 16 MB en memoria",
+        "the moves take more than 16 MB of memory";
+    MovesUnused => "hay [moves] pero falta [choreo] con los pasos",
+        "there are [moves] but no [choreo] with the steps";
+    MoveNotListed => "no está en [moves], no se usa", "not in [moves], not used";
     // The `art` command.
     ArtCharacters => "Personajes", "Characters";
     ArtScenes => "Escenas", "Scenes";
@@ -705,6 +714,48 @@ pub fn too_many_frames(lang: Lang, frames: u32) -> String {
     match lang {
         Lang::Es => format!("{frames} cuadros: el máximo es 32"),
         Lang::En => format!("{frames} frames: the maximum is 32"),
+    }
+}
+
+/// A step of a choreography that is not `name` or `name xN`.
+pub fn bad_step(lang: Lang, step: &str) -> String {
+    match lang {
+        Lang::Es => format!("paso {step:?}: se escribe \"nombre\" o \"nombre x4\", de x1 a x64"),
+        Lang::En => format!("step {step:?}: write \"name\" or \"name x4\", from x1 to x64"),
+    }
+}
+
+/// A step that names no move.
+pub fn unknown_move(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Es => format!("el paso {name:?} no está en [moves]"),
+        Lang::En => format!("step {name:?} is not in [moves]"),
+    }
+}
+
+/// A move whose name cannot be that of a file.
+pub fn bad_move_name(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Es => {
+            format!("movimiento {name:?}: solo letras minúsculas sin acento, números, - y _")
+        }
+        Lang::En => format!("move {name:?}: only lowercase letters, digits, - and _"),
+    }
+}
+
+/// A move with a length that is not allowed.
+pub fn bad_move_beats(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Es => format!("movimiento {name:?}: beats va de 1 a 64"),
+        Lang::En => format!("move {name:?}: beats goes from 1 to 64"),
+    }
+}
+
+/// A move without its image.
+pub fn missing_move(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Es => format!("falta move-{name}.png"),
+        Lang::En => format!("move-{name}.png is missing"),
     }
 }
 

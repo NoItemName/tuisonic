@@ -4,8 +4,8 @@ use std::{path::Path, time::Duration};
 
 use ratatui::{buffer::Buffer, layout::Rect};
 use tuisonic_app::{Gallery, Motion};
-use tuisonic_art::{Animation, Audio, Kind, Mood, Stage};
-use tuisonic_domain::Lang;
+use tuisonic_art::{Animation, Audio, Kind, Mood, Song, Stage};
+use tuisonic_domain::{Lang, PlayState, PlayerStatus};
 
 use crate::picture::Pictures;
 
@@ -68,6 +68,15 @@ impl Scenery {
             Motion::Reduced => Animation::Reduced,
             Motion::Off => Animation::Off,
         });
+    }
+
+    /// Dances to what the player says it plays.
+    pub(crate) fn follow(&mut self, status: &PlayerStatus) {
+        self.stage.follow(status.token.map(|entry| Song {
+            entry,
+            position: status.position,
+            playing: status.state == PlayState::Playing,
+        }));
     }
 
     /// Picks other random art.

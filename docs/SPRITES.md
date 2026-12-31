@@ -84,6 +84,59 @@ beats = 2              # la animación completa dura 2 golpes
 fps = 4                # los estados sin ritmo usan cuadros por segundo
 ```
 
+## Coreografías
+
+Un personaje puede tener movimientos propios y un orden para bailarlos. Es
+opcional: sin coreografía baila con `dance`, como siempre. Cada movimiento es una
+tira más, con las mismas reglas que las otras, y se llama `move-NOMBRE.png`:
+
+```
+sprites/gato/
+├── idle.png
+├── move-paso.png
+├── move-giro.png
+└── sprite.toml
+```
+
+```toml
+[moves.paso]
+beats = 2              # la tira completa dura 2 golpes; sin esto, 1
+
+[moves.giro]
+beats = 4
+
+[choreo]
+steps = ["paso x4", "giro", "paso x2", "giro"]
+```
+
+- **Pasos:** cada uno es el nombre de un movimiento, solo o con las veces que se
+  repite (`x1` a `x64`). Al terminar el último vuelve al primero. Ese ejemplo
+  dura 20 golpes.
+- **Límites:** 16 movimientos de 1 a 64 golpes y 256 pasos. Todas las tiras de
+  movimientos juntas ocupan como mucho 16 MB en memoria. Los nombres llevan
+  letras minúsculas sin acento, números, `-` y `_`.
+- **Cuándo se ve:** mientras suena música, en lugar de `dance` y también de
+  `sing`: con letra en el escenario, el personaje sigue la coreografía y el
+  cuadro muestra las palabras. Un movimiento puede tener la boca abierta. Los
+  otros estados no cambian.
+- **Errores:** si algo está mal, el personaje se carga sin la coreografía y baila
+  con `dance`. El aviso, también en `art check`, dice qué corregir.
+
+El baile sigue la posición en la canción: la pausa lo detiene en el paso y al
+saltar a otra parte va al paso que le toca. El tempo se calcula escuchando la
+canción, con estos límites:
+
+- Los primeros segundos, hasta reconocer el tempo, van a 120 golpes por minuto.
+  Después se acomoda de a poco, sin saltos. Con las animaciones reducidas va
+  siempre a ese ritmo si no había reconocido otro.
+- Al volver a una parte ya escuchada después de eso, el paso es el mismo. En una
+  parte todavía no escuchada se estima con el último tempo.
+- Lo aprendido dura mientras suena esa entrada de la cola. Otra vez que se
+  escuche, la misma parte puede caer en otro paso.
+- El tempo se busca entre 75 y 150 golpes por minuto: una canción más lenta se
+  baila al doble y una más rápida, a la mitad. Con ritmos muy sincopados o sin
+  batería puede quedar a contratiempo o en otro tempo, siempre parejo.
+
 ## Escenas
 
 También alcanza un solo PNG: `scenes/castillo.png`. La lluvia, la nieve o las

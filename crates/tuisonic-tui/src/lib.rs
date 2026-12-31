@@ -546,6 +546,7 @@ impl Shell {
         let mood = self.mood();
         pace.dirty |= mood != self.scenery.mood;
         self.scenery.mood = mood;
+        self.scenery.follow(&self.state.status);
 
         let sound = playing || self.analyser.active();
         let stage = self.hits.stage;
