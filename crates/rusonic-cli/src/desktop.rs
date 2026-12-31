@@ -2,10 +2,10 @@
 
 use std::sync::mpsc::Receiver;
 
-use acli_app::{Action, State};
-use acli_desktop::{MediaCommand, MediaControls, NowPlaying, Status};
-use acli_domain::PlayState;
-use acli_tui::Remote;
+use rusonic_cli_app::{Action, State};
+use rusonic_cli_desktop::{MediaCommand, MediaControls, NowPlaying, Status};
+use rusonic_cli_domain::PlayState;
+use rusonic_cli_tui::Remote;
 
 /// Where the player state is published.
 pub(crate) trait Publish {

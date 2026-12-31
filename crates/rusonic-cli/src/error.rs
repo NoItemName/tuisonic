@@ -3,9 +3,9 @@
 use std::error::Error as StdError;
 use std::fmt::Write;
 
-use acli_config::ConfigError;
-use acli_domain::{Lang, SourceError, cause as cause_line};
-use acli_player::PlayerError;
+use rusonic_cli_config::ConfigError;
+use rusonic_cli_domain::{Lang, SourceError, cause as cause_line};
+use rusonic_cli_player::PlayerError;
 
 /// Any error, with its causes.
 pub(crate) type Error = Box<dyn StdError + Send + Sync>;

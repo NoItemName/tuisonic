@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use acli_domain::{Song, SongId};
+use rusonic_cli_domain::{Song, SongId};
 
 use super::*;
 

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use acli_domain::Lang;
+use rusonic_cli_domain::Lang;
 use tempfile::TempDir;
 
 use super::{Action, run};

@@ -12,14 +12,14 @@ description = "Terminal music client for Subsonic-compatible servers."
 workspace = true
 
 [dependencies]
-acli-app.workspace = true
-acli-art.workspace = true
-acli-config.workspace = true
-acli-desktop.workspace = true
-acli-domain.workspace = true
-acli-player.workspace = true
-acli-subsonic.workspace = true
-acli-tui.workspace = true
+rusonic-cli-app.workspace = true
+rusonic-cli-art.workspace = true
+rusonic-cli-config.workspace = true
+rusonic-cli-desktop.workspace = true
+rusonic-cli-domain.workspace = true
+rusonic-cli-player.workspace = true
+rusonic-cli-subsonic.workspace = true
+rusonic-cli-tui.workspace = true
 clap.workspace = true
 secrecy = "0.10"
 serde_json = "1"

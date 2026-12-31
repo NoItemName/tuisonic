@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use acli_domain::{Lang, Text};
+use rusonic_cli_domain::{Lang, Text};
 use serde_json::{Value, json};
 
 use crate::control::{Call, Reply};

@@ -15,11 +15,11 @@ use std::io::{ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use acli_config::{Config, Preferences};
-use acli_desktop::MediaControls;
-use acli_domain::{Lang, Player, Text, no_keyring};
-use acli_player::NativePlayer;
-use acli_tui::{Remote, Screen};
+use rusonic_cli_config::{Config, Preferences};
+use rusonic_cli_desktop::MediaControls;
+use rusonic_cli_domain::{Lang, Player, Text, no_keyring};
+use rusonic_cli_player::NativePlayer;
+use rusonic_cli_tui::{Remote, Screen};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use secrecy::SecretString;
 
@@ -72,7 +72,7 @@ fn command_line(lang: Lang) -> Cli {
 
 fn main() -> ExitCode {
     // Before anything reads the config, state or data folders.
-    acli_config::migrate_legacy_dirs();
+    rusonic_cli_config::migrate_legacy_dirs();
     // A broken configuration is reported later, by whoever needs it.
     let configured = Config::load().ok().and_then(|config| config.language());
     let env = |name: &str| std::env::var(name).ok();
@@ -102,7 +102,7 @@ fn run(cli: Cli, lang: Lang) -> Result<()> {
     // Reads the art folder only: no server, password or sound either.
     if let Some(Command::Art { action }) = &cli.command {
         let mut out = std::io::stdout().lock();
-        return art::run(action, acli_config::data_dir(), lang, &mut out);
+        return art::run(action, rusonic_cli_config::data_dir(), lang, &mut out);
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -153,7 +153,7 @@ fn interface(
     if let Some(warning) = warning {
         eprintln!("{}", warning.message(lang));
     }
-    let (themes, problems) = acli_config::load_themes();
+    let (themes, problems) = rusonic_cli_config::load_themes();
     let mut warnings: Vec<_> = problems.iter().map(|p| p.message(lang)).collect();
     let mut screen = Screen::open(lang)?;
     // Told after the screen is given back.
@@ -216,11 +216,11 @@ fn interface(
         &Config::load().unwrap_or_default(),
         player.status().volume,
         std::env::var_os("NO_MOTION"),
-        acli_config::data_dir(),
+        rusonic_cli_config::data_dir(),
         // Failing to remember is not worth interrupting the music.
         |preferences| drop(preferences.save()),
     );
-    let (queue, unreadable) = queue_file::memory(acli_config::state_dir(), account);
+    let (queue, unreadable) = queue_file::memory(rusonic_cli_config::state_dir(), account);
     if unreadable {
         warnings.push(Text::QueueUnreadable.get(lang).to_owned());
     }
@@ -248,7 +248,7 @@ fn read_password(prompt: &str, lang: Lang) -> Result<SecretString> {
     if !std::io::stdin().is_terminal() {
         bail!("{}", Text::MissingPassword.get(lang));
     }
-    match acli_tui::read_hidden(prompt) {
+    match rusonic_cli_tui::read_hidden(prompt) {
         Err(error) if error.kind() == ErrorKind::Interrupted => {
             bail!("{}", Text::Cancelled.get(lang))
         }

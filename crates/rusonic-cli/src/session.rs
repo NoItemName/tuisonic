@@ -4,13 +4,13 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use acli_config::{Config, ConfigError, Server};
-use acli_domain::{
+use rusonic_cli_config::{Config, ConfigError, Server};
+use rusonic_cli_domain::{
     Lang, MusicSource, Reason, SourceError, Text, could_not_connect, missing_value, no_keyring,
     password_prompt,
 };
-use acli_subsonic::{SubsonicSource, Transcoding};
-use acli_tui::{Attempt, Credentials, Field, Prompt, Refusal};
+use rusonic_cli_subsonic::{SubsonicSource, Transcoding};
+use rusonic_cli_tui::{Attempt, Credentials, Field, Prompt, Refusal};
 use secrecy::SecretString;
 use tokio::runtime::Runtime;
 
@@ -49,15 +49,15 @@ impl Profile for System {
     }
 
     fn find_password(&self, server: &Server) -> Result<Option<SecretString>, ConfigError> {
-        acli_config::find_password(server)
+        rusonic_cli_config::find_password(server)
     }
 
     fn store_password(&self, server: &Server, password: &SecretString) -> Result<(), ConfigError> {
-        acli_config::store_password(server, password)
+        rusonic_cli_config::store_password(server, password)
     }
 
     fn forget_password(&self, server: &Server) -> Result<(), ConfigError> {
-        acli_config::forget_password(server)
+        rusonic_cli_config::forget_password(server)
     }
 }
 

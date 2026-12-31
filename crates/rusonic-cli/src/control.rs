@@ -15,12 +15,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use acli_app::{Action, Load, State};
-use acli_domain::{
+use rusonic_cli_app::{Action, Load, State};
+use rusonic_cli_domain::{
     Lang, PlayState, SearchResults, SongId, Text, no_such_scene, no_such_theme, playback_failed,
     search_failed,
 };
-use acli_tui::Remote;
+use rusonic_cli_tui::Remote;
 use serde_json::{Value, json};
 
 const SOCKET: &str = "rusonic-cli.sock";
@@ -158,7 +158,7 @@ pub(crate) fn places(runtime: Option<PathBuf>, state: Option<PathBuf>) -> Vec<Pl
 /// The places for this user.
 pub(crate) fn user_places() -> Vec<Place> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    places(runtime, acli_config::state_dir())
+    places(runtime, rusonic_cli_config::state_dir())
 }
 
 struct Request {

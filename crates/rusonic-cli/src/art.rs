@@ -4,8 +4,8 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use acli_art::{Kind, Stage};
-use acli_domain::{Lang, Text, art_check_ok, art_problems, no_such_art};
+use rusonic_cli_art::{Kind, Stage};
+use rusonic_cli_domain::{Lang, Text, art_check_ok, art_problems, no_such_art};
 use clap::Subcommand;
 
 use crate::error::{Result, bail};
@@ -78,7 +78,7 @@ fn check(folder: Option<PathBuf>, lang: Lang, out: &mut impl Write) -> Result<()
     if !root.is_dir() {
         bail!("{}: {}", root.display(), Text::NoSuchFolder.get(lang));
     }
-    let checked = acli_art::check(&root, lang);
+    let checked = rusonic_cli_art::check(&root, lang);
     warn(&checked.warnings, lang, out)?;
     if !checked.warnings.is_empty() {
         bail!("{}", art_problems(lang, checked.warnings.len()));
@@ -91,7 +91,7 @@ fn check(folder: Option<PathBuf>, lang: Lang, out: &mut impl Write) -> Result<()
 
 fn preview(name: &str, personal: Option<&Path>, lang: Lang, out: &mut impl Write) -> Result<()> {
     let (mut stage, warnings) = Stage::load(personal, lang);
-    let Some(picture) = acli_art::preview(&mut stage, name, PREVIEW_SIZE) else {
+    let Some(picture) = rusonic_cli_art::preview(&mut stage, name, PREVIEW_SIZE) else {
         bail!("{}", no_such_art(lang, name));
     };
     warn(&warnings, lang, out)?;

@@ -1,7 +1,7 @@
 use std::os::unix::fs::MetadataExt;
 
-use acli_app::{Items, Msg, Repeat, Request as Fetch, Section, update};
-use acli_domain::{
+use rusonic_cli_app::{Items, Msg, Repeat, Request as Fetch, Section, update};
+use rusonic_cli_domain::{
     Album, AlbumId, Artist, ArtistId, PlayerEvent, PlayerStatus, Reason, SearchResults, Song,
     SongId,
 };
@@ -32,7 +32,7 @@ fn song(n: u32) -> Song {
 #[test]
 fn a_restored_queue_is_told_as_paused_and_play_pause_starts_it() {
     let mut start = state();
-    start.restore_queue(&acli_app::Snapshot {
+    start.restore_queue(&rusonic_cli_app::Snapshot {
         songs: vec![song(1), song(2)].into(),
         order: [0, 1].into(),
         current: Some(1),

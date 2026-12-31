@@ -11,9 +11,9 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use acli_app::Snapshot;
-use acli_domain::{AlbumId, ArtistId, CoverId, MAX_RATING, Mark, ReplayGain, Song, SongId};
-use acli_tui::QueueMemory;
+use rusonic_cli_app::Snapshot;
+use rusonic_cli_domain::{AlbumId, ArtistId, CoverId, MAX_RATING, Mark, ReplayGain, Song, SongId};
+use rusonic_cli_tui::QueueMemory;
 use serde_json::{Value, json};
 
 use crate::saved::without_credentials;

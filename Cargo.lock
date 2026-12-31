@@ -3,107 +3,6 @@
 version = 4
 
 [[package]]
-name = "acli-app"
-version = "0.1.0"
-dependencies = [
- "acli-domain",
-]
-
-[[package]]
-name = "acli-art"
-version = "0.1.0"
-dependencies = [
- "acli-domain",
- "image",
- "ratatui",
- "serde",
- "tempfile",
- "toml",
-]
-
-[[package]]
-name = "acli-config"
-version = "0.1.0"
-dependencies = [
- "acli-domain",
- "keyring",
- "secrecy",
- "serde",
- "tempfile",
- "thiserror 2.0.24",
- "toml",
- "toml_edit",
-]
-
-[[package]]
-name = "acli-desktop"
-version = "0.1.0"
-dependencies = [
- "tempfile",
- "zbus",
-]
-
-[[package]]
-name = "acli-domain"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "acli-player"
-version = "0.1.0"
-dependencies = [
- "acli-domain",
- "cpal",
- "reqwest",
- "rtrb",
- "rubato",
- "symphonia",
- "symphonia-opus",
- "tempfile",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "acli-subsonic"
-version = "0.1.0"
-dependencies = [
- "acli-domain",
- "async-trait",
- "futures-util",
- "md-5",
- "quick-xml",
- "rand 0.10.5",
- "reqwest",
- "secrecy",
- "serde_json",
- "thiserror 2.0.24",
- "tokio",
- "url",
- "wiremock",
-]
-
-[[package]]
-name = "acli-tui"
-version = "0.1.0"
-dependencies = [
- "acli-app",
- "acli-art",
- "acli-domain",
- "async-trait",
- "crossterm",
- "image",
- "ratatui",
- "ratatui-image",
- "realfft",
- "secrecy",
- "tempfile",
- "tokio",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3203,20 +3102,121 @@ dependencies = [
 name = "rusonic-cli"
 version = "0.1.0"
 dependencies = [
- "acli-app",
- "acli-art",
- "acli-config",
- "acli-desktop",
- "acli-domain",
- "acli-player",
- "acli-subsonic",
- "acli-tui",
  "clap",
+ "rusonic-cli-app",
+ "rusonic-cli-art",
+ "rusonic-cli-config",
+ "rusonic-cli-desktop",
+ "rusonic-cli-domain",
+ "rusonic-cli-player",
+ "rusonic-cli-subsonic",
+ "rusonic-cli-tui",
  "secrecy",
  "serde_json",
  "tempfile",
  "tokio",
  "wiremock",
+]
+
+[[package]]
+name = "rusonic-cli-app"
+version = "0.1.0"
+dependencies = [
+ "rusonic-cli-domain",
+]
+
+[[package]]
+name = "rusonic-cli-art"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "ratatui",
+ "rusonic-cli-domain",
+ "serde",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "rusonic-cli-config"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "rusonic-cli-domain",
+ "secrecy",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.24",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "rusonic-cli-desktop"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "zbus",
+]
+
+[[package]]
+name = "rusonic-cli-domain"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "rusonic-cli-player"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "reqwest",
+ "rtrb",
+ "rubato",
+ "rusonic-cli-domain",
+ "symphonia",
+ "symphonia-opus",
+ "tempfile",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "rusonic-cli-subsonic"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "md-5",
+ "quick-xml",
+ "rand 0.10.5",
+ "reqwest",
+ "rusonic-cli-domain",
+ "secrecy",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "rusonic-cli-tui"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "crossterm",
+ "image",
+ "ratatui",
+ "ratatui-image",
+ "realfft",
+ "rusonic-cli-app",
+ "rusonic-cli-art",
+ "rusonic-cli-domain",
+ "secrecy",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

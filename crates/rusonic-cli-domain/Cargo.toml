@@ -1,0 +1,16 @@
+[package]
+name = "rusonic-cli-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Models and traits shared by every rusonic-cli crate."
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = "0.1"
+thiserror = "2"

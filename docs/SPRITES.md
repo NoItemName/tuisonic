@@ -170,7 +170,7 @@ Para ver los dibujos como imágenes, el ejemplo `render` escribe PNG de vista
 previa:
 
 ```sh
-cargo run --release -p acli-art --example render -- sheets <carpeta>
+cargo run --release -p rusonic-cli-art --example render -- sheets <carpeta>
 ```
 
 Sirve para personajes y para escenas.

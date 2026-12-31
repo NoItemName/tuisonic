@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/NoItemName/airsonic-cli"
+repository = "https://github.com/NoItemName/cli-sonic"
 publish = false
 
 [workspace.lints.rust]
@@ -22,12 +22,12 @@ dbg_macro = "deny"
 todo = "deny"
 
 [workspace.dependencies]
-acli-domain = { path = "crates/acli-domain" }
-acli-subsonic = { path = "crates/acli-subsonic" }
-acli-player = { path = "crates/acli-player" }
-acli-config = { path = "crates/acli-config" }
-acli-desktop = { path = "crates/acli-desktop" }
-acli-app = { path = "crates/acli-app" }
-acli-tui = { path = "crates/acli-tui" }
-acli-art = { path = "crates/acli-art" }
+rusonic-cli-domain = { path = "crates/rusonic-cli-domain" }
+rusonic-cli-subsonic = { path = "crates/rusonic-cli-subsonic" }
+rusonic-cli-player = { path = "crates/rusonic-cli-player" }
+rusonic-cli-config = { path = "crates/rusonic-cli-config" }
+rusonic-cli-desktop = { path = "crates/rusonic-cli-desktop" }
+rusonic-cli-app = { path = "crates/rusonic-cli-app" }
+rusonic-cli-tui = { path = "crates/rusonic-cli-tui" }
+rusonic-cli-art = { path = "crates/rusonic-cli-art" }
 clap = { version = "4.6", features = ["derive"] }

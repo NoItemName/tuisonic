@@ -456,7 +456,7 @@ fn an_attempt_says_which_field_to_correct() {
 
     let right = accepting(&runtime);
     let asked = Some(Transcoding {
-        format: acli_domain::Format::Opus,
+        format: rusonic_cli_domain::Format::Opus,
         max_bit_rate: None,
     });
     let done = runtime.block_on(attempt(entered(&right.uri(), "ana"), asked, Lang::En));
@@ -505,9 +505,9 @@ fn an_accepted_login_is_kept_as_login_keeps_it() {
     assert!(profile.stored.borrow().is_empty());
 }
 
-fn song() -> acli_domain::Song {
-    acli_domain::Song {
-        id: acli_domain::SongId("1".into()),
+fn song() -> rusonic_cli_domain::Song {
+    rusonic_cli_domain::Song {
+        id: rusonic_cli_domain::SongId("1".into()),
         title: "Uno".into(),
         artist: None,
         album: None,
@@ -519,7 +519,7 @@ fn song() -> acli_domain::Song {
         duration: None,
         suffix: Some("flac".into()),
         bit_rate: None,
-        replay_gain: acli_domain::ReplayGain::default(),
+        replay_gain: rusonic_cli_domain::ReplayGain::default(),
         artist_id: None,
         mark: Default::default(),
     }

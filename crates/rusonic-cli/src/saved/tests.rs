@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use acli_domain::{Browse, GainMode};
+use rusonic_cli_domain::{Browse, GainMode};
 
 use super::*;
 
@@ -21,7 +21,7 @@ fn nothing_saved_means_the_defaults_and_the_player_volume() {
 #[test]
 fn replaygain_comes_from_the_file_until_one_is_chosen() {
     let config = Config {
-        playback: Some(acli_config::Playback {
+        playback: Some(rusonic_cli_config::Playback {
             replaygain: Some("album".to_owned()),
             ..Default::default()
         }),

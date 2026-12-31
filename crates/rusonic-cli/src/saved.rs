@@ -3,10 +3,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use acli_app::{Motion, Repeat, Settings, Viz};
-use acli_config::{Config, Preferences};
-use acli_domain::{Browse, GainMode, Lang};
-use acli_tui::{About, Keymap, Memory};
+use rusonic_cli_app::{Motion, Repeat, Settings, Viz};
+use rusonic_cli_config::{Config, Preferences};
+use rusonic_cli_domain::{Browse, GainMode, Lang};
+use rusonic_cli_tui::{About, Keymap, Memory};
 
 use crate::error::Result;
 
