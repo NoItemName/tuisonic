@@ -1,0 +1,30 @@
+[package]
+name = "tuisonic-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Terminal UI: views, widgets, themes and key bindings."
+
+[lints]
+workspace = true
+
+[dependencies]
+tuisonic-app.workspace = true
+tuisonic-art.workspace = true
+tuisonic-domain.workspace = true
+crossterm = "0.29"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+ratatui = "0.30"
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
+realfft = "3"
+secrecy = "0.10"
+tokio = { version = "1", features = ["rt", "sync"] }
+
+[dev-dependencies]
+async-trait = "0.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }

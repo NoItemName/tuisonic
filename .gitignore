@@ -82,7 +82,7 @@ secrets.*
 !/crates/**/src/**/secret.rs
 !/crates/**/src/**/secrets.rs
 
-# --- Real rusonic-cli configuration ------------------------------------
+# --- Real tuisonic configuration ------------------------------------
 # Holds server addresses and user names. Only examples are committed.
 /config.toml
 /config.local.toml

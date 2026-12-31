@@ -1,0 +1,15 @@
+[package]
+name = "tuisonic-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Application state, messages, effects and queue. No ratatui."
+
+[lints]
+workspace = true
+
+[dependencies]
+tuisonic-domain.workspace = true

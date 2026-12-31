@@ -64,12 +64,12 @@ Debian o Ubuntu, `alsa-lib` en Arch), `pkg-config` y un compilador de C.
 cargo build --release
 ```
 
-El binario queda en `target/release/rusonic-cli`.
+El binario queda en `target/release/tuisonic`.
 
 ## Primer uso
 
 ```sh
-rusonic-cli
+tuisonic
 ```
 
 La primera vez se abre una pantalla para escribir el servidor
@@ -79,14 +79,14 @@ conexión en curso o sale; también se puede pegar y usar el mouse. Si algo fall
 (dirección inválida, sin red, contraseña rechazada), lo dice ahí mismo y se
 puede reintentar. Al conectar sigue directo a la biblioteca.
 
-La misma pantalla aparece con `rusonic-cli login`, para cambiar esos datos, y
+La misma pantalla aparece con `tuisonic login`, para cambiar esos datos, y
 al abrir el programa cuando falta la contraseña o el servidor la rechaza, con el
-servidor y el usuario ya escritos. `rusonic-cli logout` borra la contraseña
+servidor y el usuario ya escritos. `tuisonic logout` borra la contraseña
 guardada. La contraseña queda en el llavero del sistema; si no hay llavero vale
 solo para esa vez y no se guarda en ningún archivo. Sin una terminal
 interactiva (entrada o salida redirigida) los datos se piden por consola.
 
-La configuración vive en `~/.config/rusonic-cli/config.toml`:
+La configuración vive en `~/.config/tuisonic/config.toml`:
 
 ```toml
 [server]
@@ -95,15 +95,9 @@ username = "usuario"
 password_command = ["pass", "show", "airsonic"]
 ```
 
-Si usabas la versión anterior con el nombre `airsonic-cli`, al arrancar se copian
-sus carpetas de configuración, datos y estado a las de `rusonic-cli`; la
-contraseña guardada en el llavero se copia la primera vez que se usa. La carpeta
-antigua se queda donde estaba, y nunca se sobrescribe un archivo que ya exista en
-la nueva.
-
-La contraseña se busca en este orden: variable `AIRSONIC_PASSWORD`,
+La contraseña se busca en este orden: variable `TUISONIC_PASSWORD`,
 `password_command`, llavero del sistema y, por último, la pantalla de inicio de
-sesión. Las variables `AIRSONIC_URL` y `AIRSONIC_USER` reemplazan los valores del
+sesión. Las variables `TUISONIC_URL` y `TUISONIC_USER` reemplazan los valores del
 archivo.
 
 La tabla `[playback]`, opcional, cambia cómo se piden y a qué nivel suenan las
@@ -133,7 +127,7 @@ el scrobbling apagado. Si el servidor lo rechaza, se avisa una vez y la música
 sigue.
 
 La cola se guarda en esta máquina, no en el servidor:
-`~/.local/state/rusonic-cli/queue.json` (permisos 0600), con las canciones, el
+`~/.local/state/tuisonic/queue.json` (permisos 0600), con las canciones, el
 tema actual, la posición y el orden de la mezcla, sin contraseñas ni direcciones
 firmadas. Los favoritos y puntajes que guarda pueden quedar viejos si se
 cambiaron desde otro cliente. Se escribe al cambiar la cola, cada 15 segundos mientras suena y al
@@ -149,7 +143,7 @@ propias claves, así que los comentarios se conservan. Si quedaba un
 El tema de colores se elige en el panel de ajustes (`o`) o con
 `theme = "nombre"` dentro de `[state]`. Vienen `mocha` (el de siempre), `latte`
 (claro) y `high-contrast`. Para agregar otros, poné archivos `.toml` en
-`~/.config/rusonic-cli/themes/`; se leen al arrancar, y uno con el nombre de un
+`~/.config/tuisonic/themes/`; se leen al arrancar, y uno con el nombre de un
 tema incluido lo reemplaza:
 
 ```toml
@@ -298,13 +292,13 @@ de inicio de sesión y `Esc` para cerrar la ayuda y la paleta no cambian.
 
 ## Arte personal
 
-Los personajes y escenas propios van en `~/.local/share/rusonic-cli/`
+Los personajes y escenas propios van en `~/.local/share/tuisonic/`
 (`sprites/` y `scenes/`). Formato en [docs/SPRITES.md](docs/SPRITES.md).
 
 ```sh
-rusonic-cli art list              # personajes y escenas, integrados y propios
-rusonic-cli art check [CARPETA]   # valida los PNG y sus datos; sin carpeta, la tuya
-rusonic-cli art preview NOMBRE    # dibuja el primer cuadro en la terminal
+tuisonic art list              # personajes y escenas, integrados y propios
+tuisonic art check [CARPETA]   # valida los PNG y sus datos; sin carpeta, la tuya
+tuisonic art preview NOMBRE    # dibuja el primer cuadro en la terminal
 ```
 
 `art check` sale con código distinto de 0 si hay problemas. Ninguno de los tres
@@ -312,12 +306,12 @@ pide servidor, contraseña ni audio.
 
 ## Control por D-Bus
 
-En Linux el programa se publica como `org.mpris.MediaPlayer2.rusonic_cli`:
+En Linux el programa se publica como `org.mpris.MediaPlayer2.tuisonic`:
 
 ```sh
-playerctl --player=rusonic_cli play-pause
-playerctl --player=rusonic_cli volume 0.05+
-playerctl --player=rusonic_cli volume 0.05-
+playerctl --player=tuisonic play-pause
+playerctl --player=tuisonic volume 0.05+
+playerctl --player=tuisonic volume 0.05-
 ```
 
 El volumen es el del programa, no el del sistema. Por D-Bus todavía no hay
@@ -325,12 +319,12 @@ carátula, mezcla ni repetición.
 
 ## Control por un agente (MCP)
 
-`rusonic-cli mcp` es un servidor MCP por stdio para que un agente controle el
+`tuisonic mcp` es un servidor MCP por stdio para que un agente controle el
 programa **mientras está abierto**: qué suena, pausa, siguiente y anterior,
 búsqueda, reproducir un resultado, volumen, tema y escena. En Claude Code:
 
 ```sh
-claude mcp add rusonic -- rusonic-cli mcp
+claude mcp add rusonic -- tuisonic mcp
 ```
 
 En opencode, en `~/.config/opencode/opencode.json` o en el `opencode.json` de un
@@ -342,7 +336,7 @@ proyecto:
   "mcp": {
     "rusonic": {
       "type": "local",
-      "command": ["rusonic-cli", "mcp"],
+      "command": ["tuisonic", "mcp"],
       "enabled": true,
       "timeout": 50000
     }
@@ -370,8 +364,8 @@ se pudo confirmar, lo dice y la marca como error; el pedido puede haberse
 aplicado igual, o aplicarse más tarde.
 
 Habla con la interfaz por un socket Unix privado (permisos 0600),
-`$XDG_RUNTIME_DIR/rusonic-cli.sock`, o dentro de
-`~/.local/state/rusonic-cli/` si no hay carpeta de ejecución. Si hay dos
+`$XDG_RUNTIME_DIR/tuisonic.sock`, o dentro de
+`~/.local/state/tuisonic/` si no hay carpeta de ejecución. Si hay dos
 instancias abiertas, responde la primera.
 
 ## Desarrollo
@@ -405,7 +399,7 @@ cargo deny check   # requiere cargo-deny
 
 ## Créditos
 
-rusonic-cli se apoya en el trabajo de otras personas. Entre las bibliotecas
+tuisonic se apoya en el trabajo de otras personas. Entre las bibliotecas
 que usa están:
 
 | Biblioteca | Para qué | Licencia |

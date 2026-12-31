@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tuisonic: terminal music client written in Rust (Subsonic)</title>
+  <meta name="description" content="tuisonic is a terminal music client written in Rust. It connects to Subsonic, Airsonic and rusonic servers and plays FLAC, MP3, Ogg, Opus and more.">
+  <link rel="canonical" href="https://noitemname.github.io/tuisonic/en/">
+  <link rel="alternate" hreflang="es" href="https://noitemname.github.io/tuisonic/">
+  <link rel="alternate" hreflang="en" href="https://noitemname.github.io/tuisonic/en/">
+  <link rel="alternate" hreflang="x-default" href="https://noitemname.github.io/tuisonic/">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#14161c">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="tuisonic">
+  <meta property="og:title" content="tuisonic: terminal music client written in Rust">
+  <meta property="og:description" content="Terminal music client written in Rust for Subsonic, Airsonic and rusonic servers.">
+  <meta property="og:url" content="https://noitemname.github.io/tuisonic/en/">
+  <meta property="og:locale" content="en_US">
+
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="tuisonic: terminal music client written in Rust">
+  <meta name="twitter:description" content="Terminal music client written in Rust for Subsonic servers.">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "tuisonic",
+    "description": "Terminal music client written in Rust that connects to servers compatible with the Subsonic API.",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "Linux",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "url": "https://noitemname.github.io/tuisonic/en/",
+    "codeRepository": "https://github.com/NoItemName/tuisonic",
+    "programmingLanguage": "Rust",
+    "inLanguage": "en",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #14161c;
+      --fg: #e8e6e3;
+      --muted: #9aa0ab;
+      --accent: #f2a65a;
+      --code: #1e2129;
+      --max: 760px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+    }
+    main { max-width: var(--max); margin: 0 auto; padding: 48px 20px 64px; }
+    h1 { font-size: 2.2rem; margin: 0 0 8px; line-height: 1.2; }
+    h2 { font-size: 1.4rem; margin: 40px 0 12px; color: var(--accent); }
+    p.lead { font-size: 1.15rem; color: var(--muted); margin: 0 0 24px; }
+    a { color: var(--accent); }
+    ul { padding-left: 22px; }
+    li { margin: 6px 0; }
+    code, pre {
+      font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+      background: var(--code);
+      border-radius: 6px;
+    }
+    code { padding: 2px 6px; font-size: 0.92em; }
+    pre { padding: 14px 16px; overflow-x: auto; }
+    pre code { padding: 0; }
+    .note {
+      border-left: 3px solid var(--accent);
+      padding: 10px 16px;
+      background: var(--code);
+      border-radius: 4px;
+      color: var(--muted);
+    }
+    .buttons { display: flex; gap: 12px; flex-wrap: wrap; margin: 24px 0; }
+    .buttons a {
+      text-decoration: none;
+      border: 1px solid var(--accent);
+      padding: 8px 16px;
+      border-radius: 6px;
+    }
+    .buttons a.primary { background: var(--accent); color: #14161c; font-weight: 600; }
+    footer { margin-top: 56px; color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>tuisonic</h1>
+    <p class="lead">A terminal music client written in Rust. It connects to your Subsonic server and plays the audio itself.</p>
+    <nav class="buttons" aria-label="Main links">
+      <a class="primary" href="https://github.com/NoItemName/tuisonic">View the code on GitHub</a>
+      <a href="#install">How to install</a>
+      <a href="../">Español</a>
+    </nav>
+  </header>
+
+  <p class="note">This project was developed with heavy assistance from AI (Claude, by Anthropic). Before using it seriously, review the code and run the tests.</p>
+
+  <section>
+    <h2>Features</h2>
+    <ul>
+      <li>Plays FLAC, MP3, Ogg Vorbis, Opus, AAC/M4A, ALAC and WAV, with gapless playback between tracks.</li>
+      <li>Shows the real album cover using terminal graphics (Kitty, Sixel, iTerm2) or half-block characters.</li>
+      <li>Spectrum, mirrored bars and oscilloscope visualizers.</li>
+      <li>The track's waveform doubles as the progress bar.</li>
+      <li>Media control over MPRIS (D-Bus): play, pause, next, previous, position and volume.</li>
+      <li>Always-visible search that updates as you type.</li>
+      <li>Favorites, ratings and playlist editing stored on the server.</li>
+      <li>Full-screen lyrics, following along when the track has timestamps.</li>
+      <li>Survives network drops of up to about 30 seconds and output device changes.</li>
+      <li>A scene with characters and effects (rain, snow, stars, fireflies) that react to the music.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>What you need</h2>
+    <ul>
+      <li>A server compatible with Subsonic or Airsonic, or <a href="https://github.com/NoItemName/rusonic">rusonic</a>.</li>
+      <li>On Linux: ALSA, or PipeWire with its <code>pipewire-alsa</code> bridge.</li>
+      <li>Optional: a terminal with Kitty, Sixel or iTerm2 graphics to see real cover art.</li>
+    </ul>
+  </section>
+
+  <section id="install">
+    <h2>Build from source</h2>
+    <p>Requirements: Rust 1.90 or newer, ALSA headers (<code>libasound2-dev</code> on Debian or Ubuntu, <code>alsa-lib</code> on Arch), <code>pkg-config</code> and a C compiler.</p>
+<pre><code>git clone https://github.com/NoItemName/tuisonic
+cd tuisonic
+cargo build --release
+./target/release/tuisonic</code></pre>
+    <p>The first time, the app asks for the server address, username and password.</p>
+  </section>
+
+  <section>
+    <h2>Project status</h2>
+    <p>Usable, but early. Tested against rusonic and Airsonic (API 1.15.0). Navidrome has not been tested yet. So far it is only tested on Linux.</p>
+  </section>
+
+  <section>
+    <h2>License</h2>
+    <p>Free software under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL-3.0-or-later</a>.</p>
+  </section>
+
+  <footer>
+    <p>Source: <a href="https://github.com/NoItemName/tuisonic">github.com/NoItemName/tuisonic</a></p>
+  </footer>
+</main>
+</body>
+</html>

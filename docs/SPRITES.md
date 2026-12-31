@@ -1,6 +1,6 @@
 # Guía de pixel art
 
-Cómo dibujar para la biblioteca de rusonic-cli. Este es el formato que lee el
+Cómo dibujar para la biblioteca de arte de tuisonic (crate `tuisonic-art`). Este es el formato que lee el
 programa al arrancar. Hay dos tipos de arte:
 
 - **Personajes:** figuras chicas que reaccionan a la música.
@@ -132,7 +132,7 @@ fps = 4
 | Biblioteca | Personajes | Escenas |
 |---|---|---|
 | Incluida, en este repo | `assets/sprites/` | `assets/scenes/` |
-| Personal, en `~/.local/share/rusonic-cli/` | `sprites/` | `scenes/` |
+| Personal, en `~/.local/share/tuisonic/` | `sprites/` | `scenes/` |
 
 Si hay dos del mismo tipo con el mismo nombre, gana la personal. Los archivos
 editables del programa de dibujo (por ejemplo `.aseprite`) pueden ir en
@@ -146,9 +146,9 @@ omite y el programa muestra por qué, sin cerrarse.
 Para revisar los dibujos sin abrir el programa, el comando `art`:
 
 ```sh
-rusonic-cli art list              # personajes y escenas, integrados y propios
-rusonic-cli art check [CARPETA]   # valida los PNG y sus datos; sin carpeta, la tuya
-rusonic-cli art preview NOMBRE    # dibuja el primer cuadro en la terminal
+tuisonic art list              # personajes y escenas, integrados y propios
+tuisonic art check [CARPETA]   # valida los PNG y sus datos; sin carpeta, la tuya
+tuisonic art preview NOMBRE    # dibuja el primer cuadro en la terminal
 ```
 
 `art check` valida lo que el programa necesita para cargar los dibujos: PNG
@@ -158,7 +158,7 @@ problemas y sale con código distinto de 0 si hay alguno. Ejemplo, con un PNG
 roto:
 
 ```
-$ rusonic-cli art check ~/dibujos
+$ tuisonic art check ~/dibujos
 aviso: /home/ana/dibujos/sprites/roto/idle.png: no es un PNG válido
 Error: 1 archivo(s) con problemas
 ```
@@ -170,7 +170,7 @@ Para ver los dibujos como imágenes, el ejemplo `render` escribe PNG de vista
 previa:
 
 ```sh
-cargo run --release -p rusonic-cli-art --example render -- sheets <carpeta>
+cargo run --release -p tuisonic-art --example render -- sheets <carpeta>
 ```
 
 Sirve para personajes y para escenas.

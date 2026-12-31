@@ -1,0 +1,31 @@
+[package]
+name = "tuisonic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Terminal music client for Subsonic-compatible servers."
+
+[lints]
+workspace = true
+
+[dependencies]
+tuisonic-app.workspace = true
+tuisonic-art.workspace = true
+tuisonic-config.workspace = true
+tuisonic-desktop.workspace = true
+tuisonic-domain.workspace = true
+tuisonic-player.workspace = true
+tuisonic-subsonic.workspace = true
+tuisonic-tui.workspace = true
+clap.workspace = true
+secrecy = "0.10"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+wiremock = "0.6"

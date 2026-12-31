@@ -22,12 +22,12 @@ dbg_macro = "deny"
 todo = "deny"
 
 [workspace.dependencies]
-rusonic-cli-domain = { path = "crates/rusonic-cli-domain" }
-rusonic-cli-subsonic = { path = "crates/rusonic-cli-subsonic" }
-rusonic-cli-player = { path = "crates/rusonic-cli-player" }
-rusonic-cli-config = { path = "crates/rusonic-cli-config" }
-rusonic-cli-desktop = { path = "crates/rusonic-cli-desktop" }
-rusonic-cli-app = { path = "crates/rusonic-cli-app" }
-rusonic-cli-tui = { path = "crates/rusonic-cli-tui" }
-rusonic-cli-art = { path = "crates/rusonic-cli-art" }
+tuisonic-domain = { path = "crates/tuisonic-domain" }
+tuisonic-subsonic = { path = "crates/tuisonic-subsonic" }
+tuisonic-player = { path = "crates/tuisonic-player" }
+tuisonic-config = { path = "crates/tuisonic-config" }
+tuisonic-desktop = { path = "crates/tuisonic-desktop" }
+tuisonic-app = { path = "crates/tuisonic-app" }
+tuisonic-tui = { path = "crates/tuisonic-tui" }
+tuisonic-art = { path = "crates/tuisonic-art" }
 clap = { version = "4.6", features = ["derive"] }
