@@ -235,6 +235,28 @@ fn a_small_scene_grows_to_fill_the_height_with_its_character() {
     assert_eq!(bg(&buf, 6, 3), GREEN_RGB);
 }
 
+#[test]
+fn a_figure_snaps_to_the_largest_whole_multiple_that_fits() {
+    let src = (4, 4);
+    // Scene at 2.5 times: the 10 × 10 target becomes 2 × 2 blocks, 8 × 8.
+    assert_eq!(figure_size(src, (5, 2), (100, 100)), (8, 8));
+    // Exactly 3 times: whole already.
+    assert_eq!(figure_size(src, (3, 1), (100, 100)), (12, 12));
+    // 3 times, but only 10 × 10 fits: the largest whole factor, 2, is used.
+    assert_eq!(figure_size(src, (3, 1), (10, 10)), (8, 8));
+    // Between 1 and 2 times: the source size, the rest of the room stays empty.
+    assert_eq!(figure_size(src, (3, 2), (100, 100)), (4, 4));
+}
+
+#[test]
+fn a_figure_smaller_than_its_source_keeps_its_fractional_size() {
+    // Half size: no whole factor, so the 2 × 2 target stays as it is.
+    assert_eq!(figure_size((4, 4), (1, 2), (100, 100)), (2, 2));
+    // Uneven targets snap each axis by the same factor, the smaller one.
+    assert_eq!(figure_size((6, 4), (5, 4), (100, 100)), (6, 4));
+    assert_eq!(figure_size((6, 4), (2, 1), (100, 100)), (12, 8));
+}
+
 /// A clear scene as tall as a canvas of `height` rows, so figures keep their
 /// full size.
 fn unscaled(root: &std::path::Path, height: u32) {

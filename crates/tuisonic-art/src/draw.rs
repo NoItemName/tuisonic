@@ -133,17 +133,22 @@ pub(crate) struct Bounds {
 pub(crate) type Figures = Cache<(String, Mood, u32, u32), Anim>;
 
 /// The size of a `w` × `h` figure scaled by `scale` and then, keeping its
-/// aspect ratio, shrunk to fit `room`.
+/// aspect ratio, shrunk to fit `room`. When that size is at least the source
+/// size, it is snapped down to the largest whole multiple of the source that
+/// fits, so every pixel stays a block of the same size on screen. Smaller
+/// sizes are kept as they are.
 fn figure_size((w, h): (u32, u32), scale: (u32, u32), room: (u32, u32)) -> (u32, u32) {
     let by = |v: u32| (v * scale.0 + scale.1 / 2) / scale.1.max(1);
-    let (w, h) = (by(w).max(1), by(h).max(1));
-    if w <= room.0 && h <= room.1 {
-        (w, h)
-    } else if u64::from(w) * u64::from(room.1) > u64::from(h) * u64::from(room.0) {
-        (room.0, (h * room.0 / w).max(1))
+    let (tw, th) = (by(w).max(1), by(h).max(1));
+    let (tw, th) = if tw <= room.0 && th <= room.1 {
+        (tw, th)
+    } else if u64::from(tw) * u64::from(room.1) > u64::from(th) * u64::from(room.0) {
+        (room.0, (th * room.0 / tw).max(1))
     } else {
-        ((w * room.1 / h).max(1), room.1)
-    }
+        ((tw * room.1 / th).max(1), room.1)
+    };
+    let k = (tw / w.max(1)).min(th / h.max(1));
+    if k >= 1 { (w * k, h * k) } else { (tw, th) }
 }
 
 /// Draws the character inside `bounds`, standing on `ground` when it can, at

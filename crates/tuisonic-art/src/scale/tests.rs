@@ -52,6 +52,48 @@ fn sharp_sampling_keeps_the_colour_that_covers_most() {
 }
 
 #[test]
+fn whole_factors_need_the_same_multiple_on_both_axes() {
+    assert_eq!(integer_factor((2, 2), (6, 6)), Some(3));
+    assert_eq!(integer_factor((3, 4), (3, 4)), Some(1));
+    assert_eq!(integer_factor((2, 2), (6, 4)), None, "uneven");
+    assert_eq!(integer_factor((2, 2), (5, 5)), None, "not a multiple");
+    assert_eq!(integer_factor((4, 4), (2, 2)), None, "shrinking");
+    assert_eq!(integer_factor((4, 4), (0, 0)), None, "nothing left");
+}
+
+#[test]
+fn whole_growth_turns_every_pixel_into_an_exact_block() {
+    // Two by two to four by four: each source pixel fills a 2 × 2 block.
+    let pixel = |x, y| [[RED, GREEN], [CLEAR, RED]][y as usize][x as usize];
+    let k = integer_factor((2, 2), (4, 4)).unwrap();
+    for y in 0..4 {
+        for x in 0..4 {
+            let got = sample_nearest((x, y), k, pixel);
+            assert_eq!(got, pixel(x / 2, y / 2), "{x},{y}");
+        }
+    }
+    // Sharp sampling agrees on whole factors, so the blocks stay exact there too.
+    for y in 0..4 {
+        for x in 0..4 {
+            let sharp = sample_sharp((x, y), (2, 2), (4, 4), pixel);
+            assert_eq!(sharp, pixel(x / 2, y / 2), "{x},{y}");
+        }
+    }
+}
+
+#[test]
+fn fractional_growth_keeps_the_dominant_colour_of_each_area() {
+    // Three to four is not whole. Growing takes the source pixel where each
+    // destination pixel starts, so the green one shows at columns 2 only.
+    let pixel = |x, _| [RED, GREEN, RED][x as usize];
+    assert_eq!(integer_factor((3, 1), (4, 1)), None);
+    let row: Vec<_> = (0..4)
+        .map(|x| sample_sharp((x, 0), (3, 1), (4, 1), pixel))
+        .collect();
+    assert_eq!(row, [RED, RED, GREEN, RED]);
+}
+
+#[test]
 fn the_cache_makes_each_value_once_and_forgets_the_oldest() {
     let mut cache = Cache::<u32, u32>::default();
     let mut made = 0;

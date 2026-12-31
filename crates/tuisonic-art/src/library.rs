@@ -56,7 +56,9 @@ impl Anim {
         self.resampled(width, height, false)
     }
 
-    /// A copy resized without mixing colours, for figures.
+    /// A copy resized without mixing colours, for figures. A whole multiple of
+    /// the size keeps every pixel as an exact block; anything else takes the
+    /// dominant colour of each area.
     pub(crate) fn resized_sharp(&self, width: u32, height: u32) -> Anim {
         self.resampled(width, height, true)
     }
@@ -69,7 +71,10 @@ impl Anim {
                 for x in 0..width {
                     let source = |sx, sy| self.pixel(frame, sx, sy);
                     pixels.push(if sharp {
-                        scale::sample_sharp((x, y), from, to, source)
+                        match scale::integer_factor(from, to) {
+                            Some(k) => scale::sample_nearest((x, y), k, source),
+                            None => scale::sample_sharp((x, y), from, to, source),
+                        }
                     } else {
                         scale::sample((x, y), from, to, source)
                     });
