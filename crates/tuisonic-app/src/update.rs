@@ -961,6 +961,7 @@ fn change_setting(state: &mut State, index: usize, fx: &mut Vec<Effect>) {
         Setting::Sidebar => Action::ToggleSidebar,
         Setting::Stage => Action::ToggleStage,
         Setting::Cover => Action::ToggleCover,
+        Setting::Words => Action::ToggleWords,
         Setting::Viz => Action::CycleViz,
         Setting::Motion => Action::CycleMotion,
         Setting::Browse => Action::ToggleBrowse,
@@ -1332,6 +1333,7 @@ fn action(state: &mut State, action: Action, fx: &mut Vec<Effect>) {
         Action::FullScreen => state.full = !state.full,
         Action::Lyrics => lyrics::toggle(state),
         Action::ToggleCover => state.hide_cover = !state.hide_cover,
+        Action::ToggleWords => state.hide_words = !state.hide_words,
         Action::ToggleBrowse => {
             state.browse = state.browse.toggled();
             state.chosen_browse = Some(state.browse);

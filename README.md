@@ -190,6 +190,7 @@ con `es`, inglés en cualquier otro caso.
 | `x` | Animaciones: completas, reducidas o apagadas |
 | `F` `V` | Pantalla completa |
 | `y` | Mostrar u ocultar la letra en la pantalla completa (o el botón «Letra») |
+| `w` | Mostrar u ocultar en el escenario la línea que se canta |
 | `o` | Ajustes (también con un clic en «⚙ ajustes»): `Enter`, `Espacio` o clic cambian la opción |
 | `Ctrl+P` | Paleta de comandos |
 | `?` `q` | Ayuda / salir |
@@ -205,6 +206,11 @@ píxel por píxel; en las demás terminales y dentro de tmux, con medios bloques
 Las letras con tiempos (servidores OpenSubsonic con `songLyrics`) resaltan la
 línea actual y se desplazan solas; un clic en una línea salta ahí. Las demás se
 piden con `getLyrics` y se desplazan con `j` `k`, `RePág`, `AvPág` o la rueda.
+
+Con el escenario a la vista, la línea que se canta aparece en un cuadro de
+diálogo al pie, si la letra tiene tiempos. La letra se pide una vez por canción,
+cuando empieza a sonar; con el cuadro apagado (`w`) solo se pide al abrirla. Si
+no hay letra, o el escenario tiene menos de 15 filas, no aparece nada.
 
 ### Carpetas
 
@@ -280,7 +286,7 @@ Las acciones son `up`, `down`, `top`, `bottom`, `page_up`, `page_down`,
 `playlist_new`, `playlist_rename`, `playlist_delete`, `playlist_remove`,
 `move_up`, `move_down`, `search`, `toggle_library`, `toggle_stage`,
 `ambient`, `gallery`, `shuffle_art`, `visualiser`, `full_screen`, `motion`,
-`toggle_cover`, `lyrics`, `toggle_browse`, `scan_library`, `settings`, `command_palette`,
+`toggle_cover`, `lyrics`, `toggle_words`, `toggle_browse`, `scan_library`, `settings`, `command_palette`,
 `help` y `quit`.
 
 Una tecla es un carácter (`x`, `X`, `?`) o `Space`, `Enter`, `Esc`, `Tab`,

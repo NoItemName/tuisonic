@@ -27,6 +27,8 @@ pub struct Preferences {
     pub stage: Option<bool>,
     /// Cover visible.
     pub cover: Option<bool>,
+    /// Words being sung visible on the stage.
+    pub words: Option<bool>,
     /// Visualiser name.
     pub visualiser: Option<String>,
     /// Animation level name.
@@ -78,6 +80,7 @@ impl Preferences {
             library: flag("library"),
             stage: flag("stage"),
             cover: flag("cover"),
+            words: flag("words"),
             visualiser: text("visualiser"),
             animations: text("animations"),
             character: text("character"),
@@ -98,7 +101,7 @@ impl Preferences {
     }
 
     /// Every key of the table and the value to write under it.
-    fn entries(&self) -> [(&'static str, Option<Value>); 15] {
+    fn entries(&self) -> [(&'static str, Option<Value>); 16] {
         let flag = |value: Option<bool>| value.map(Value::from);
         let text = |value: &Option<String>| value.as_deref().map(Value::from);
         [
@@ -108,6 +111,7 @@ impl Preferences {
             ("library", flag(self.library)),
             ("stage", flag(self.stage)),
             ("cover", flag(self.cover)),
+            ("words", flag(self.words)),
             ("visualiser", text(&self.visualiser)),
             ("animations", text(&self.animations)),
             ("character", text(&self.character)),

@@ -116,6 +116,8 @@ pub enum Setting {
     Stage,
     /// The cover.
     Cover,
+    /// The words being sung, on the stage.
+    Words,
     /// Visualiser mode.
     Viz,
     /// Animation level.
@@ -132,7 +134,7 @@ pub enum Setting {
 
 impl Setting {
     /// All settings in display order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Volume,
         Self::Shuffle,
         Self::Repeat,
@@ -141,6 +143,7 @@ impl Setting {
         Self::Sidebar,
         Self::Stage,
         Self::Cover,
+        Self::Words,
         Self::Viz,
         Self::Motion,
         Self::Character,
@@ -227,6 +230,8 @@ pub enum Action {
     Lyrics,
     /// Show or hide the cover.
     ToggleCover,
+    /// Show or hide the words being sung on the stage.
+    ToggleWords,
     /// Switch between browsing by tags and by folders.
     ToggleBrowse,
     /// Ask to scan the empty library; [`Action::Enter`] confirms it.
@@ -765,6 +770,10 @@ pub struct State {
     pub motion: Motion,
     /// The cover is switched off.
     pub hide_cover: bool,
+    /// The words being sung are not shown on the stage.
+    pub hide_words: bool,
+    /// Whether the stage is on screen, set by the view.
+    pub stage_visible: bool,
     /// Whether the library is browsed by tags or by folders.
     pub browse: Browse,
     /// The browse mode picked with the toggle, see

@@ -32,6 +32,7 @@ fn name(setting: Setting) -> Text {
         Setting::Sidebar => Text::Library,
         Setting::Stage => Text::Stage,
         Setting::Cover => Text::SettingCover,
+        Setting::Words => Text::SettingWords,
         Setting::Viz => Text::SettingViz,
         Setting::Motion => Text::SettingMotion,
         Setting::Character => Text::SettingCharacter,
@@ -78,6 +79,7 @@ fn value(setting: Setting, state: &State, view: &View<'_>) -> String {
         Setting::Sidebar => shown(state.hide_sidebar),
         Setting::Stage => shown(state.hide_stage),
         Setting::Cover => shown(state.hide_cover),
+        Setting::Words => shown(state.hide_words),
         Setting::Viz => match state.viz {
             Viz::Spectrum => Text::VizSpectrum,
             Viz::Mirror => Text::VizMirror,

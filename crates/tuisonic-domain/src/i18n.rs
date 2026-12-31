@@ -115,6 +115,7 @@ texts! {
     HelpListAdd => "Listas: agregar, cola, nueva", "Playlists: add, queue, new";
     HelpListManage => "Listas: renombrar, borrar", "Playlists: rename, delete";
     HelpListEntry => "En lista: quitar, subir, bajar", "In a list: remove, up, down";
+    HelpLyrics => "Letra: entera, en el escenario", "Lyrics: whole, on the stage";
     // Browse modes.
     BrowseTags => "Navegar por etiquetas", "Browsing by tags";
     BrowseFolders => "Navegar por carpetas", "Browsing by folders";
@@ -155,6 +156,7 @@ texts! {
         "Settings — {enter} changes · {back} closes";
     SettingVolume => "Volumen", "Volume";
     SettingCover => "Carátula", "Cover";
+    SettingWords => "Letra cantada", "Stage lyrics";
     SettingViz => "Visualizador", "Visualiser";
     SettingMotion => "Animaciones", "Animations";
     SettingCharacter => "Personaje", "Character";
@@ -258,6 +260,7 @@ texts! {
     FullScreen => "Pantalla completa", "Full screen";
     CycleMotion => "Animaciones: nivel", "Animation level";
     ToggleCover => "Mostrar / ocultar carátula", "Show / hide cover";
+    ToggleWords => "Letra en el escenario", "Lyrics on the stage";
     Help => "Ayuda", "Help";
     Quit => "Salir", "Quit";
     // Command line.

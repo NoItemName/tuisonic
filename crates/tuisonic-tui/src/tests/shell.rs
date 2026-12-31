@@ -942,7 +942,7 @@ fn settings_changes_are_saved_and_browse_only_when_chosen() {
     assert_eq!(ui.player.count("play"), 0);
 
     // The animations row replaces the level forced from outside.
-    for _ in 0..9 {
+    for _ in 0..10 {
         ui.key(KeyCode::Down);
     }
     ui.enter();
@@ -958,7 +958,7 @@ fn settings_changes_are_saved_and_browse_only_when_chosen() {
         saved.borrow().last().unwrap().chosen_browse,
         Some(Browse::Folders)
     );
-    assert_eq!(ui.shell.state.settings_panel, Some(12), "stays open");
+    assert_eq!(ui.shell.state.settings_panel, Some(13), "stays open");
     ui.key(KeyCode::Esc);
     assert_eq!(ui.shell.state.settings_panel, None);
 }

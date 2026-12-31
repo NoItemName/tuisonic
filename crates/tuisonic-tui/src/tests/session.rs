@@ -299,3 +299,83 @@ fn missing_and_failed_lyrics_say_so() {
     ui.keys("y");
     assert!(ui.screen().contains("no se pudo"), "{}", ui.screen());
 }
+
+/// Playing on a screen of `size`, at the second line of the lyrics.
+fn singing(size: (u16, u16), text: &str) -> Ui {
+    let (mut ui, _) = ui(size, still(), None);
+    let mut lyrics = words(true, 3);
+    lyrics.lines[1].text = text.into();
+    ui.library.set().lyrics = Some(lyrics);
+    ui.play();
+    ui.ms(500);
+    ui.player.deck().status.position = Duration::from_secs(21);
+    ui.ms(500);
+    ui
+}
+
+#[test]
+fn the_stage_shows_the_line_being_sung_in_a_box() {
+    // Without animations too.
+    let mut ui = singing((200, 50), "hola");
+    let at = ui.find("hola");
+    let theme = ui.buffer()[(0, 0)].bg;
+    for x in at.x - 1..at.x + 10 {
+        assert_eq!(ui.buffer()[(x, at.y)].bg, theme);
+    }
+    assert_eq!(ui.buffer()[(at.x - 2, at.y)].symbol(), "│");
+    // Near the bottom of the stage.
+    assert!(at.y > 38, "{}", ui.screen());
+    ui.player.deck().status.position = Duration::from_secs(31);
+    ui.ms(500);
+    assert!(ui.screen().contains("verso 03") && !ui.screen().contains("hola"));
+    ui.player.deck().status.position = Duration::from_secs(50);
+    ui.ms(500);
+    assert!(!ui.screen().contains("verso 03"), "{}", ui.screen());
+    assert_eq!(ui.library.asked("lyrics"), 1);
+}
+
+#[test]
+fn the_box_follows_the_stage_to_the_other_views_and_is_never_twice() {
+    let mut ui = singing((160, 45), "hola");
+    let count = |ui: &Ui| ui.screen().matches("hola").count();
+    assert_eq!(count(&ui), 1);
+    ui.keys("w");
+    assert_eq!(count(&ui), 0);
+    ui.keys("wb");
+    assert_eq!(count(&ui), 1);
+    ui.keys("bV");
+    assert_eq!(count(&ui), 1);
+    ui.keys("y");
+    assert_eq!(count(&ui), 1);
+    ui.keys("yVe");
+    assert_eq!(count(&ui), 0);
+    assert_eq!(ui.library.asked("lyrics"), 1);
+}
+
+#[test]
+fn long_lines_wrap_and_a_small_stage_has_no_box() {
+    let long = "palabra ".repeat(60);
+    let ui = singing((200, 50), &long);
+    let rows = ui
+        .screen()
+        .lines()
+        .filter(|l| l.contains("palabra"))
+        .count();
+    assert_eq!(rows, 3);
+    assert!(ui.screen().contains('…'));
+    let mut ui = singing((60, 15), "hola");
+    ui.keys("b");
+    assert!(!ui.screen().contains("hola"), "{}", ui.screen());
+}
+
+#[test]
+fn words_that_cannot_be_had_are_not_mentioned() {
+    let (mut ui, _) = ui((200, 50), still(), None);
+    ui.play();
+    ui.library.set().error = Some(SourceError::Network("x".into()));
+    ui.key(KeyCode::Char('n'));
+    ui.ms(3000);
+    assert_eq!(ui.library.asked("lyrics"), 2);
+    assert!(!ui.screen().contains("no se pudo"), "{}", ui.screen());
+    assert_ne!(ui.shell.scenery.mood, tuisonic_art::Mood::Offline);
+}

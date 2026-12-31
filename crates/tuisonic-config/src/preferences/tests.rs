@@ -27,6 +27,7 @@ fn everything() -> Preferences {
         library: Some(false),
         stage: Some(true),
         cover: Some(false),
+        words: Some(false),
         visualiser: Some("mirror".into()),
         animations: Some("reduced".into()),
         character: Some("fox".into()),

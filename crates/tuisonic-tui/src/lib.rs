@@ -63,8 +63,9 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// Results coming back from background tasks.
 enum Reply {
-    /// The flag says the server could not be reached.
-    Loaded(u64, Result<Items, String>, bool),
+    /// The last two say that the server was not reached, and that nobody
+    /// waits for it.
+    Loaded(u64, Result<Items, String>, bool, bool),
     Cover(String, Box<art::Art>),
     Encoded(String, Size, Option<Protocol>),
     /// A frame of the stage; not one of the pending requests.
@@ -310,12 +311,14 @@ impl Shell {
                 let replies = self.replies.0.clone();
                 let lang = self.state.lang;
                 self.pending += 1;
-                self.fetching += 1;
+                // The words come by themselves: nobody is waiting for them.
+                let quiet = matches!(request, Request::Lyrics(_));
+                self.fetching += usize::from(!quiet);
                 self.runtime.spawn(async move {
                     let result = fetch(source.as_ref(), request).await;
                     let lost = matches!(result, Err(SourceError::Network(_)));
                     let result = result.map_err(|e| e.message(lang));
-                    let _ = replies.send(Reply::Loaded(generation, result, lost));
+                    let _ = replies.send(Reply::Loaded(generation, result, lost, quiet));
                 });
             }
             Effect::Play(token, song) => self.player.play(self.source.track(token, &song)),
@@ -483,9 +486,11 @@ impl Shell {
                         pictures.done(*encoded);
                     }
                 }
-                Reply::Loaded(g, result, lost) => {
-                    self.fetching = self.fetching.saturating_sub(1);
-                    self.offline = lost;
+                Reply::Loaded(g, result, lost, quiet) => {
+                    if !quiet {
+                        self.fetching = self.fetching.saturating_sub(1);
+                        self.offline = lost;
+                    }
                     self.dispatch(Msg::Loaded(g, result));
                 }
                 Reply::Cover(key, art) => self.covers.put(key, Some(*art)),
@@ -522,7 +527,7 @@ impl Shell {
             status.position.as_secs(),
             (status.volume * 100.0) as u32,
             self.player.waveform().map(|w| (w.token, w.known)),
-            self.state.lyric_line(),
+            self.state.lyric_line().or(self.state.sung_line()),
         );
         pace.dirty |= now != pace.shown;
         pace.shown = now;
@@ -657,6 +662,7 @@ impl Shell {
             terminal.clear().map_err(io::Error::other)?;
             hits = self.frame(terminal)?;
         }
+        self.state.stage_visible = hits.stage && self.state.gallery.is_none();
         self.hits = hits;
         Ok(())
     }

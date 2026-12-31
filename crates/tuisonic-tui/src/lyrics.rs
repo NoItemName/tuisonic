@@ -1,11 +1,12 @@
-//! The words of the song, beside the cover in the full screen view.
+//! The words of the song: beside the cover in the full screen view, and the
+//! line being sung in a dialogue box on the stage.
 
 use ratatui::{
     Frame,
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Clear, Paragraph},
+    widgets::{Block, BorderType, Clear, Paragraph},
 };
 use tuisonic_app::{Load, State};
 use tuisonic_domain::{Lyrics, Text, lyrics_failed};
@@ -143,6 +144,69 @@ pub(crate) fn draw(
         lines.push(Line::from(Span::styled(row, style)));
     }
     f.render_widget(Paragraph::new(lines).centered(), text);
+}
+
+/// Most columns of a row of the dialogue box, so that it reads at a glance.
+const BOX_COLUMNS: u16 = 56;
+/// Rows of words it has when there is room; a long line gets one more.
+const BOX_ROWS: u16 = 2;
+
+/// Where the dialogue box goes on a stage at `area` for a text of `rows`
+/// rows: at the bottom and never over more than a fifth of it, to leave the
+/// character's face in sight. `None` if that is too little.
+fn box_area(area: Rect, rows: u16) -> Option<Rect> {
+    let most = (area.height / 5).saturating_sub(2).min(BOX_ROWS + 1);
+    if most == 0 || area.width < 24 {
+        return None;
+    }
+    let height = rows.clamp(BOX_ROWS.min(most), most) + 2;
+    let width = area.width.min(BOX_COLUMNS + 4);
+    Some(Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.bottom() - height,
+        width,
+        height,
+    })
+}
+
+/// Draws the line being sung over the stage at `area`, as what the character
+/// says.
+pub(crate) fn words(f: &mut Frame, area: Rect, state: &State, accent: Color, theme: Theme) {
+    let line = state
+        .sung_line()
+        .and_then(|at| state.lyrics_text()?.lines.get(at));
+    let (Some(line), Some(widest)) = (line, box_area(area, u16::MAX)) else {
+        return;
+    };
+    let mut rows = wrap(line.text.trim(), usize::from(widest.width - 4));
+    let room = usize::from(widest.height - 2);
+    if rows.len() > room {
+        rows.truncate(room);
+        if let Some(last) = rows.last_mut() {
+            while columns(last) + 1 > usize::from(widest.width - 4) {
+                last.pop();
+            }
+            last.push('…');
+        }
+    }
+    let Some(place) = box_area(area, rows.len() as u16) else {
+        return;
+    };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(accent))
+        .style(Style::new().bg(theme.bg).fg(theme.fg));
+    let inner = block.inner(place);
+    f.render_widget(Clear, place);
+    f.render_widget(block, place);
+    let text = Rect {
+        x: inner.x + 1,
+        width: inner.width.saturating_sub(2),
+        ..inner
+    };
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let lines: Vec<Line> = rows.into_iter().map(Line::from).collect();
+    f.render_widget(Paragraph::new(lines).style(bold), text);
 }
 
 #[cfg(test)]

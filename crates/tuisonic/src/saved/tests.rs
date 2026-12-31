@@ -12,6 +12,7 @@ fn nothing_saved_means_the_defaults_and_the_player_volume() {
     assert_eq!(start.volume, 0.8);
     assert!(!start.shuffle);
     assert!(!start.hide_sidebar && !start.hide_stage && !start.hide_cover);
+    assert!(!start.hide_words);
     assert_eq!(start.repeat, Repeat::default());
     assert_eq!(start.viz, Viz::default());
     assert_eq!(start.motion, Motion::default());
@@ -55,6 +56,7 @@ fn every_choice_survives_the_round_trip() {
                     hide_sidebar: true,
                     hide_stage: false,
                     hide_cover: true,
+                    hide_words: true,
                     viz,
                     motion,
                     character: Some("cat".to_owned()),

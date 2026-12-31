@@ -122,6 +122,7 @@ fn from_the_keyboard(a: Action) -> bool {
         | Action::FullScreen
         | Action::Lyrics
         | Action::ToggleCover
+        | Action::ToggleWords
         | Action::ToggleBrowse
         | Action::Help
         | Action::CommandPalette
@@ -184,8 +185,8 @@ fn every_keyboard_action_has_a_key_or_is_in_the_palette() {
     let bound: Vec<Action> = BINDINGS.iter().map(|b| b.action).collect();
     assert!(bound.iter().all(|a| from_the_keyboard(*a)));
     assert!(BINDINGS.iter().all(|b| !b.chords().is_empty()));
-    // 52 plain actions, with six sections for Go.
-    assert_eq!(bound.len(), 57);
+    // 53 plain actions, with six sections for Go.
+    assert_eq!(bound.len(), 58);
     for section in Section::ALL {
         assert!(bound.contains(&Action::Go(section)));
     }

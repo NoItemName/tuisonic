@@ -571,6 +571,7 @@ fn centre(
             theme,
         );
         view.scenery.render(f.buffer_mut(), inner, inner);
+        lyrics::words(f, inner, state, accent, theme);
         hits.stage = true;
     }
 }
@@ -604,6 +605,7 @@ fn ambient(
     );
     text(f, title, fit(name, title.width), accent, true);
     view.scenery.render(f.buffer_mut(), stage, stage);
+    lyrics::words(f, stage, state, accent, theme);
     hits.stage = true;
     progress_row(f, progress, state, view.waveform, accent, theme, hits);
 }
@@ -1235,6 +1237,8 @@ fn full_screen(
         .draw(f.buffer_mut(), spectrum, viz(state), accent, theme.fg);
     if state.lyrics.show {
         lyrics::draw(f, free, state, accent, theme, hits);
+    } else {
+        lyrics::words(f, free, state, accent, theme);
     }
 }
 

@@ -493,3 +493,71 @@ fn nobody_sings_without_timed_words_of_this_song() {
     state.status.position = secs(6);
     assert!(!state.singing());
 }
+
+/// Playing the first song with the stage on screen.
+fn on_stage() -> (State, Vec<Effect>) {
+    let mut state = playing();
+    state.stage_visible = true;
+    let fx = send(&mut state, Msg::Tick(Duration::ZERO));
+    (state, fx)
+}
+
+#[test]
+fn the_stage_asks_once_for_the_words_of_each_song() {
+    let (mut state, fx) = on_stage();
+    let first = asked(&fx);
+    assert_eq!(first.len(), 1);
+    // An error is not said nor tried again.
+    send(&mut state, Msg::Loaded(first[0].0, Err("x".into())));
+    assert!(state.toasts.is_empty());
+    assert!(asked(&send(&mut state, Msg::Tick(Duration::ZERO))).is_empty());
+    let next = asked(&act(&mut state, Action::Next));
+    assert_eq!(next.len(), 1);
+    let reply = Ok(Items::Lyrics(Some(words(true))));
+    send(&mut state, Msg::Loaded(next[0].0, reply));
+    // The full view uses the same words, and its keys are its own.
+    state.lyrics.scroll = 0;
+    act(&mut state, Action::Down);
+    assert_eq!(state.lyrics.scroll, 0);
+    assert!(asked(&act(&mut state, Action::Lyrics)).is_empty());
+    assert!(state.lyrics_open() && !state.words_open());
+}
+
+#[test]
+fn nothing_is_asked_with_the_words_off_or_the_stage_out_of_sight() {
+    let mut state = playing();
+    assert!(asked(&send(&mut state, Msg::Tick(Duration::ZERO))).is_empty());
+    act(&mut state, Action::ToggleWords);
+    state.stage_visible = true;
+    assert!(asked(&send(&mut state, Msg::Tick(Duration::ZERO))).is_empty());
+    assert_eq!(asked(&act(&mut state, Action::ToggleWords)).len(), 1);
+}
+
+#[test]
+fn the_stage_shows_only_timed_lines_with_words_while_they_are_sung() {
+    let line = |at, text: &str| LyricLine {
+        at: Some(Duration::from_secs(at)),
+        text: text.into(),
+    };
+    let lines = vec![line(10, "uno"), line(14, "♪"), line(16, "dos")];
+    let (mut state, fx) = on_stage();
+    let lyrics = Lyrics {
+        synced: true,
+        lines,
+    };
+    let reply = Ok(Items::Lyrics(Some(lyrics)));
+    send(&mut state, Msg::Loaded(asked(&fx)[0].0, reply));
+    for (at, shown) in [
+        (5, None),
+        (10, Some(0)),
+        (14, None),
+        (16, Some(2)),
+        (60, None),
+    ] {
+        state.status.position = Duration::from_secs(at);
+        assert_eq!(state.sung_line(), shown, "{at}");
+    }
+    state.status.position = Duration::from_secs(10);
+    act(&mut state, Action::ToggleWords);
+    assert_eq!(state.sung_line(), None);
+}

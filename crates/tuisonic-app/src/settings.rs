@@ -19,6 +19,8 @@ pub struct Settings {
     pub hide_stage: bool,
     /// The cover is switched off.
     pub hide_cover: bool,
+    /// The words being sung are not shown on the stage.
+    pub hide_words: bool,
     /// Visualiser mode.
     pub viz: Viz,
     /// Animation level.
@@ -72,6 +74,7 @@ impl State {
         self.hide_sidebar = settings.hide_sidebar;
         self.hide_stage = settings.hide_stage;
         self.hide_cover = settings.hide_cover;
+        self.hide_words = settings.hide_words;
         self.viz = settings.viz;
         self.motion = settings.motion;
         self.browse = settings.browse;
@@ -93,6 +96,7 @@ impl State {
             hide_sidebar: self.hide_sidebar,
             hide_stage: self.hide_stage,
             hide_cover: self.hide_cover,
+            hide_words: self.hide_words,
             viz: self.viz,
             motion: self.motion,
             character,

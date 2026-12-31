@@ -376,6 +376,13 @@ pub(crate) const BINDINGS: &[Binding] = &[
     ),
     bind("lyrics", &[C('y')], "y", Action::Lyrics, Text::Lyrics),
     bind(
+        "toggle_words",
+        &[C('w')],
+        "w",
+        Action::ToggleWords,
+        Text::ToggleWords,
+    ),
+    bind(
         "toggle_browse",
         &[C('B')],
         "B",
@@ -581,7 +588,7 @@ impl KeymapError {
 
 /// Actions listed on one line of the help, under the text of the group: the
 /// smallest terminal has no room for a line each.
-const GROUPS: [(&[Action], Text); 3] = [
+const GROUPS: [(&[Action], Text); 4] = [
     (
         &[
             Action::AddToPlaylist,
@@ -598,6 +605,7 @@ const GROUPS: [(&[Action], Text); 3] = [
         &[Action::RemoveFromPlaylist, Action::MoveUp, Action::MoveDown],
         Text::HelpListEntry,
     ),
+    (&[Action::Lyrics, Action::ToggleWords], Text::HelpLyrics),
 ];
 
 /// One action and the keys it has now.

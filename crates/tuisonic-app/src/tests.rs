@@ -1932,6 +1932,7 @@ fn settings_round_trip_through_the_state() {
         hide_sidebar: true,
         hide_stage: true,
         hide_cover: true,
+        hide_words: true,
         viz: Viz::Scope,
         motion: Motion::Reduced,
         character: Some("fox".into()),
@@ -1950,7 +1951,7 @@ fn settings_round_trip_through_the_state() {
     assert_eq!(state.status.volume, 0.4);
     assert!(state.queue.shuffle);
     assert_eq!(state.queue.repeat, Repeat::One);
-    assert!(state.hide_sidebar && state.hide_stage && state.hide_cover);
+    assert!(state.hide_sidebar && state.hide_stage && state.hide_cover && state.hide_words);
     assert_eq!(state.viz, Viz::Scope);
     assert_eq!(state.motion, Motion::Reduced);
     assert_eq!(

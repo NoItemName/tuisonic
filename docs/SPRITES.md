@@ -41,7 +41,8 @@ sprites/
 | `happy` | Planeado: al puntuar con 5 o marcar favorito | `dance` |
 
 `sing` se usa mientras suena una línea de la letra, si la canción tiene letra con
-tiempos y el programa ya la cargó. Las pausas cortas entre líneas no lo cortan;
+tiempos y el programa la cargó (con la letra en el escenario, tecla `w`, o
+abierta). Las pausas cortas entre líneas no lo cortan;
 en un solo o en una parte sin voz vuelve `dance`.
 
 ## Reglas del dibujo

@@ -1,4 +1,4 @@
-//! The lyrics of the song in the full screen view.
+//! The lyrics of the song, in the full screen view and on the stage.
 
 use std::time::Duration;
 
@@ -25,7 +25,13 @@ impl State {
         self.full && self.lyrics.show
     }
 
-    /// The timed lyrics on screen, once they are here.
+    /// Whether the words being sung go on the stage: it is on screen and the
+    /// lyrics are not beside it.
+    pub fn words_open(&self) -> bool {
+        self.stage_visible && !self.hide_words && !self.lyrics_open()
+    }
+
+    /// The lyrics asked for last, once they are here.
     pub fn lyrics_text(&self) -> Option<&Lyrics> {
         match &self.lyrics.content {
             Some(Load::Ready(found)) => found.as_ref(),
@@ -42,12 +48,25 @@ impl State {
     /// Whether somebody is singing now, going by the timed words of the
     /// current song, if they are at hand.
     pub fn singing(&self) -> bool {
-        let current = self.queue.current_entry().map(|e| &e.song.id);
-        current.is_some()
-            && current == self.lyrics.song.as_ref()
-            && self
-                .lyrics_text()
-                .is_some_and(|lyrics| sung_at(lyrics, self.status.position))
+        self.current_lyrics()
+            .is_some_and(|lyrics| sung_at(lyrics, self.status.position))
+    }
+
+    /// The line to show on the stage: the one being sung, by its position.
+    pub fn sung_line(&self) -> Option<usize> {
+        let lyrics = self.current_lyrics().filter(|_| self.words_open())?;
+        let position = self.status.position;
+        lyrics
+            .line_at(position)
+            .filter(|at| lyrics.lines.get(*at).is_some_and(has_words))
+            .filter(|_| sung_at(lyrics, position))
+    }
+
+    /// The lyrics at hand, if they are those of the current song.
+    fn current_lyrics(&self) -> Option<&Lyrics> {
+        let current = self.queue.current_entry().map(|e| &e.song.id)?;
+        self.lyrics_text()
+            .filter(|_| self.lyrics.song.as_ref() == Some(current))
     }
 }
 
@@ -120,10 +139,12 @@ pub(crate) fn scroll(state: &mut State, action: Action) -> bool {
     true
 }
 
-/// Asks for the words of the current song if they are on screen and are not
-/// those at hand.
+/// Asks for the words of the current song if they are wanted on screen and
+/// are not those at hand. A song is asked for once, whatever the answer; on
+/// the stage, only when it plays, not when a session is restored.
 pub(crate) fn sync(state: &mut State, fx: &mut Vec<Effect>) {
-    if !state.lyrics_open() {
+    let staged = state.words_open() && state.held.is_none();
+    if !state.lyrics_open() && !staged {
         return;
     }
     let song = state.queue.current_entry().map(|e| &e.song);
