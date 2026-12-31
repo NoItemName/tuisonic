@@ -524,3 +524,18 @@ fn song() -> tuisonic_domain::Song {
         mark: Default::default(),
     }
 }
+
+#[test]
+fn a_slow_keyring_is_explained_once_and_a_quick_one_is_not() {
+    let told = std::sync::atomic::AtomicUsize::new(0);
+    let tell = || {
+        told.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    };
+    assert_eq!(patiently(Duration::from_secs(60), tell, || 1), 1);
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 0);
+    // The work lasts until the message is out.
+    let (sender, receiver) = mpsc::channel();
+    let tell = move || sender.send("told").unwrap();
+    let got = patiently(Duration::from_millis(1), tell, || receiver.recv());
+    assert_eq!(got, Ok("told"));
+}

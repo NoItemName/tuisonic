@@ -323,6 +323,10 @@ texts! {
     BadCredentials => "usuario o contraseña incorrectos", "wrong user name or password";
     MissingPassword => "falta la contraseña: usá TUISONIC_PASSWORD o password_command",
         "no password: use TUISONIC_PASSWORD or password_command";
+    KeyringWaiting => "Esperando al llavero: puede estar pidiendo permiso en la pantalla de esa máquina. \
+         Para no usarlo, cortá con Ctrl+C y definí TUISONIC_PASSWORD.",
+        "Waiting for the keyring: it may be asking for permission on the screen of that machine. \
+         To do without it, press Ctrl+C and set TUISONIC_PASSWORD.";
     Cancelled => "cancelado", "cancelled";
     // Personal art.
     CannotRead => "no se puede leer", "cannot be read";

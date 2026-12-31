@@ -3,6 +3,9 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
 
 use secrecy::SecretString;
 use tokio::runtime::Runtime;
@@ -112,6 +115,26 @@ pub(crate) enum Opening {
     Ask(Prompt),
 }
 
+/// How long the password may take before saying what it waits for.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// Runs `work`, calling `tell` once if it takes longer than `patience`. A
+/// keyring may be asking for permission on a screen the user cannot see, as
+/// over SSH.
+fn patiently<T>(patience: Duration, tell: impl FnOnce() + Send, work: impl FnOnce() -> T) -> T {
+    let (done, waiting) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            if waiting.recv_timeout(patience) == Err(RecvTimeoutError::Timeout) {
+                tell();
+            }
+        });
+        let result = work();
+        drop(done);
+        result
+    })
+}
+
 /// Connects to the configured server if its password is at hand and accepted;
 /// otherwise says what the login view starts with. Never asks on the console.
 pub(crate) fn opening(profile: &dyn Profile, runtime: &Runtime, lang: Lang) -> Result<Opening> {
@@ -120,7 +143,8 @@ pub(crate) fn opening(profile: &dyn Profile, runtime: &Runtime, lang: Lang) -> R
         return Ok(Opening::Ask(prompt(config.server.as_ref())));
     };
     let mut ask = prompt(Some(&server));
-    let Some(password) = profile.find_password(&server)? else {
+    let tell = || eprintln!("{}", Text::KeyringWaiting.get(lang));
+    let Some(password) = patiently(PATIENCE, tell, || profile.find_password(&server))? else {
         return Ok(Opening::Ask(ask));
     };
     let source = SubsonicSource::new(&server.url, &server.username, password)?
