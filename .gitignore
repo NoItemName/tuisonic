@@ -13,7 +13,7 @@
 cargo-timing*.html
 rustc-ice-*.txt
 mutants.out*/
-
+/assets/
 # --- Coverage, profiling, benchmarks ------------------------------------
 /coverage/
 lcov.info
