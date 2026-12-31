@@ -3,7 +3,9 @@
 //! The menu keeps a copy of the row it was opened on, so a list that changes
 //! under it cannot make it act on another one.
 
-use rusonic_cli_domain::{Album, Artist, Change, Folder, MAX_RATING, Mark, Playlist, Song, Target, Text};
+use rusonic_cli_domain::{
+    Album, Artist, Change, Folder, MAX_RATING, Mark, Playlist, Song, Target, Text,
+};
 
 use crate::update::{add, fetch, open, play_index, remove_at, toast};
 use crate::{Action, Effect, Focus, Load, Request, Row, Section, State, Within, marks, playlists};

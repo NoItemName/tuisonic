@@ -1,5 +1,5 @@
-use rusonic_cli_app::Section;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use rusonic_cli_app::Section;
 
 use super::*;
 

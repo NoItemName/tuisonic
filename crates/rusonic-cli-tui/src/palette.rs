@@ -1,7 +1,5 @@
 //! The command palette: every action that can be used now, found by name.
 
-use rusonic_cli_app::{Action, State};
-use rusonic_cli_domain::{MAX_RATING, Text, rating_entry, scene_entry, section_entry, theme_entry};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
@@ -10,6 +8,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
+use rusonic_cli_app::{Action, State};
+use rusonic_cli_domain::{MAX_RATING, Text, rating_entry, scene_entry, section_entry, theme_entry};
 
 use crate::{
     keys::Keymap,

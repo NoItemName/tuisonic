@@ -1,7 +1,7 @@
 //! Editing playlists in the running interface.
 
-use rusonic_cli_app::Dialog;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use rusonic_cli_app::Dialog;
 
 use super::*;
 

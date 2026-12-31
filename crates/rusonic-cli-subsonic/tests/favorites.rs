@@ -5,8 +5,10 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use rusonic_cli_domain::{AlbumId, ArtistId, Change, FolderId, MusicSource, SongId, SourceError, Target};
 use common::*;
+use rusonic_cli_domain::{
+    AlbumId, ArtistId, Change, FolderId, MusicSource, SongId, SourceError, Target,
+};
 use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

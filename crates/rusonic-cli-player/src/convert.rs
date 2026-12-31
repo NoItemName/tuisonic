@@ -1,7 +1,7 @@
 //! Channel mapping and, when the rates differ, resampling to the device format.
-use rusonic_cli_domain::Reason;
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
+use rusonic_cli_domain::Reason;
 
 const CHUNK: usize = 1024;
 

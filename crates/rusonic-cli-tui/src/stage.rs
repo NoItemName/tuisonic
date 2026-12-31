@@ -2,10 +2,10 @@
 
 use std::{path::Path, time::Duration};
 
+use ratatui::{buffer::Buffer, layout::Rect};
 use rusonic_cli_app::{Gallery, Motion};
 use rusonic_cli_art::{Animation, Audio, Kind, Mood, Stage};
 use rusonic_cli_domain::Lang;
-use ratatui::{buffer::Buffer, layout::Rect};
 
 /// Gallery tabs, in order.
 pub(crate) const KINDS: [Kind; 2] = [Kind::Character, Kind::Scene];

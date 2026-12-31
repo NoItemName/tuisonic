@@ -1,8 +1,8 @@
 use std::{collections::VecDeque, sync::Mutex};
 
-use rusonic_cli_domain::SourceError;
 use crossterm::event::MouseEvent;
 use ratatui::{backend::TestBackend, style::Color};
+use rusonic_cli_domain::SourceError;
 use secrecy::ExposeSecret;
 use tokio::sync::oneshot;
 

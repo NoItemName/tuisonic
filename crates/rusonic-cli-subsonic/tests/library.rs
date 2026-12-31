@@ -6,8 +6,10 @@ mod common;
 
 use std::time::Duration;
 
-use rusonic_cli_domain::{AlbumId, AlbumOrder, ArtistId, CoverId, MusicSource, PlaylistId, SourceError};
 use common::*;
+use rusonic_cli_domain::{
+    AlbumId, AlbumOrder, ArtistId, CoverId, MusicSource, PlaylistId, SourceError,
+};
 use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

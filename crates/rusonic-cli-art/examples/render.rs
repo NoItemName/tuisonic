@@ -9,9 +9,9 @@ use std::error::Error;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use rusonic_cli_art::{Audio, Kind, Mood, Stage};
 use image::{Rgba, RgbaImage};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
+use rusonic_cli_art::{Audio, Kind, Mood, Stage};
 
 const MOODS: [(&str, Mood); 6] = [
     ("idle", Mood::Idle),

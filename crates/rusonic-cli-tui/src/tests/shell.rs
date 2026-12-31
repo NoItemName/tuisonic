@@ -1,9 +1,9 @@
 use std::{cell::RefCell, rc::Rc};
 
-use rusonic_cli_app::{Motion, Section, Setting, Settings, Viz};
-use rusonic_cli_domain::{Browse, ThemeSpec};
 use crossterm::event::{KeyEventKind, KeyEventState};
 use ratatui::{backend::Backend, style::Color};
+use rusonic_cli_app::{Motion, Section, Setting, Settings, Viz};
+use rusonic_cli_domain::{Browse, ThemeSpec};
 
 use super::*;
 
@@ -713,7 +713,8 @@ fn two_roots() -> Ui {
 
 /// The names of the folders and songs listed, in order.
 fn listed(ui: &Ui) -> Vec<String> {
-    let Some(rusonic_cli_app::Load::Ready(items)) = ui.shell.state.page().map(|p| &p.content) else {
+    let Some(rusonic_cli_app::Load::Ready(items)) = ui.shell.state.page().map(|p| &p.content)
+    else {
         panic!("nothing on screen");
     };
     (0..items.len())

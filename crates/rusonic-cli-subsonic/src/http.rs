@@ -4,10 +4,10 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rusonic_cli_domain::{Reason, SourceError};
 use md5::{Digest, Md5};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
+use rusonic_cli_domain::{Reason, SourceError};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use url::{Host, Url};

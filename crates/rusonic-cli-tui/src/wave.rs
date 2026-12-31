@@ -1,7 +1,7 @@
 //! The seek bar: the waveform of the track, or a thin line without one.
 
-use rusonic_cli_domain::Waveform;
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
+use rusonic_cli_domain::Waveform;
 
 const BLOCKS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 

@@ -15,12 +15,12 @@ use std::io::{ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use rusonic_cli_config::{Config, Preferences};
 use rusonic_cli_desktop::MediaControls;
 use rusonic_cli_domain::{Lang, Player, Text, no_keyring};
 use rusonic_cli_player::NativePlayer;
 use rusonic_cli_tui::{Remote, Screen};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use secrecy::SecretString;
 
 use crate::control::{Control, Remotes};

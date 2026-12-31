@@ -1,7 +1,7 @@
 //! The empty library and its scan, on screen.
 
-use rusonic_cli_app::{Scan, Settings};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use rusonic_cli_app::{Scan, Settings};
 
 use super::*;
 

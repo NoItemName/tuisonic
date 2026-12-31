@@ -1,7 +1,5 @@
 //! The empty library, its scan button and the question before scanning.
 
-use rusonic_cli_app::{Action, Scan, State, Vacancy};
-use rusonic_cli_domain::{Text, scanning};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
@@ -10,6 +8,8 @@ use ratatui::{
     text::Line,
     widgets::{Block, Clear, Paragraph, Wrap},
 };
+use rusonic_cli_app::{Action, Scan, State, Vacancy};
+use rusonic_cli_domain::{Text, scanning};
 
 use crate::{
     keys::Keymap,

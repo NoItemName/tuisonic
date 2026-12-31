@@ -5,8 +5,8 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use rusonic_cli_domain::{MusicSource, ScanStatus, ServerProfile, SourceError};
 use common::{body, failed, ok, on, source, source_at, xml};
+use rusonic_cli_domain::{MusicSource, ScanStatus, ServerProfile, SourceError};
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

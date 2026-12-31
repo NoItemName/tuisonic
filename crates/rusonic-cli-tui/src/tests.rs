@@ -17,14 +17,14 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
+use async_trait::async_trait;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{backend::TestBackend, buffer::Buffer};
 use rusonic_cli_domain::{
     Album, AlbumId, Artist, ArtistId, Change, Directory, Folder, FolderId, Lyrics, MusicFolder,
     MusicFolderId, PlayerStatus, Playlist, PlaylistId, PlaylistJob, PlaylistNow, PlaylistReport,
     PlaylistResult, ScanStatus, SecretUrl, ServerProfile, SongId, Starred, Target, Track, Waveform,
 };
-use async_trait::async_trait;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{backend::TestBackend, buffer::Buffer};
 use tokio::sync::Semaphore;
 
 use super::*;

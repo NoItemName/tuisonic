@@ -2,9 +2,9 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use rusonic_cli_app::{Motion, Settings, Snapshot};
 use rusonic_cli_domain::LyricLine;
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 use super::*;
 

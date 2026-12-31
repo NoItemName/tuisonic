@@ -30,15 +30,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use rusonic_cli_app::{
-    ALBUM_PAGE, Action, Effect, Focus, Items, Motion, Msg, Request, Scan, State, update,
-};
-use rusonic_cli_art::Mood;
-use rusonic_cli_domain::{
-    AlbumOrder, Change, CoverId, Directory, Folder, FolderId, MusicFolderId, MusicSource,
-    PlayState, Player, PlayerEvent, PlaylistJob, PlaylistReport, SearchResults, Song, SongId,
-    SourceError, Target, scrobble_failed, unknown_theme,
-};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -48,6 +39,15 @@ use ratatui::{
     layout::{Position, Rect, Size},
 };
 use ratatui_image::protocol::Protocol;
+use rusonic_cli_app::{
+    ALBUM_PAGE, Action, Effect, Focus, Items, Motion, Msg, Request, Scan, State, update,
+};
+use rusonic_cli_art::Mood;
+use rusonic_cli_domain::{
+    AlbumOrder, Change, CoverId, Directory, Folder, FolderId, MusicFolderId, MusicSource,
+    PlayState, Player, PlayerEvent, PlaylistJob, PlaylistReport, SearchResults, Song, SongId,
+    SourceError, Target, scrobble_failed, unknown_theme,
+};
 use tokio::runtime::Handle;
 
 const FRAME: Duration = Duration::from_millis(33);

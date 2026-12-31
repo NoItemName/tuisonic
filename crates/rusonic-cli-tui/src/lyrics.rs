@@ -1,7 +1,5 @@
 //! The words of the song, beside the cover in the full screen view.
 
-use rusonic_cli_app::{Load, State};
-use rusonic_cli_domain::{Lyrics, Text, lyrics_failed};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -9,6 +7,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
+use rusonic_cli_app::{Load, State};
+use rusonic_cli_domain::{Lyrics, Text, lyrics_failed};
 
 use crate::{
     theme::Theme,

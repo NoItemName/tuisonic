@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusonic_cli_domain::{Lang, MusicSource, Player, PlayerEvent, ThemeSpec, background_failed};
 use crossterm::{
     event::{
         self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
@@ -18,6 +17,7 @@ use crossterm::{
 };
 use ratatui::{DefaultTerminal, backend::Backend};
 use ratatui_image::picker::{Picker, ProtocolType, cap_parser::QueryStdioOptions};
+use rusonic_cli_domain::{Lang, MusicSource, Player, PlayerEvent, ThemeSpec, background_failed};
 use tokio::runtime::Handle;
 
 use crate::{

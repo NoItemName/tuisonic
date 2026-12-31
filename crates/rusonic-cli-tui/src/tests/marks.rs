@@ -1,8 +1,8 @@
 //! Favorites, ratings and the context menu, in the running interface.
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use rusonic_cli_app::Section;
 use rusonic_cli_domain::{Mark, Starred};
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 use super::*;
 

@@ -6,9 +6,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rusonic_cli_domain::{Reason, SecretUrl};
 use reqwest::blocking::{Client, Response};
 use reqwest::{StatusCode, header};
+use rusonic_cli_domain::{Reason, SecretUrl};
 use symphonia::core::io::MediaSource;
 
 use crate::Tuning;

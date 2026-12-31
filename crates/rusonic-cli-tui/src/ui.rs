@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-use rusonic_cli_app::{Action, Focus, Items, Load, Motion, Repeat, Row, Section, State, Viz};
-use rusonic_cli_domain::{Lang, Mark, PlayState, Song, Text, Waveform, album_count, song_count};
 use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
@@ -12,6 +10,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Clear, Paragraph},
 };
+use rusonic_cli_app::{Action, Focus, Items, Load, Motion, Repeat, Row, Section, State, Viz};
+use rusonic_cli_domain::{Lang, Mark, PlayState, Song, Text, Waveform, album_count, song_count};
 
 use crate::{
     About, art,

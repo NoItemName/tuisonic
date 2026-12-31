@@ -2,9 +2,6 @@
 
 use std::sync::Arc;
 
-use rusonic_cli_app::Viz;
-use rusonic_cli_art::Audio;
-use rusonic_cli_domain::Player;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -16,6 +13,9 @@ use ratatui::{
     },
 };
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex};
+use rusonic_cli_app::Viz;
+use rusonic_cli_art::Audio;
+use rusonic_cli_domain::Player;
 
 const SIZE: usize = 2048;
 const BANDS: usize = 96;

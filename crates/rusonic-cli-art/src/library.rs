@@ -5,11 +5,11 @@ use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
+use image::{ImageFormat, ImageReader};
 use rusonic_cli_domain::{
     Lang, Text, bad_colour, bad_toml, builtin_title, frame_too_wide, odd_height, size_out_of_range,
     too_many_frames, width_not_multiple,
 };
-use image::{ImageFormat, ImageReader};
 use serde::Deserialize;
 
 use crate::{Entry, Kind, Mood, scale};

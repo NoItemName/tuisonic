@@ -3,13 +3,13 @@
 
 mod common;
 
+use common::*;
+use md5::{Digest, Md5};
 use rusonic_cli_domain::{
     AlbumId, CoverId, Directory, FolderId, Format, MusicFolderId, MusicSource, Reason, Song,
     SongId, SourceError,
 };
 use rusonic_cli_subsonic::{SubsonicSource, Transcoding};
-use common::*;
-use md5::{Digest, Md5};
 use secrecy::SecretString;
 use wiremock::matchers::{path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};

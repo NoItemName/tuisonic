@@ -5,7 +5,9 @@ use std::error::Error;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusonic_cli_config::{Config, ConfigError, Server, find_password, forget_password, store_password};
+use rusonic_cli_config::{
+    Config, ConfigError, Server, find_password, forget_password, store_password,
+};
 use secrecy::{ExposeSecret, SecretString};
 
 type Res<T = ()> = Result<T, Box<dyn Error>>;

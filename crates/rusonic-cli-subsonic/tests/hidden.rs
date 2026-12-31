@@ -6,9 +6,9 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use common::*;
 use rusonic_cli_domain::{AlbumId, AlbumOrder, ArtistId, MusicSource, SourceError};
 use rusonic_cli_subsonic::SubsonicSource;
-use common::*;
 use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rusonic_cli_domain::{Album, AlbumId, Artist, ArtistId, Directory, FolderId, Song, SongId};
 use rand::seq::SliceRandom;
+use rusonic_cli_domain::{Album, AlbumId, Artist, ArtistId, Directory, FolderId, Song, SongId};
 
 /// Lo que guarda un mutex, aunque otro hilo haya entrado en pánico con él.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

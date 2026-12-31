@@ -1,7 +1,7 @@
 //! The colours of the interface, as one value a theme can replace.
 
-use rusonic_cli_domain::ThemeSpec;
 use ratatui::style::Color;
+use rusonic_cli_domain::ThemeSpec;
 
 /// Every colour the interface draws with.
 #[derive(Clone, Copy, Debug, PartialEq)]

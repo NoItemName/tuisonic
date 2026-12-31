@@ -4,8 +4,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use rusonic_cli_domain::Lang;
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
+use rusonic_cli_domain::Lang;
 
 mod canvas;
 mod draw;

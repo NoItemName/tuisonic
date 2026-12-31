@@ -2,9 +2,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rusonic_cli_domain::Reason;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+use rusonic_cli_domain::Reason;
 
 use crate::output::{Backend, Controls, Output, Renderer, is_fatal, wire};
 

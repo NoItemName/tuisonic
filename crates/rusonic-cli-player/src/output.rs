@@ -3,8 +3,8 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use rusonic_cli_domain::Reason;
 use cpal::{ErrorKind, FromSample, SizedSample};
+use rusonic_cli_domain::Reason;
 
 /// Number of recent mono samples kept for visualisation.
 pub(crate) const TAP: usize = 16384;

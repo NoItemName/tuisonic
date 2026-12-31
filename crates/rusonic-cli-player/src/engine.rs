@@ -4,7 +4,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rusonic_cli_domain::{GainMode, PlayState, PlayerEvent, PlayerStatus, Reason, ReplayGain, Track};
+use rusonic_cli_domain::{
+    GainMode, PlayState, PlayerEvent, PlayerStatus, Reason, ReplayGain, Track,
+};
 
 use crate::Tuning;
 use crate::deck::{Deck, Msg};

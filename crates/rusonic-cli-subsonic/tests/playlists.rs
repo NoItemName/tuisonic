@@ -6,12 +6,12 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
+use common::*;
 use rusonic_cli_domain::{
     MusicSource, PlaylistEdit, PlaylistId, PlaylistJob, PlaylistNow, PlaylistReport,
     PlaylistResult, SongId, SourceError,
 };
 use rusonic_cli_subsonic::SubsonicSource;
-use common::*;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 

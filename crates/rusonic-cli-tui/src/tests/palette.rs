@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use rusonic_cli_app::{Action, Section};
 use rusonic_cli_domain::Lang;
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 use super::*;
 

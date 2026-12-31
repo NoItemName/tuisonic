@@ -1,7 +1,5 @@
 //! The context menu: what can be done with one row.
 
-use rusonic_cli_app::{Action, Command, MenuEntry, State, Subject};
-use rusonic_cli_domain::{MAX_RATING, Text};
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
@@ -10,6 +8,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
+use rusonic_cli_app::{Action, Command, MenuEntry, State, Subject};
+use rusonic_cli_domain::{MAX_RATING, Text};
 
 use crate::{
     keys::Keymap,

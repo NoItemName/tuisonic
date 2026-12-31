@@ -4,9 +4,9 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use clap::Subcommand;
 use rusonic_cli_art::{Kind, Stage};
 use rusonic_cli_domain::{Lang, Text, art_check_ok, art_problems, no_such_art};
-use clap::Subcommand;
 
 use crate::error::{Result, bail};
 

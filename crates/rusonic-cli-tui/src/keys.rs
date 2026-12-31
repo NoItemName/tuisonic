@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rusonic_cli_app::{Action, Section};
 use rusonic_cli_domain::{Lang, Text, key_conflict, key_reserved, unknown_key, unknown_key_action};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// How the default keys of a binding are shown in the help.
 #[derive(Clone, Copy)]

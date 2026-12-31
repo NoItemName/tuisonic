@@ -5,8 +5,8 @@ mod common;
 
 use std::time::Duration;
 
-use rusonic_cli_domain::{MusicSource, Song, SongId, SourceError};
 use common::{body, failed, ok, on, queries, source, value, xml};
+use rusonic_cli_domain::{MusicSource, Song, SongId, SourceError};
 use wiremock::{MockServer, ResponseTemplate};
 
 fn song() -> Song {

@@ -14,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusonic_cli_domain::{Lang, MusicSource, Text, could_not_connect, missing_value};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
@@ -26,6 +25,7 @@ use ratatui::{
     text::Line,
     widgets::{Block, Paragraph, Wrap},
 };
+use rusonic_cli_domain::{Lang, MusicSource, Text, could_not_connect, missing_value};
 use secrecy::{SecretString, zeroize::Zeroize};
 use tokio::{runtime::Handle, task::JoinHandle};
 

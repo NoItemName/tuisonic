@@ -1,7 +1,5 @@
 //! The questions of playlist editing: which list, what name, whether to delete.
 
-use rusonic_cli_app::{Action, Dialog, Focus, Load, Naming, State};
-use rusonic_cli_domain::{Text, delete_question};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
@@ -10,6 +8,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph, Wrap},
 };
+use rusonic_cli_app::{Action, Dialog, Focus, Load, Naming, State};
+use rusonic_cli_domain::{Text, delete_question};
 
 use crate::{
     theme::Theme,

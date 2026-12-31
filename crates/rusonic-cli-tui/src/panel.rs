@@ -2,8 +2,6 @@
 
 use std::cmp::Ordering;
 
-use rusonic_cli_app::{Action, Motion, Repeat, Setting, State, Viz};
-use rusonic_cli_domain::{Browse, GainMode, Lang, MusicFolder, Text};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
@@ -12,6 +10,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
+use rusonic_cli_app::{Action, Motion, Repeat, Setting, State, Viz};
+use rusonic_cli_domain::{Browse, GainMode, Lang, MusicFolder, Text};
 
 use crate::{
     theme::Theme,

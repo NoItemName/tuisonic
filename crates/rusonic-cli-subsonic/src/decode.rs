@@ -1,9 +1,9 @@
 //! Response bodies: JSON or XML into one `Value` shape, and the Subsonic envelope.
 
-use rusonic_cli_domain::{Reason, SourceError};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
+use rusonic_cli_domain::{Reason, SourceError};
 use serde_json::{Map, Value};
 
 /// Parses a body and returns the content of a successful `subsonic-response`.

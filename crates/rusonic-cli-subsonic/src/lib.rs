@@ -11,14 +11,14 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
+use futures_util::future::try_join_all;
 use rusonic_cli_domain::{
     Album, AlbumId, AlbumOrder, Artist, ArtistId, Change, CoverId, Directory, FolderId, Format,
     Lyrics, MusicFolder, MusicFolderId, MusicSource, Playlist, PlaylistId, PlaylistJob,
     PlaylistReport, Reason, ScanStatus, SearchResults, SecretUrl, ServerProfile, Song, SongId,
     SourceError, Starred, Target, Track, Transcode,
 };
-use async_trait::async_trait;
-use futures_util::future::try_join_all;
 use secrecy::SecretString;
 use serde_json::Value;
 

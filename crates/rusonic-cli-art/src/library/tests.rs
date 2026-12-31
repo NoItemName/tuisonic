@@ -54,7 +54,9 @@ fn built_in_art_loads_without_warnings() {
     assert!(library.warnings.is_empty(), "{:?}", library.warnings);
     assert_eq!(
         library.entries().len(),
-        Library::load(None, rusonic_cli_domain::Lang::Es).entries().len()
+        Library::load(None, rusonic_cli_domain::Lang::Es)
+            .entries()
+            .len()
     );
     assert!(library.characters.contains_key("gato"));
     assert!(library.characters.contains_key("fantasma"));

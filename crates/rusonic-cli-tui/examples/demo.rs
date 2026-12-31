@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusonic_cli_domain::*;
 use async_trait::async_trait;
+use rusonic_cli_domain::*;
 
 struct Library;
 
